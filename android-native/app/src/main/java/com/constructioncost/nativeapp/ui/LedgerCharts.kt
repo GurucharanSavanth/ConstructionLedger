@@ -87,7 +87,7 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             Text("Payments over time",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-            Text("Last 12 recorded months",Modifier.background(WebColors.soft).padding(6.dp),fontSize=9.sp,color=WebColors.muted)
+            Text("Last 12 recorded months",Modifier.background(WebColors.soft).padding(6.dp),fontSize=11.sp,color=WebColors.muted)
         }
         if (months.isEmpty()) {
             Box(Modifier.fillMaxWidth().heightIn(min=215.dp),contentAlignment=Alignment.Center) { EmptyPanel("Your cash flow starts here","Record a payment to see your monthly trend.") }

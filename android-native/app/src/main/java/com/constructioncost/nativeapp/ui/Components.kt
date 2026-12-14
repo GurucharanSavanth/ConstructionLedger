@@ -1,6 +1,8 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.ui.draw.rotate
 import android.app.DatePickerDialog
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,6 +13,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +24,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -34,23 +41,28 @@ import java.time.LocalDate
 
 @Composable
 internal fun Field(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
-    numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true) {
+    numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true,
+    error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label }), enabled = enabled,
+    BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
+        .then(if (error == null) Modifier else Modifier.semantics { error(error) }), enabled = enabled,
         singleLine = !multiline, minLines = if (multiline) 3 else 1,
         interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink),
         cursorBrush = SolidColor(WebColors.blue),
-        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text),
+        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else if (password) KeyboardType.Password else KeyboardType.Text,
+            capitalization = if (numeric || password) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, imeAction = imeAction),
+        keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if(showLabel) Text(label, color = WebColors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 48.dp)
-                .border(1.dp, if(focused) WebColors.blue else androidx.compose.ui.graphics.Color(0xFFCBD6E0), RoundedCornerShape(8.dp))
+                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(8.dp))
                 .padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.TopStart) {
                 if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
                 input()
             }
+            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         } })
 }
 
@@ -86,8 +98,9 @@ internal fun DateField(label: String, value: String, change: (String) -> Unit, c
 @Composable
 internal fun Section(title: String, expandedInitially: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(expandedInitially) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)) {
+    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }, contentPadding = PaddingValues(0.dp)) {
                 Text("${if(expanded) "▾" else "▸"} $title", Modifier.weight(1f))
             }
             if (expanded) content()
@@ -99,14 +112,7 @@ internal fun Choice(label: String, selected: String?, options: List<Pair<String,
     allowNone: Boolean = true, showLabel: Boolean = true, emptyLabel: String = "None", onCreate: (() -> Unit)? = null) {
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: selected?.takeIf { it.isNotBlank() } ?: emptyLabel
-    Column(modifier,verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if(showLabel) Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        OutlinedButton({ open = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $current" }, shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFCBD6E0)),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = WebColors.ink)) {
-            Text(current, Modifier.weight(1f), fontWeight = FontWeight.Normal); Text("⌄", color = WebColors.muted)
-        }
-    }
+    ChoiceTrigger(label, current, modifier, showLabel) { open = true }
     if (open) {
         var query by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { open = false }, title = { Text("Choose $label") }, text = {
@@ -118,12 +124,35 @@ internal fun Choice(label: String, selected: String?, options: List<Pair<String,
                     if (allowNone) item { TextButton({ choose(""); open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("None / unclassified") } }
                     if (onCreate != null) item { TextButton({ open = false; onCreate() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Create category…") } }
                     items(matching, key = { it.first }) { (id, name) ->
-                        TextButton({ choose(id); open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(name) }
+                        CategoryRow(name, id == selected, false) { choose(id); open = false } // marks and announces the current choice
                     }
                 }
             }
         }, confirmButton = { TextButton({ open = false }) { Text("Close") } })
     }
+}
+
+@Composable
+internal fun ChoiceTrigger(label: String, current: String, modifier: Modifier = Modifier, showLabel: Boolean = true, open: () -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (showLabel) Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        OutlinedButton(open, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $current" }, shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, WebColors.fieldBorder),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = WebColors.ink)) {
+            Text(current, Modifier.weight(1f), fontWeight = FontWeight.Normal, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); WebIcon("chevron", Modifier.size(16.dp).rotate(90f), WebColors.muted)
+        }
+    }
+}
+
+internal fun classificationPaths(nodes: List<ClassificationInfo>): Map<String, String> {
+    val byId = nodes.associateBy { it.id }
+    val paths = HashMap<String, String>(nodes.size * 2)
+    fun path(node: ClassificationInfo, depth: Int): String = paths[node.id] ?: run {
+        val parent = node.parentId?.let(byId::get)
+        (if (parent == null || depth >= nodes.size) node.name else path(parent, depth + 1) + " / " + node.name).also { paths[node.id] = it }
+    }
+    nodes.forEach { path(it, 0) }
+    return paths
 }
 
 @Composable

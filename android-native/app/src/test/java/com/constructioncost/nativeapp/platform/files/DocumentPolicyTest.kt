@@ -10,6 +10,14 @@ import java.nio.file.Files
 import java.util.UUID
 
 class DocumentPolicyTest {
+    @Test fun exportExtensionComesOnlyFromContentCheckedTypes() {
+        assertEquals("pdf", DocumentPolicy.exportExtension("application/pdf"))
+        assertEquals("bin", DocumentPolicy.exportExtension("Application/PDF"))
+        assertEquals("xlsx", DocumentPolicy.exportExtension("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        assertEquals("bin", DocumentPolicy.exportExtension("application/hta"))
+        assertEquals("bin", DocumentPolicy.exportExtension("application/vnd.android.package-archive"))
+        assertEquals("bin", DocumentPolicy.exportExtension("text/html"))
+    }
     @Test fun boundedCopyRejectsAStreamThatStopsMakingProgress() {
         val source = object : InputStream() {
             var reads = 0
@@ -61,6 +69,21 @@ class DocumentPolicyTest {
                 unrelated, invalidName, wrongKind).all { it.exists() })
             assertEquals("keep", unrelated.readText())
             assertEquals("staged financial data", activeContents.resolve("entry-0").readText())
+        } finally { directory.deleteRecursively() }
+    }
+
+    @Test fun cleanupRemovesOnlyOldInterruptedExportFiles() {
+        val directory = Files.createTempDirectory("export-cleanup-test").toFile()
+        try {
+            val tag = UUID.randomUUID()
+            fun file(name: String, time: Long) = directory.resolve(name).apply { writeText("x"); assertTrue(setLastModified(time)) }
+            val old = listOf("project-$tag.zip", "project-$tag.xlsx", "project-$tag-verify.xlsx",
+                "project-$tag.xlsx-overflow-${UUID.randomUUID()}.jsonl", "project-$tag.xlsx-sheet4-${UUID.randomUUID()}.xml").map { file(it, 1_000) }
+            val active = file("project-${UUID.randomUUID()}.zip", 3_000)
+            val userNamed = file("project-workbook-$tag.xlsx", 1_000)
+            DocumentPolicy.cleanupArchiveStaging(directory, 2_000)
+            assertTrue(old.none { it.exists() })
+            assertTrue(active.exists() && userNamed.exists())
         } finally { directory.deleteRecursively() }
     }
 

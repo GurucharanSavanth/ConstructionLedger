@@ -8,6 +8,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class ArchiveIOTest {
+    @Test fun deeplyNestedJsonIsRejectedBeforeParsing() {
+        assertThrows(IllegalArgumentException::class.java) { ArchiveIO.jsonObject("[".repeat(65) + "]".repeat(65)) }
+        // Brackets inside strings don't count toward nesting.
+        ArchiveIO.jsonObject("{\"note\":\"" + "[".repeat(200) + "\",\"a\":{\"b\":[1]}}")
+    }
     @Test fun archiveRoundTripAndTraversalRejection() {
         val directory = Files.createTempDirectory("archive-test").toFile()
         try {

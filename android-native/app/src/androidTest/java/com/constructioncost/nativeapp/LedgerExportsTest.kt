@@ -15,6 +15,34 @@ import android.net.Uri
 
 @RunWith(AndroidJUnit4::class)
 class LedgerExportsTest {
+    @Test fun refundedSettlementRowsNetToTheBillsSettledAmount() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = LedgerRepository.inMemory(context)
+        val file = File(context.cacheDir, "csv-${UUID.randomUUID()}.csv")
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            repository.saveExpense(ExpenseInput(id = "bill", projectId = "house", description = "Cement", amountPaise = 10_000, date = "2026-01-01"))
+            repository.savePayment(PaymentInput(id = "cash", projectId = "house", amountPaise = 10_000, date = "2026-01-02", allocations = listOf(PaymentAllocationInput("bill", 10_000))))
+            repository.refundPayment("cash", 4_000, "Returned bags", "2026-01-03")
+            LedgerExports.csv(context.contentResolver, Uri.fromFile(file), repository, "house")
+            val rows = file.readLines().drop(1).map { line -> Regex("\"((?:[^\"]|\"\")*)\"(?:,|$)").findAll(line).map { it.groupValues[1] }.toList() }
+            val settlements = rows.filter { it[0] == "Payment allocation" }.map { BigDecimal(it[LedgerExports.csvHeader.indexOf("Allocation Amount INR")]) }
+            assertEquals(BigDecimal("60.00"), settlements.fold(BigDecimal.ZERO, BigDecimal::add))
+            assertTrue(settlements.contains(BigDecimal("-40.00")))
+        } finally { file.delete(); repository.close() }
+    }
+
+    @Test fun failedCsvLeavesNoPartialFileBehind() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = LedgerRepository.inMemory(context)
+        repository.saveProject(ProjectInfo("house", "House"))
+        repository.close()
+        val file = File(context.cacheDir, "csv-${UUID.randomUUID()}.csv").apply { writeText("") }
+        try {
+            assertTrue(runCatching { LedgerExports.csv(context.contentResolver, Uri.fromFile(file), repository, "house") }.isFailure)
+            assertFalse(file.exists())
+        } finally { file.delete() }
+    }
     @Test fun exportKeepsCostCashSchedulesAndAuditSeparate() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)

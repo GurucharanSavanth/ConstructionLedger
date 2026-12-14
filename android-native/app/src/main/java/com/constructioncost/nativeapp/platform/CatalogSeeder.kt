@@ -3,10 +3,18 @@ package com.constructioncost.nativeapp.platform
 import android.content.Context
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ClassificationInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class CatalogSeeder(private val context: Context, private val repository: LedgerRepository) {
     suspend fun seed(projectId: String) {
+        if (repository.classifications(projectId).first().isNotEmpty()) return
+        repository.seedClassifications(projectId, withContext(Dispatchers.IO) { nodes(projectId) })
+    }
+
+    private fun nodes(projectId: String): List<ClassificationInfo> {
         val source = context.assets.open("default_catalog.json").bufferedReader().use { JSONObject(it.readText()) }
         require(source.getInt("version") == 1) { "Unsupported default catalog version" }
         val nodes = mutableListOf<ClassificationInfo>()
@@ -34,6 +42,6 @@ class CatalogSeeder(private val context: Context, private val repository: Ledger
         listOf("Hall", "Parking", "Bathroom", "Kitchen", "Bedroom", "Staircase", "Balcony", "Terrace").forEachIndexed { index, name ->
             nodes += ClassificationInfo("$projectId:place:${index + 1}", projectId, name, "PLACE", sortOrder = index)
         }
-        repository.seedClassifications(projectId, nodes)
+        return nodes
     }
 }

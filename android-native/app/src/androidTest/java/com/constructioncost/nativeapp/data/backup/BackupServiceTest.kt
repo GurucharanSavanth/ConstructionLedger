@@ -371,6 +371,7 @@ class BackupServiceTest {
             assertTrue(NativeBackupEncryption.isEncrypted(encrypted))
             assertEquals(created.counts, service.inspect(Uri.fromFile(encrypted), "correct-native-password").counts)
             assertThrows(IllegalArgumentException::class.java) { runBlocking { service.inspect(Uri.fromFile(encrypted)) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { service.inspect(Uri.fromFile(backup), "correct-native-password") } }
             assertThrows(Exception::class.java) { runBlocking { service.restore(Uri.fromFile(encrypted), "wrong-native-password") } }
             assertEquals("Invoice", repository.attachment(id)!!.category)
             assertEquals(1, created.fileCount)

@@ -101,7 +101,7 @@ internal fun readableAuditChanges(audit:AuditInfo):AuditDisplay {
 @Composable
 internal fun AuditChanges(audit:AuditInfo) {
     Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        Text("${audit.action.lowercase().replaceFirstChar{it.uppercase()}} · ${audit.recordType.replace('_',' ')}",style=MaterialTheme.typography.titleMedium)
+        Text(com.constructioncost.nativeapp.domain.changeTitle(audit.action, audit.recordType),style=MaterialTheme.typography.titleMedium)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("Field",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)
             Text("Before",Modifier.weight(1f),fontWeight=FontWeight.SemiBold)

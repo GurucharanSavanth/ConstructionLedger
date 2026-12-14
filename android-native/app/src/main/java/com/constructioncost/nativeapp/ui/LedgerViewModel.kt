@@ -69,6 +69,17 @@ data class LedgerUiState(
 
 internal const val CREATE_PROJECT_MESSAGE = "Create a project before using BuildLedger"
 
+/** Constraint conflicts and integer overflow are rejected saves that keep the inputs; any other SQLite failure may mean an unsafe ledger and routes to recovery. */
+internal fun isStorageFailure(error: Throwable) = error is android.database.sqlite.SQLiteException &&
+    error !is android.database.sqlite.SQLiteConstraintException && !error.message.orEmpty().contains("integer overflow", true)
+
+internal fun userMessage(error: Throwable): String = when {
+    error is android.database.sqlite.SQLiteConstraintException -> "This change conflicts with an existing record. Nothing was saved; your inputs are retained."
+    error is android.database.sqlite.SQLiteException && error.message.orEmpty().contains("integer overflow", true) ->
+        "The total is too large to record. Nothing was saved; your inputs are retained."
+    else -> error.message ?: "Save failed. Your inputs are retained."
+}
+
 /** Repository writes are the only authority; an unsuccessful save never clears the durable draft. */
 class LedgerViewModel(
     context: Context,
@@ -278,7 +289,7 @@ class LedgerViewModel(
         val fields = current.fields.toMutableMap()
         fields["id"] = newId(); fields["key"] = newId(); fields["projectId"] = projectId
         listOf("revision", "vendor", "WORK", "COST", "PLACE", "originalClasses", "classesChanged", "attachments",
-            "commitment", "instalment", "expense", "lineId", "originalAmount", "originalSchedules", "schedules")
+            "commitment", "instalment", "expense", "lineId", "originalAmount", "originalShares", "originalBases", "originalSchedules", "schedules")
             .forEach(fields::remove)
         if (current.get("originalLines").isNotBlank()) {
             fields["invoiceLines"] = JSONArray(readLines(current.get("originalLines")).map { lineJson(it.copy(id = newId())) }).toString()
@@ -396,9 +407,9 @@ class LedgerViewModel(
                 onSuccess()
             } catch (error: CancellationException) { throw error
             } catch (error: Exception) {
-                if (error is android.database.sqlite.SQLiteException) storageFailure(error)
+                if (isStorageFailure(error)) storageFailure(error)
                 mutable.value = if (mutable.value.recoveryRequired) mutable.value.copy(saving = false)
-                    else mutable.value.copy(saving = false, actionError = error.message ?: "Save failed. Your inputs are retained.")
+                    else mutable.value.copy(saving = false, actionError = userMessage(error))
             }
         }
     }
@@ -635,6 +646,8 @@ class LedgerViewModel(
                 fields["invoiceLines"] = JSONArray(baseLines.map(::lineJson)).toString()
                 fields["invoiceCharges"] = "true"
                 fields["amount"] = Money.input(Money.sum(baseLines.map { it.amountPaise }))
+                fields["originalShares"] = JSONObject(expense.lines.associate { it.id to it.amountPaise }).toString()
+                fields["originalBases"] = JSONObject(baseLines.associate { it.id to it.amountPaise }).toString()
             }
             expense.lines.singleOrNull()?.let { line ->
                 fields["lineId"] = line.id; fields["quantity"] = line.quantity.orEmpty(); fields["rate"] = line.rate.orEmpty()
@@ -690,7 +703,14 @@ class LedgerViewModel(
                         } else line
                     }.also { require(Money.sum(it.map { line -> line.amountPaise }) == total) { "Invoice line amounts must equal the final amount." } }
                     else {
-                        val shares = Money.proportional(total, raw.map { it.amountPaise })
+                        // Lines reload ORDER BY id, so allocate in id order or an edit moves remainder paise between lines.
+                        val sorted = raw.sortedBy { it.id }
+                        val byId = sorted.map { it.id }.zip(Money.proportional(total, sorted.map { it.amountPaise })).toMap()
+                        // Unchanged total and lines keep the stored shares, so editing a bill from an older release moves no paise.
+                        val stored = draft.get("originalShares").takeIf { it.isNotBlank() && total == draft.get("originalAmount").toLong() }?.let(::JSONObject)
+                        val bases = stored?.let { JSONObject(draft.get("originalBases")) }
+                        val unchanged = bases != null && bases.length() == raw.size && raw.all { bases.optLong(it.id, -1) == it.amountPaise }
+                        val shares = raw.map { if (unchanged) stored!!.getLong(it.id) else byId.getValue(it.id) }
                         require(shares.all { it > 0 }) { "Invoice charges leave a zero-value line; combine it or reduce the discount" }
                         raw.mapIndexed { index, line ->
                             val evidence = if (line.legacyJson.isBlank()) JSONObject() else runCatching { JSONObject(line.legacyJson) }.getOrElse { JSONObject().put("_originalEvidence", line.legacyJson) }

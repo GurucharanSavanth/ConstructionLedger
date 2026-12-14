@@ -35,6 +35,35 @@ class BackupPasswordTest {
     }
     @get:Rule(order = 2) val compose = createComposeRule()
 
+    @Test fun encryptedBackupRequiresMatchingConfirmation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = LedgerRepository.inMemory(context)
+        repositoryToClose = repository
+        runBlocking { repository.ensureDefaultProject() }
+        val captured = mutableListOf<String?>()
+        val actions = UiActions(
+            importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
+            renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = { captured.add(it) }, restoreBackup = {},
+            importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {}
+        )
+        val model = ViewModelProvider(models, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                LedgerViewModel(context, repository, SavedStateHandle(mapOf("project" to "default-project")),
+                    preferences.preferences.store) as T
+        })[LedgerViewModel::class.java]
+        compose.setContent { BackupScreen(model, actions) }
+        compose.onNodeWithText("Recovery password (10+ characters)").performTextInput("correct horse battery")
+        compose.onNodeWithText("Confirm recovery password").performTextInput("correct horse batery")
+        compose.onNodeWithText("Back up everything").performClick()
+        compose.onNodeWithText("The two passwords do not match.").assertExists()
+        assertEquals(emptyList<String?>(), captured)
+        compose.onNodeWithText("Confirm recovery password").performTextClearance()
+        compose.onNodeWithText("Confirm recovery password").performTextInput("correct horse battery")
+        compose.onNodeWithText("Back up everything").performClick()
+        compose.runOnIdle { assertEquals(listOf("correct horse battery"), captured) }
+    }
+
     @Test fun legacyImportPassesEnteredPasswordAndClearsIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)

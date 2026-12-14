@@ -15,6 +15,7 @@ class ConstructionApplication : Application() {
     val operations by lazy { LedgerOperations(this) }
     private val repositoryLock = Any()
     internal val ledgerLifecycleMutex = Mutex()
+    @Volatile internal var startupCompleted = false
     private var activeRepository: LedgerRepository? = null
     val repository: LedgerRepository get() = synchronized(repositoryLock) {
         activeRepository ?: LedgerRepository(this).also { activeRepository = it }
@@ -29,7 +30,7 @@ class ConstructionApplication : Application() {
         val cutoff = System.currentTimeMillis()
         CoroutineScope(Dispatchers.IO).launch {
             try { DocumentPolicy.cleanupArchiveStaging(cacheDir, cutoff) }
-            catch (failure: Exception) { Log.w("BuildLedger", "Interrupted archive cleanup failed", failure) }
+            catch (failure: Exception) { Log.w("BuildLedger", "Interrupted archive cleanup failed: ${failure.javaClass.simpleName}") }
         }
     }
 }

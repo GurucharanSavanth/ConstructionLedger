@@ -761,6 +761,19 @@ class LedgerRepositoryTest {
         } finally { repository.close() }
     }
 
+    @Test fun classifiedCalculatedLineStillHasToReconcile() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("p", "Build"))
+            fun bill(id: String, paise: Long) = ExpenseInput(id = id, projectId = "p", description = "Tiles", amountPaise = paise, date = "2026-01-01",
+                lines = listOf(ExpenseLineInput(id = "$id-line", description = "Tiles", amountPaise = paise, mode = "CALCULATED", quantity = "2", rate = "100",
+                    legacyJson = "{\"_nativeClassifications\":{}}")))
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.saveExpense(bill("wrong", 25_000)) } }
+            repository.saveExpense(bill("right", 20_000))
+            assertEquals(20_000L, repository.summary("p").first().recordedPaise)
+        } finally { repository.close() }
+    }
+
     @Test fun versionOneSnapshotUpgradeKeepsInputUnchanged() = runBlocking {
         val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
@@ -776,7 +789,10 @@ class LedgerRepositoryTest {
                     listOf("category", "status", "revisionLabel", "work", "place", "notes").forEach { attachment.remove(it) }
                 }
             }
-            val upgraded = LedgerRepository.upgradeRecordsV1(old)
+            // Exercise the real v1 restore path rather than a test-only copy of it.
+            val file = File.createTempFile("ledger-v1-", ".json", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir).apply { writeText(old.toString()) }
+            val restored = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+            val upgraded = try { restored.replaceRecordsFile(file, 1); restored.exportRecords() } finally { restored.close(); file.delete() }
             assertEquals(false, old.has("planned_classifications"))
             assertEquals(false, old.getJSONArray("expense_lines").getJSONObject(0).has("nature"))
             assertEquals("", upgraded.getJSONArray("expense_lines").getJSONObject(0).getString("nature"))

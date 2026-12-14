@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -97,7 +97,7 @@ internal fun newerUpdatePackage(candidate: PackageInfo, installed: PackageInfo):
 private suspend fun latest(context: Context): AppRelease? = withContext(Dispatchers.IO) {
     val bytes = java.io.ByteArrayOutputStream()
     download(RELEASES, 2L * 1024 * 1024) { buffer, count -> bytes.write(buffer, 0, count) }
-    val release = JSONObject(bytes.toString("UTF-8"))
+    val release = com.constructioncost.nativeapp.data.backup.ArchiveIO.jsonObject(bytes.toString("UTF-8"))
     check(!release.getBoolean("draft") && !release.getBoolean("prerelease")) { "Release is not stable" }
     val tag = release.getString("tag_name")
     val assets = release.getJSONArray("assets")
@@ -131,16 +131,22 @@ internal suspend fun verifiedUpdateDownload(context: Context, release: AppReleas
         }
         hash.digest().joinToString("") { "%02x".format(it) }
     }
+    var writing = false
     try {
         if (!file.isFile || file.length() != release.size || !digest().equals(release.digest, true)) {
+            writing = true
             file.outputStream().use { output -> download(release.url, release.size) { buffer, count -> output.write(buffer, 0, count) } }
+            writing = false
+            check(file.length() == release.size) { "Incomplete update download" }
+            check(digest().equals(release.digest, true)) { "Update checksum mismatch" }
         }
-        check(file.length() == release.size) { "Incomplete update download" }
-        check(digest().equals(release.digest, true)) { "Update checksum mismatch" }
         val manager = context.packageManager
         val candidate = manager.getPackageArchiveInfo(file.path, packageFlags()) ?: error("Invalid APK")
+        val stale = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.forEach { if (it != file && it.lastModified() < stale) it.delete() }
         file to candidate
-    } catch (error: Exception) { file.delete(); throw error }
+    } catch (error: CancellationException) { if (writing) file.delete(); throw error }
+    catch (error: Exception) { file.delete(); throw error }
 } }
 
 @Composable
@@ -203,7 +209,7 @@ internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) 
                     check(newerUpdatePackage(candidate, context.packageManager.getPackageInfo(context.packageName, packageFlags()))) { "Update version code must increase" }
                     if (!context.packageManager.canRequestPackageInstalls()) {
                         message = "Allow updates from BuildLedger, return here, then tap Install update."
-                        context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
+                        context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri()))
                     } else {
                         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
                         context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")

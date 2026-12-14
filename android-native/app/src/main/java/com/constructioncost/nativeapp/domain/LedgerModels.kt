@@ -36,7 +36,7 @@ data class ClassificationPart(val classificationId: String, val dimension: Strin
 data class ExpenseLineInput(val id: String = newId(), val description: String, val amountPaise: Long, val mode: String = "DIRECT_AMOUNT", val quantity: String? = null, val rate: String? = null, val multiplier: String = "1", val quantityUnit: String = "unit", val rateUnit: String = "unit", val legacyJson: String = "", val nature: String = "")
 data class ExpenseInput(val id: String = newId(), val idempotencyKey: String = id, val projectId: String, val description: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val note: String = "", val mode: String = "DIRECT_AMOUNT", val lines: List<ExpenseLineInput> = emptyList(), val classifications: List<ClassificationPart> = emptyList(), val attachmentIds: List<String> = emptyList(), val paidPaise: Long = 0, val paymentReference: String = "", val commitmentId: String? = null, val instalmentId: String? = null, val revision: Long? = null, val calculation: DetailedAmount? = null, val invoiceNumber: String = "")
 data class PaymentAllocationInput(val expenseId: String, val amountPaise: Long)
-data class AllocationCorrectionState(val allocationId: String, val paymentId: String, val expenseId: String, val amountPaise: Long, val fingerprint: String)
+data class AllocationCorrectionState(val allocationId: String, val paymentId: String, val expenseId: String, val amountPaise: Long, val fingerprint: String, val expenseDescription: String = "")
 data class PaymentInput(val id: String = newId(), val idempotencyKey: String = id, val projectId: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val reference: String = "", val note: String = "", val instalmentId: String? = null, val allocations: List<PaymentAllocationInput> = emptyList(), val attachmentIds: List<String> = emptyList())
 
 data class PaymentEditState(val payment: PaymentInput, val fingerprint: String)
@@ -44,3 +44,20 @@ data class InstalmentInput(val id: String = newId(), val projectId: String, val 
 data class CommitmentInput(val id: String = newId(), val projectId: String, val title: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val schedules: List<InstalmentInput> = emptyList(), val revision: Long? = null, val classificationIds: List<String>? = null, val note: String = "", val calculation: DetailedAmount? = null)
 
 data class DetailedAmount(val quantity: String, val rate: String, val multiplier: String = "1", val discountAmount: String = "0", val discountPercent: String = "0", val taxAmount: String = "0", val taxPercent: String = "0", val transport: String = "0", val adjustment: String = "0", val quantityUnit: String = "unit", val rateUnit: String = "unit")
+
+/** Change-log heading in plain words, e.g. "Updated bill categories" rather than "Replace · classification allocations". */
+fun changeTitle(action: String, recordType: String): String {
+    val verb = when (action) {
+        "SAVE" -> "Saved"; "REPLACE" -> "Updated"; "ALLOCATE" -> "Applied"; "CORRECT" -> "Corrected"; "EDIT_PAYMENT" -> "Edited"
+        "CANCEL" -> "Cancelled"; "ARCHIVE" -> "Archived"; "DELETE" -> "Deleted"; "MERGE" -> "Merged"; "REASSIGN" -> "Reassigned"; "UNLINK" -> "Unlinked"
+        else -> action.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+    val subject = when (recordType) {
+        "expenses" -> "bill"; "expense_lines" -> "bill items"; "classification_allocations" -> "bill categories"; "planned_classifications" -> "plan categories"
+        "payments" -> "payment"; "payment_allocations" -> "payment allocation"; "instalments" -> "scheduled payment"; "commitments" -> "contract"
+        "activity_entries" -> "work log"; "classifications" -> "category"; "vendors" -> "supplier"; "projects" -> "project"; "budgets" -> "budget"
+        "attachments" -> "file"; "attachment_links" -> "file link"; "reminders" -> "reminder"
+        else -> recordType.replace('_', ' ')
+    }
+    return "$verb $subject"
+}

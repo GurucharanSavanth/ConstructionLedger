@@ -60,7 +60,7 @@ class SupplierDrilldownV7Test {
         }
         compose.onNodeWithContentDescription("Filter activities: Bills and purchases").assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Loading activity") or hasText("Showing", substring = true))
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Showing 1 records").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Showing 1 record").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("No supplier invoice", substring = false))
         compose.onNodeWithText("No supplier invoice", substring = false).assertExists()
         compose.onNodeWithText("Known supplier invoice", substring = false).assertDoesNotExist()

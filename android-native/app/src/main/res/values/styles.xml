@@ -2,7 +2,7 @@
     <style name="Theme.BuildLedger" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#155D4C</item>
+        <item name="android:colorAccent">@color/icon_background</item>
         <item name="android:windowBackground">#FFFFFF</item>
     </style>
 </resources>

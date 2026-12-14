@@ -90,6 +90,8 @@ class ZeroProjectNavigationTest {
         compose.onNodeWithText("Export CSV").assertIsNotEnabled()
         compose.onNode(modalList).performScrollToNode(hasText("Export PDF"))
         compose.onNodeWithText("Export PDF").assertIsNotEnabled()
+        compose.onNode(modalList).performScrollToNode(hasText("Export Excel"))
+        compose.onNodeWithText("Export Excel").assertIsNotEnabled()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNode(modalList).performScrollToNode(hasText("Select backup to restore"))
         compose.onNodeWithText("Select backup to restore").performClick()

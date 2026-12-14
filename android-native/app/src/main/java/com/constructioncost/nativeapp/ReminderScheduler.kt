@@ -69,7 +69,7 @@ object ReminderScheduler {
         } catch (error: CancellationException) { throw error
         } catch (error: Exception) {
             // The ledger is already committed; notification failures must not report a failed save.
-            Log.w("ReminderScheduler", "Could not refresh posted reminders", error)
+            Log.w("ReminderScheduler", "Could not refresh posted reminders: ${error.javaClass.simpleName}")
         }
     }
 
@@ -93,7 +93,7 @@ object ReminderScheduler {
                 false
             }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) { Log.w("ReminderScheduler", "Local reminder check failed", failure); !recovery.isRecoveryRequired() }
+            catch (failure: Exception) { Log.w("ReminderScheduler", "Local reminder check failed: ${failure.javaClass.simpleName}"); !recovery.isRecoveryRequired() }
         }
     }
 
@@ -131,7 +131,7 @@ object ReminderScheduler {
             for (schedule in repo.instalments(project.id).first()) {
                 if (!com.constructioncost.nativeapp.domain.reminderEligible(schedule, today)) continue
                 val due = LocalDate.parse(schedule.dueDate)
-                val text = "${project.name} ? ${schedule.title}: ${Money.format(schedule.outstandingPaise)} ${if (due.isBefore(today)) "overdue" else "due ${schedule.dueDate}"}"
+                val text = "${project.name} - ${schedule.title}: ${Money.format(schedule.outstandingPaise)} ${if (due.isBefore(today)) "overdue" else "due ${schedule.dueDate}"}"
                 eligible.add(Reminder(schedule.id, project.id, text))
             }
         }
@@ -173,7 +173,11 @@ object ReminderScheduler {
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentTitle(if (reminder.id == OVERFLOW_TAG) "More construction payment reminders" else "Construction payment reminder")
                 .setContentText(reminder.text).setStyle(NotificationCompat.BigTextStyle().bigText(reminder.text))
-                .setContentIntent(intent).setOnlyAlertOnce(true).setAutoCancel(true).build())
+                .setContentIntent(intent).setOnlyAlertOnce(true).setAutoCancel(true)
+                // On a locked screen show only that a reminder is due; amounts and project names stay hidden.
+                .setPublicVersion(NotificationCompat.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setContentTitle("Construction payment reminder").setContentText("Unlock to see the details").build())
+                .build())
             lastSubmissionMillis = android.os.SystemClock.elapsedRealtime()
             // This is submission history for duplicate suppression, not a delivery acknowledgement.
             delivered.put(reminder.id, fingerprint)

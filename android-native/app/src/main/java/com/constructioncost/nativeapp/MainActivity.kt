@@ -14,6 +14,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.rememberScrollState
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
     private var pendingPhotoName: String? = null
     private var pendingPhotoProject: String? = null
     private var reminderChangePending = false
+    private var pendingReminder = false
     private var viewedPdf by mutableStateOf<AttachmentInfo?>(null)
     private var confirmTitle by mutableStateOf("")
     private var confirmMessage by mutableStateOf("")
@@ -115,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private val exportDiagnostic = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) lifecycleScope.launch {
             try {
+                withContext(Dispatchers.IO) {
                 val app = application as ConstructionApplication
                 val database = getDatabasePath(LedgerRecoveryStateStore.DATABASE_NAME)
                 val lines = buildList {
@@ -130,7 +133,9 @@ class MainActivity : ComponentActivity() {
                 DocumentPolicy.checkExportDestination(this@MainActivity, uri)
                 contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(lines.joinToString("\n")) }
                     ?: error("Cannot write diagnostic file")
+                }
                 message("Diagnostic information exported")
+            } catch (cancelled: CancellationException) { throw cancelled
             } catch (failure: Exception) { message(failure.message ?: "Diagnostic export failed") }
         }
     }
@@ -181,7 +186,8 @@ class MainActivity : ComponentActivity() {
         pendingDocumentDetails = savedInstanceState?.getStringArrayList("documentDetails")?.takeIf { it.size == 7 }?.let {
             DocumentImportDetails(it[0], it[1], it[2], it[3], it[4], it[5], it[6].ifBlank { null })
         }
-        if (!operations.state.value.busy) initializeLedger(savedInstanceState)
+        pendingReminder = intent.hasExtra(ReminderScheduler.PROJECT_EXTRA) && (savedInstanceState?.getBoolean("pendingReminder") ?: true)
+        if (!operations.state.value.busy) initializeLedger(savedInstanceState, allowShortcut = true)
         val actions = UiActions(
             importDocument = { project -> currentProject = project; revisionParentId = null; pendingDocumentDetails = null; chooseDocuments.launch(arrayOf("*/*")) },
             importDetailedDocuments = { project, details -> currentProject = project; revisionParentId = null; pendingDocumentDetails = details; chooseDocuments.launch(arrayOf("*/*")) },
@@ -198,9 +204,9 @@ class MainActivity : ComponentActivity() {
             createBackup = { password -> pendingBackupPassword = password; pendingBackupEncrypted = password != null; createBackup.launch(if (password == null) "BuildLedger-backup.zip" else "BuildLedger-backup.blbackup") },
             restoreBackup = { password -> pendingBackupPassword = password; pendingBackupEncrypted = password != null; restoreBackup.launch(arrayOf("application/zip", "application/octet-stream")) },
             importLegacy = { password -> pendingLegacyPassword = password; restoreLegacy.launch(arrayOf("application/zip", "application/octet-stream")) },
-            exportCsv = { project -> exportProject = project; exportCsv.launch("BuildLedger-ledger.csv") },
-            exportPdf = { project -> exportProject = project; exportPdf.launch("BuildLedger-report.pdf") },
-            exportProject = { project -> exportProject = project; exportProjectPackage.launch("BuildLedger-${project.take(8)}.zip") },
+            exportCsv = { project -> exportProject = project; exportCsv.launch("BuildLedger-ledger-${java.time.LocalDate.now()}.csv") },
+            exportPdf = { project -> exportProject = project; exportPdf.launch("BuildLedger-report-${java.time.LocalDate.now()}.pdf") },
+            exportProject = { project -> exportProject = project; exportProjectPackage.launch("BuildLedger-${project.take(8)}-${java.time.LocalDate.now()}.zip") },
             deleteProject = operations::deleteProject,
             manageRecoveryCopies = operations::reviewRecoveryCopies,
             manageCapturedPhotos = { project -> currentProject = project; operations.reviewCapturedPhotos() },
@@ -209,7 +215,7 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             WebTheme {
-                val operation by operations.state.collectAsState()
+                val operation by operations.state.collectAsStateWithLifecycle()
                 LaunchedEffect(operation.busy, operation.message, operation.refreshLedger) {
                     if (!operation.busy) {
                         operation.message?.let(::message)
@@ -299,7 +305,7 @@ class MainActivity : ComponentActivity() {
         initializeLedger(null)
     }
 
-    private fun initializeLedger(savedInstanceState: Bundle?) {
+    private fun initializeLedger(savedInstanceState: Bundle?, allowShortcut: Boolean = false) {
         if (initializing) return
         initializing = true
         startupStatus = null
@@ -308,6 +314,20 @@ class MainActivity : ComponentActivity() {
         val recovery = app.recoveryState
         lifecycleScope.launch {
             app.ledgerLifecycleMutex.withLock {
+                if (allowShortcut && savedInstanceState != null && app.startupCompleted && withContext(Dispatchers.IO) { recovery.isLedgerValidated() }) {
+                    val restored = try {
+                        savedInstanceState.getString("viewedPdf")?.let { viewedPdf = repository.attachment(it) }
+                        true
+                    } catch (cancelled: CancellationException) { initializing = false; throw cancelled
+                    } catch (failure: Exception) { false }
+                    if (restored) {
+                        startupStatus = LedgerRecoveryState.HEALTHY_EXISTING_DATABASE
+                        initializing = false
+                        if (pendingReminder) openReminderProject()
+                        return@launch
+                    }
+                }
+                app.startupCompleted = false
                 recovery.beginStartup()
                 try {
                     val initial = withContext(Dispatchers.IO) { recovery.inspectBeforeOpen() }
@@ -329,8 +349,9 @@ class MainActivity : ComponentActivity() {
                     if (pendingDeletions.isNotEmpty()) message("A project deletion is still pending cleanup. Its originals and recovery marker were kept.")
                     documents.reconcile()
                     savedInstanceState?.getString("viewedPdf")?.let { viewedPdf = repository.attachment(it) }
+                    app.startupCompleted = true
                     startupStatus = LedgerRecoveryState.HEALTHY_EXISTING_DATABASE
-                    openReminderProject()
+                    if (pendingReminder) openReminderProject()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -359,7 +380,7 @@ class MainActivity : ComponentActivity() {
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                Log.w("BuildLedger", "Local reminder scheduling failed", failure)
+                Log.w("BuildLedger", "Local reminder scheduling failed: ${failure.javaClass.simpleName}")
                 message("Local reminders could not be scheduled. Try again in Settings.")
             }
         }
@@ -368,10 +389,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        pendingReminder = intent.hasExtra(ReminderScheduler.PROJECT_EXTRA)
         if (startupStatus == LedgerRecoveryState.HEALTHY_EXISTING_DATABASE) openReminderProject()
     }
 
     private fun openReminderProject() {
+        pendingReminder = false
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val projectId = intent.getStringExtra(ReminderScheduler.PROJECT_EXTRA) ?: return
         intent.removeExtra(ReminderScheduler.PROJECT_EXTRA)
         lifecycleScope.launch {
@@ -462,6 +486,7 @@ class MainActivity : ComponentActivity() {
         outState.putString("revisionParent", revisionParentId); outState.putString("exportDocument", documentToExportId)
         outState.putString("viewedPdf", viewedPdf?.id)
         outState.putBoolean("backupEncrypted", pendingBackupEncrypted)
+        outState.putBoolean("pendingReminder", pendingReminder)
         outState.putString("photoName", pendingPhotoName)
         outState.putString("photoProject", pendingPhotoProject)
         super.onSaveInstanceState(outState)
@@ -478,6 +503,8 @@ class MainActivity : ComponentActivity() {
         try { startActivity(intent) } catch (_: ActivityNotFoundException) { message("No installed app can view this photo") }
     }
     private suspend fun viewExternal(info: AttachmentInfo) {
+        // The update permission must not let an imported file reach the package installer.
+        if (info.mimeType.trim().equals("application/vnd.android.package-archive", true)) return message("Export this file to open it")
         val file = withContext(Dispatchers.IO) { documents.verifiedFile(info) }
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
         val intent = Intent(Intent.ACTION_VIEW).apply {

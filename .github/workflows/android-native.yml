@@ -2,9 +2,9 @@ name: Native Android checks
 
 on:
   push:
-    paths: ["android-native/**", "app/**", "gradle/**", "gradlew*", "*.gradle.kts", "gradle.properties", ".github/workflows/android-native.yml"]
+    paths: ["android-native/**", "gradle/**", "gradlew*", "*.gradle.kts", "gradle.properties", ".github/workflows/android-native.yml"]
   pull_request:
-    paths: ["android-native/**", "app/**", "gradle/**", "gradlew*", "*.gradle.kts", "gradle.properties", ".github/workflows/android-native.yml"]
+    paths: ["android-native/**", "gradle/**", "gradlew*", "*.gradle.kts", "gradle.properties", ".github/workflows/android-native.yml"]
   workflow_dispatch:
 
 permissions:

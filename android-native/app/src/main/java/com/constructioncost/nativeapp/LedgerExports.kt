@@ -5,6 +5,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.LedgerSummary
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -18,12 +19,12 @@ object LedgerExports {
         val progress = OperationProgress("CSV export", onProgress)
         progress.phase("Exporting CSV rows")
         var count = 0
-        resolver.openOutputStream(target, "wt")?.bufferedWriter(Charsets.UTF_8)?.use { output ->
+        writing(resolver, target) { stream -> stream.bufferedWriter(Charsets.UTF_8).use { output ->
             output.write("\uFEFF")
             output.appendLine(csvHeader.joinToString(",", transform = ::csvCell))
             repository.forEachExportRow(projectId) { table, row ->
                 val label = when (table) {
-                    "expenses" -> "Expense settlement"; "expense_lines" -> "Expense line"; "payments" -> row.getString("kind")
+                    "expenses" -> "Expense settlement"; "expense_lines" -> if (row.optBoolean("_voided")) "Voided expense line" else "Expense line"; "payments" -> row.getString("kind")
                     "instalments" -> "Instalment"; "commitments" -> "Commitment"; "payment_allocations" -> "Payment allocation"
                     "classification_allocations" -> "Classification allocation"; "audit_records" -> "Audit"; "import_records" -> "Migration evidence"
                     else -> table
@@ -55,7 +56,8 @@ object LedgerExports {
                     "instalments" -> fields["Planned Amount INR"] = Money.input(if (row.getBoolean("cancelled")) 0 else row.getLong("amountPaise") - row.getLong("_paidPaise"))
                     "commitments" -> fields["Commitment INR"] = Money.input(row.getLong("amountPaise"))
                     "payment_allocations", "classification_allocations" -> {
-                        fields["Allocation Amount INR"] = Money.input(row.getLong("amountPaise"))
+                        val returned = table == "payment_allocations" && row.optString("_paymentKind") in setOf("REFUND", "REVERSAL")
+                        fields["Allocation Amount INR"] = Money.input(if (returned) -row.getLong("amountPaise") else row.getLong("amountPaise"))
                         fields["Classification"] = row.optString("_classificationName")
                     }
                 }
@@ -65,16 +67,26 @@ object LedgerExports {
             }
             progress.count(count)
             progress.phase("Flushing CSV file")
-        } ?: error("Cannot create CSV destination")
+        } }
         progress.finish()
         Unit
+    }
+
+    /** Opens the destination and runs [write]; a failure after opening removes the partial file so it can't pass for a complete export. */
+    internal inline fun <T> writing(resolver: ContentResolver, target: Uri, write: (java.io.OutputStream) -> T): T {
+        val output = resolver.openOutputStream(target, "wt") ?: error("Cannot create export destination")
+        return try { output.use(write) } catch (failure: Throwable) {
+            runCatching { if (target.scheme == "file") java.io.File(target.path!!).delete() else DocumentsContract.deleteDocument(resolver, target) }
+            throw failure
+        }
     }
     internal val csvHeader = listOf("Record Type", "Source ID", "Date", "Description", "Supplier", "Recorded Cost INR",
         "Cash Outflow INR", "Outstanding INR", "Settled INR", "Planned Amount INR", "Commitment INR",
         "Allocation Amount INR", "Quantity", "Unit Rate INR", "Cost Nature", "Classification", "Reference", "Status", "Evidence JSON")
 
+    private val plainNumber = Regex("-?[0-9]+(?:\\.[0-9]+)?")
     internal fun csvCell(value: String): String {
-        val safe = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@') && !Regex("-?[0-9]+(?:\\.[0-9]+)?").matches(value)) "'$value" else value
+        val safe = if (value.trimStart().firstOrNull() in listOf('=', '+', '-', '@') && !plainNumber.matches(value)) "'$value" else value
         return "\"${safe.replace("\"", "\"\"")}\""
     }
 
@@ -98,7 +110,7 @@ object LedgerExports {
             canvas.drawText("Agreed commitments: ${Money.input(summary.commitmentPaise)} INR", 42f, 309f, body)
             document.finishPage(page)
             progress.phase("Saving PDF report")
-            resolver.openOutputStream(target, "wt")?.use(document::writeTo) ?: error("Cannot create PDF destination")
+            writing(resolver, target) { document.writeTo(it) }
         } finally { document.close() }
         progress.finish()
         Unit

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 internal interface LedgerDao {
     @RawQuery(observedEntities = [ProjectEntity::class, ProjectDeletionEntity::class, BudgetEntity::class]) fun projects(query: SupportSQLiteQuery): Flow<List<ProjectInfo>>
     @RawQuery(observedEntities = [ClassificationEntity::class]) fun classifications(query: SupportSQLiteQuery): Flow<List<ClassificationInfo>>
+    @RawQuery(observedEntities = [ClassificationEntity::class, ClassificationAllocationEntity::class, ExpenseEntity::class]) fun recentClassifications(query: SupportSQLiteQuery): Flow<List<ClassificationInfo>>
     @RawQuery(observedEntities = [VendorEntity::class, ExpenseEntity::class, PaymentAllocationEntity::class, PaymentEntity::class]) fun vendors(query: SupportSQLiteQuery): Flow<List<VendorInfo>>
     @RawQuery(observedEntities = [CommitmentEntity::class]) fun commitments(query: SupportSQLiteQuery): Flow<List<CommitmentInfo>>
     @RawQuery(observedEntities = [ProjectEntity::class, BudgetEntity::class, ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class, InstalmentEntity::class, CommitmentEntity::class]) fun summary(query: SupportSQLiteQuery): Flow<LedgerSummary>

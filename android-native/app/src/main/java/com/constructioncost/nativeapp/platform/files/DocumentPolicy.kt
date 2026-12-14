@@ -30,6 +30,8 @@ object DocumentPolicy {
         val uuid = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         val stagingName = Regex("(?:backup|legacy)-$uuid")
         val candidateName = Regex("candidate-$uuid\\.db(?:-(?:wal|shm|journal))?")
+        // Project export temp files (ProjectWorkbookExport) a killed process left in the cache root.
+        val exportName = Regex("project-$uuid(?:\\.zip|-verify\\.xlsx|\\.xlsx(?:-(?:overflow-$uuid\\.jsonl|sheet\\d+-$uuid\\.xml))?)")
         for (file in directory.listFiles().orEmpty()) {
             if (file.lastModified() >= createdBefore || Files.isSymbolicLink(file.toPath()) || file.canonicalFile.parentFile != root) continue
             if (file.isFile && candidateName.matches(file.name)) {
@@ -38,6 +40,8 @@ object DocumentPolicy {
                     directory.resolve(databaseName + suffix).let { it.exists() && it.lastModified() >= createdBefore }
                 }) continue
                 check(file.delete()) { "Cannot remove interrupted archive validation" }
+            } else if (file.isFile && exportName.matches(file.name)) {
+                check(file.delete()) { "Cannot remove interrupted export file" }
             } else if (file.isDirectory && stagingName.matches(file.name)) {
                 val contents = file.listFiles() ?: continue
                 if (contents.any { !it.isFile || Files.isSymbolicLink(it.toPath()) || it.lastModified() >= createdBefore ||
@@ -82,11 +86,21 @@ object DocumentPolicy {
         digest.digest().joinToString("") { "%02x".format(it) }
     }
     fun safeFile(root: File, name: String): File {
-        require(name.matches(Regex("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9]{1,10})?"))) { "Unsafe document storage name" }
+        require(name.matches(Regex("[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9]{1,12})?"))) { "Unsafe document storage name" }
         val file = File(root, name).canonicalFile
         require(file.parentFile == root.canonicalFile) { "Document escapes private storage" }
         return file
     }
+    // Only content-checked types get a real extension; everything else exports inert.
+    private val checkedExtensions = mapOf(
+        "application/pdf" to "pdf", "image/jpeg" to "jpg", "image/png" to "png", "image/gif" to "gif", "image/webp" to "webp",
+        "text/plain" to "txt", "text/csv" to "csv", "application/msword" to "doc", "application/vnd.ms-excel" to "xls",
+        "application/vnd.ms-powerpoint" to "ppt",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" to "docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to "xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" to "pptx",
+    )
+    fun exportExtension(mime: String) = checkedExtensions[mime] ?: "bin" // exact match: validate() only content-checks these spellings
     fun validate(file: File, mime: String) {
         require(file.length() in 1..MAX_FILE_BYTES) { "Document is empty or exceeds 250 MiB" }
         require(Regex("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}").matches(mime)) { "Invalid document MIME type" }

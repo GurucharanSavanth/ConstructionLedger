@@ -123,6 +123,24 @@ class InvoiceLineEditorTest {
         }
     }
 
+    @Test fun invoiceChargeSharesDoNotDependOnLineOrder() {
+        fun draft(vararg ids: String) = EntryDraft.fresh("project").with("description", "Invoice").with("invoiceCharges", "true").with("taxPercent", "18")
+            .with("invoiceLines", JSONArray(ids.map { id -> LedgerViewModel.lineJson(ExpenseLineInput(id, id, mapOf("a" to 333L, "b" to 333L, "c" to 334L).getValue(id))) }).toString())
+        val entered = LedgerViewModel.expense(draft("a", "b", "c")).lines.associate { it.id to it.amountPaise }
+        val reloaded = LedgerViewModel.expense(draft("c", "a", "b")).lines.associate { it.id to it.amountPaise }
+        assertEquals(mapOf("a" to 392L, "b" to 392L, "c" to 396L), entered)
+        assertEquals(entered, reloaded)
+    }
+
+    @Test fun editingAnOlderBillKeepsItsStoredChargeShares() {
+        val bases = mapOf("a" to 333L, "b" to 333L, "c" to 334L)
+        val stored = mapOf("a" to 394L, "b" to 392L, "c" to 394L) // as an older release allocated them, in entry order
+        val draft = EntryDraft.fresh("project").with("description", "Old invoice").with("invoiceCharges", "true").with("taxPercent", "18")
+            .with("originalAmount", "1180").with("originalShares", org.json.JSONObject(stored).toString()).with("originalBases", org.json.JSONObject(bases).toString())
+            .with("invoiceLines", JSONArray(listOf("c", "a", "b").map { LedgerViewModel.lineJson(ExpenseLineInput(it, it, bases.getValue(it))) }).toString())
+        assertEquals(stored, LedgerViewModel.expense(draft).lines.associate { it.id to it.amountPaise })
+    }
+
     @Test fun directLineRetainsOptionalQuantityRateWithoutRecalculatingAmount() {
         val original = ExpenseLineInput("direct", "Cement", 1850000, quantity = "50", rate = "400", quantityUnit = "kg", rateUnit = "kg")
         val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Invoice")

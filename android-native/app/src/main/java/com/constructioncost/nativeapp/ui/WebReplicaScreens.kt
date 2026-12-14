@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import java.time.LocalDate
 
@@ -34,7 +35,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
     val date = rememberLedgerDate()
     val loadedSummary by key(project, date) { remember(project, date) { vm.repository.summary(project, date.today).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<LedgerSummary?>(null) }
     val loadedBills by remember(project) { vm.repository.expenses(project,ExpenseFilter(status="OUTSTANDING",sort="AMOUNT_DESC"),4).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<ExpenseRow>?>(null)
-    val loadedBillTotals by remember(project) { vm.repository.filteredExpenseSummary(project,ExpenseFilter()).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
+    val loadedBillTotals by remember(project) { vm.repository.filteredExpenseSummary(project,ExpenseFilter(postedOnly=true)).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
     val loadedUnpaidTotals by remember(project) { vm.repository.filteredExpenseSummary(project,ExpenseFilter(status="OUTSTANDING")).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
     val loadedPlans by remember(project) { vm.repository.instalments(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<InstalmentRow>?>(null)
     val loadedRecent by remember(project) { vm.repository.activity(project,6,sortByRecordedTime=true).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<ActivityRow>?>(null)
@@ -66,7 +67,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.height(IntrinsicSize.Max)) {
                     Kpi("Money paid",summary.paidPaise,"Actual cash outflow ↗",true,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="PAYMENT")) }
-                    Kpi("Recorded cost",summary.recordedPaise,"${billTotals.count} supplier bills",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="BILLS")) }
+                    Kpi("Recorded cost",summary.recordedPaise,"${billTotals.count} supplier ${if (billTotals.count == 1) "bill" else "bills"}",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="BILLS")) }
                 }
                 Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.height(IntrinsicSize.Max)) {
                     Kpi("Outstanding bills",summary.outstandingPaise,"${unpaidTotals.count} awaiting settlement",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="OUTSTANDING")) }
@@ -147,7 +148,7 @@ private fun EventRow(row:ActivityRow,click:()->Unit) {
         Box(Modifier.size(31.dp).background(WebColors.blueSoft,RoundedCornerShape(9.dp)),contentAlignment=Alignment.Center) { WebIcon(when(row.type){"EXPENSE"->"file";"PAYMENT","REFUND","REVERSAL"->"money";"INSTALMENT"->"calendar";"ATTACHMENT"->"documents";"COMMITMENT"->"contract";else->"time"},Modifier.size(17.dp)) }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text(row.title,style=MaterialTheme.typography.titleMedium)
-            Text(row.party.ifBlank { eventLabel(row.type) },fontSize=12.sp,color=WebColors.muted)
+            if (row.party.isNotBlank()) Text(row.party,fontSize=12.sp,color=WebColors.muted) // the type label is shown on the right
             Text(row.date,fontSize=11.sp,color=WebColors.muted)
         }
         Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -207,7 +208,7 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
             Choice("Filter activities",selectedType,listOf("ALL" to "All activity","EXPENSE" to "Bills and purchases","PAYMENT" to "Payments","INSTALMENT" to "Planned payments","COMMITMENT" to "Contracts","NOTE" to "Work log","ATTACHMENT" to "Files","AUDIT" to "Change logs"),{ type=it;setFilter(filter.copy(status="ALL")) },allowNone = false,modifier = Modifier.weight(1f),showLabel=false)
             Choice("Filter settlement status",filter.status.takeUnless{it in setOf("PAYMENT","BILLS")} ?: "ALL",listOf("ALL" to "Any status","OUTSTANDING" to "Unpaid bills","UNCLASSIFIED" to "Unclassified bills","OVERDUE" to "Overdue planned payments","SETTLED" to "Settled bills / plans"),{ setFilter(filter.copy(status=it)) },allowNone = false,modifier = Modifier.weight(1f),showLabel=false)
         } }
-        item { Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" }.map { it.id to it.name },{ setFilter(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(.7f),showLabel=false,emptyLabel="All cost heads") }
+        item { Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" || it.id==filter.classificationId }.map { it.id to classificationPath(it, classes) },{ setFilter(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(.7f),showLabel=false,emptyLabel="All cost heads") }
         item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom) {
             Box(Modifier.weight(1f)) { DateField("From",filter.fromDate,{ setFilter(filter.copy(fromDate=it)) },compact=true) }
             Box(Modifier.weight(1f)) { DateField("To",filter.toDate,{ setFilter(filter.copy(toDate=it)) },compact=true) }
@@ -215,7 +216,7 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
         } }
         error?.let { item { Text(it,color=MaterialTheme.colorScheme.error) } }
         item { WebCard(color=WebColors.soft) {
-            Text(if (loading) "Loading activity" else "Showing ${rows.size} records",fontWeight=FontWeight.SemiBold)
+            Text(if (loading) "Loading activity" else "Showing ${rows.size} ${if (rows.size == 1) "record" else "records"}",fontWeight=FontWeight.SemiBold)
             if(selectedType in setOf("ALL","EXPENSE")) {
                 val verifiedTotals = totals
                 if (error == null && verifiedTotals != null) {
@@ -280,23 +281,25 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
     val comparison=insightComparison(rows.orEmpty())
     val visibleRows=exploreResults(rows.orEmpty(),levelQuery,sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" }
     val visibleNature=exploreResults(nature,levelQuery,sort,{it.nature.ifBlank { "Unclassified / Legacy" }},{it.amountPaise})
-    val search = levelQuery.trim()
+    var search by remember(project) { mutableStateOf(levelQuery.trim()) }
+    LaunchedEffect(levelQuery) { if (levelQuery.isNotBlank()) delay(250); search = levelQuery.trim() }
+    val paths = remember(classes) { classificationPaths(classes) }
     var searchLimit by remember(project, search) { mutableIntStateOf(50) }
     val searchRows = remember(project, search, searchLimit) {
         if (search.isBlank()) flowOf(emptyList<ActivityRow>()) else vm.repository.activity(
             project, query = search, expenseFilter = ExpenseFilter(query = search), limit = searchLimit + 1)
     }.readLedger(vm)
-    val matchingCategories = exploreResults(classes, search, "name", { classificationPath(it, classes) }, { 0L })
+    val matchingCategories = exploreResults(classes, search, "name", { paths.getValue(it.id) }, { 0L })
     LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             item { Header() }
-            item { WebCard {
+            item { WebCard(Modifier.padding(horizontal=16.dp)) {
                 Field("Search this view",levelQuery,{levelQuery=it.take(200)},showLabel=false)
                 Text("Search all project records, suppliers, items, invoices and categories.", style=MaterialTheme.typography.bodySmall)
                 if(levelQuery.isNotEmpty()) TextButton({levelQuery=""}) { Text("Clear search") }
                 if (search.isBlank()) Choice("Sort by",sort,listOf("highest" to "Highest cost", "lowest" to "Lowest cost", "name" to "Name A–Z"),{sort=it},allowNone=false)
             } }
             if (search.isNotBlank()) {
-                item { WebCard {
+                item { WebCard(Modifier.padding(horizontal=16.dp)) {
                     Text("Matching records", style=MaterialTheme.typography.titleLarge)
                     Text("All records in the current project", color=WebColors.muted)
                     if (searchRows == null) Text("Searching saved records…")
@@ -307,27 +310,29 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                         if (results.size > searchLimit) TextButton({ searchLimit += 50 }) { Text("Show more results") }
                     }
                 } }
-                if (matchingCategories.isNotEmpty()) item { WebCard {
+                if (matchingCategories.isNotEmpty()) item { WebCard(Modifier.padding(horizontal=16.dp)) {
                     Text("Matching categories", style=MaterialTheme.typography.titleLarge)
-                    matchingCategories.forEach { category ->
+                    // Capped: this card isn't lazy, so a one-letter search over a large catalog would compose every match.
+                    matchingCategories.take(50).forEach { category ->
                         TextButton({ activity(ExpenseFilter(classificationId=category.id)) }) {
-                            Text(classificationPath(category, classes))
+                            Text(paths.getValue(category.id))
                         }
                     }
+                    if (matchingCategories.size > 50) Text("${matchingCategories.size} matches. Type more to narrow the list.", color = WebColors.muted)
                 } }
             }
-            else if(tab=="nature") item { WebCard {
+            else if(tab=="nature") item { WebCard(Modifier.padding(horizontal=16.dp)) {
                 Text("Cost by nature",style=MaterialTheme.typography.titleLarge)
                 if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
                 else if(visibleNature.isEmpty()) EmptyPanel("No matches","Try another search.")
                 visibleNature.forEachIndexed { i,row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,Money.sum(nature.map{it.amountPaise}),i) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
             } }
-            else if(rows == null) item { WebCard { Text("Loading this level…") } }
+            else if(rows == null) item { WebCard(Modifier.padding(horizontal=16.dp)) { Text("Loading this level…") } }
             else {
-                if(tab !in listOf("cost","hierarchy") && comparison.totalPaise>0) item { WebCard { Eyebrow("RECORDED BILL COSTS");InsightDonut(comparison) { row ->
+                if(tab !in listOf("cost","hierarchy") && comparison.totalPaise>0) item { WebCard(Modifier.padding(horizontal=16.dp)) { Eyebrow("RECORDED BILL COSTS");InsightDonut(comparison) { row ->
                     activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"},postedOnly=true) else ExpenseFilter(classificationId=row.id,postedOnly=true)})
                 } } }
-                item { WebCard(modifier=Modifier.animateContentSize(animationSpec=tween(220))) {
+                item { WebCard(modifier=Modifier.padding(horizontal=16.dp).animateContentSize(animationSpec=tween(220))) {
                     Text(if(tab=="hierarchy") "Construction cost explorer" else if(tab=="cost") "Cost head explorer" else "Category ranking",style=MaterialTheme.typography.titleLarge)
                     Text(if(tab=="cost") "Cost Head → Subhead → Item / Service → Original Bill" else if(tab=="hierarchy") "Select a stage to see its substages, materials, and original bills." else "Recorded invoices only. Payments, advances and future plans are kept separate.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
                     if(tab in listOf("cost","hierarchy")) OutlinedButton({navigate("categories")}) {Text("+ Categories")}
@@ -348,8 +353,8 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                         }
                     }
                 } }
-                if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("payments") },Modifier.fillMaxWidth()) { Text("Planned payments and agreements") } }
-                if(tab !in listOf("cost","hierarchy")) item { WebCard { MonthlyCashChart(monthly) } }
+                if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("payments") },Modifier.padding(horizontal=16.dp).fillMaxWidth()) { Text("Planned payments and agreements") } }
+                if(tab !in listOf("cost","hierarchy")) item { WebCard(Modifier.padding(horizontal=16.dp)) { MonthlyCashChart(monthly) } }
             }
         }
 }

@@ -49,6 +49,7 @@ class NativeReplicaTest {
             repository.saveInstalment(InstalmentInput(id="chart-plan",projectId="default-project",title="Chart future plan",amountPaise=9_000,dueDate="2026-12-01"))
         }
         compose.onNodeWithText("Explore").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()
         compose.onNodeWithText(label, substring=false).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unclassified", substring=false).fetchSemanticsNodes().isNotEmpty() }
@@ -202,7 +203,7 @@ class NativeReplicaTest {
         val activityRows=runBlocking { repository.journal("default-project",ExpenseFilter(postedOnly=true)).first() }
         val expenseIndex=activityRows.indexOfFirst { it.event.type=="EXPENSE" && it.event.title=="Replica cement invoice" }
         assertTrue("Posted expense must be present in the project journal",expenseIndex>=0)
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Showing ${activityRows.size} records").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Showing ${activityRows.size} ${if (activityRows.size == 1) "record" else "records"}").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(7+expenseIndex)
         compose.onNodeWithText("Replica cement invoice").assertIsDisplayed()
         assertEquals(1_850_000L,runBlocking{repository.summary("default-project").first().recordedPaise})
@@ -224,7 +225,7 @@ class NativeReplicaTest {
         compose.onNodeWithContentDescription("Filter activities: All activity").performClick()
         compose.onNode(hasText("Work log") and hasAnyAncestor(isDialog())).performClick()
         fun awaitCount(count: Int) = compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Showing $count records").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Showing $count ${if (count == 1) "record" else "records"}").fetchSemanticsNodes().isNotEmpty()
         }
         fun more() {
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Show 75 more"))

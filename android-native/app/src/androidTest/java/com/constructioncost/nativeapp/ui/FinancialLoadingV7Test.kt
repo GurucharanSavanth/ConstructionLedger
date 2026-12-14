@@ -83,6 +83,9 @@ class FinancialLoadingV7Test {
         compose.waitUntil(5_000) { !model.state.value.saving && model.state.value.actionError != null }
         assertFalse(model.state.value.recoveryRequired)
         assertEquals("Validation fixture", model.state.value.actionError)
+        compose.runOnIdle { model.command("Loaded") { throw android.database.sqlite.SQLiteConstraintException("Constraint fixture") } }
+        compose.waitUntil(5_000) { !model.state.value.saving && model.state.value.actionError?.startsWith("This change conflicts") == true }
+        assertFalse(model.state.value.recoveryRequired)
         compose.runOnIdle { model.command("Loaded") { throw android.database.sqlite.SQLiteException("Edit read fixture") } }
         compose.waitUntil(5_000) { model.state.value.recoveryRequired && !model.state.value.saving }
         assertTrue(model.state.value.error.orEmpty().contains("Edit read fixture"))

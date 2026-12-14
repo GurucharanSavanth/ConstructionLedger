@@ -4,7 +4,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.platform.LegacyImportMapper
+import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.Money
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -110,6 +112,25 @@ class LegacyImportMapperTest {
         assertEquals(true, mapped.getJSONArray("instalments").getJSONObject(0).getBoolean("remind"))
         assertEquals(0, mapped.getJSONArray("reminders").getJSONObject(0).getInt("leadDays"))
         assertEquals(true, mapped.getJSONArray("reminders").getJSONObject(0).getBoolean("enabled"))
+    }
+
+    @Test fun importedScheduleCanBeEditedAndCancelled() = runBlocking<Unit> {
+        val source = fixture().put("plans", JSONArray().put(JSONObject().put("id", "plan").put("title", "Engineer instalment")
+            .put("amount", 2500000L).put("due", "2026-02-01").put("remind", 2)))
+        val repository = LedgerRepository.inMemory(context)
+        try {
+            repository.replaceRecords(LegacyImportMapper(context).map(source).records)
+            val plan = repository.instalments("legacy-project").first().single()
+            repository.saveInstalment(InstalmentInput(plan.id, "legacy-project", "Engineer instalment", 2400000L, "2026-02-01",
+                remind = true, revision = plan.revision, reminderDays = 5))
+            val edited = repository.instalments("legacy-project").first().single()
+            assertEquals(2400000L, edited.amountPaise)
+            assertEquals(5, edited.reminderDays)
+            repository.cancelInstalment(edited.id, edited.revision)
+            val cancelled = repository.instalments("legacy-project").first().single()
+            assertEquals(true, cancelled.cancelled)
+            assertEquals(5, cancelled.reminderDays)
+        } finally { repository.close() }
     }
 
     @Test fun orphanedAllocationCannotReplaceLedger() {

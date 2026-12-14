@@ -28,6 +28,10 @@ class CommitmentCancellationTest {
             assertEquals(2_000L, repository.summary("p").first().paidPaise)
             assertEquals("s", repository.payments("p").first().single().instalmentId)
             assertEquals(7, repository.instalments("p").first().single { it.id == "s" }.reminderDays)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.saveInstalment(InstalmentInput("late", "p", "Late", 5_000, "2026-12-15", commitmentId = "c")) } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.saveExpense(ExpenseInput(id = "bill", projectId = "p", description = "Late bill", amountPaise = 5_000, date = "2026-12-15", instalmentId = "second")) } }
             repository.validateRecords(repository.exportRecords())
         } finally { repository.close() }
     }

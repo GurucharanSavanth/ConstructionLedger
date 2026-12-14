@@ -8,6 +8,7 @@ import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.domain.ActivityNote
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ExpenseInput
+import com.constructioncost.nativeapp.domain.PaymentInput
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
@@ -44,6 +45,25 @@ class ProjectDeletionTest {
             assertEquals(before, repository.exportRecords().toString())
             assertEquals(listOf("kept-project"), repository.projects.first().map { it.id })
             assertEquals(98_765L, repository.projects.first().single().budgetPaise)
+        } finally { repository.close() }
+    }
+
+    @Test fun deletionRemovesAdvanceAllocationAuditsOfOnlyTheDeletedProject() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            for (project in listOf("gone", "kept")) {
+                repository.saveProject(ProjectInfo(project, project))
+                repository.saveExpense(ExpenseInput(id = "$project-bill", projectId = project, description = "Bill", amountPaise = 1000, date = "2026-10-23"))
+                repository.savePayment(PaymentInput(id = "$project-advance", projectId = project, amountPaise = 600, date = "2026-10-23"))
+                repository.allocateAdvance("$project-advance", "$project-bill", 400, "$project-allocate")
+            }
+            repository.beginProjectDeletion("gone")
+            repository.markProjectDeletionQuarantined("gone")
+            repository.deleteProjectRows("gone")
+            repository.completeProjectDeletion("gone")
+            val audits = repository.exportRecords().getJSONArray("audit_records").toString()
+            assertFalse(audits.contains("gone-"))
+            assertTrue(audits.contains("kept-allocate"))
         } finally { repository.close() }
     }
 

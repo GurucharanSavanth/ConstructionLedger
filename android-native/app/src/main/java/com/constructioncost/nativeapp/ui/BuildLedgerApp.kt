@@ -2,7 +2,15 @@ package com.constructioncost.nativeapp.ui
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import com.constructioncost.nativeapp.R
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,6 +67,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         }
     })
     val state by vm.state.collectAsStateWithLifecycle()
+    DisposableEffect(vm) { onDispose(vm::cancelDraftReplacement) }
     LaunchedEffect(repository) {
         if (vm.state.value.recoveryRequired && !LedgerRecoveryStateStore(context).isRecoveryRequired()) vm.retryInitialization()
     }
@@ -72,11 +82,12 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         save = { listOf(it.query, it.fromDate, it.toDate, it.classificationId.orEmpty(), it.vendorId.orEmpty(), it.status, it.sort, it.directClassification.toString(), it.materialName.orEmpty(), it.missingVendor.toString(), it.postedOnly.toString(),it.costNature.orEmpty()) },
         restore = { ExpenseFilter(it[0],it[1],it[2],it[3].ifBlank { null },it[4].ifBlank { null },it[5],it[6],it.getOrNull(7)=="true",it.getOrNull(8)?.ifBlank { null },it.getOrNull(9)=="true",it.getOrNull(10)=="true",it.getOrNull(11)?.ifBlank{null}) }
     )) { mutableStateOf(ExpenseFilter()) }
-    fun navigate(target: String) {
+    // restore: only tab-bar taps bring back a tab's earlier sub-screens; in-content links open the destination fresh.
+    fun navigate(target: String, restore: Boolean = false) {
         if (!state.ready || state.recoveryRequired) return
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
         nav.navigateIfGraphReady(destination) {
-        if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=true}
+        if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore}
         launchSingleTop = true
     } }
     @Composable fun ProjectContent(content: @Composable () -> Unit) {
@@ -84,23 +95,25 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     }
     fun activity(filter: ExpenseFilter = ExpenseFilter()) { activityFilter = filter; navigate("activity") }
     fun detail(id: String, type: String) { navigate("detail/$type/${Uri.encode(id)}") }
-    LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); vm.dismissMessage() } }
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(state.message) { state.message?.let { haptics.performHapticFeedback(HapticFeedbackType.Confirm); snackbar.showSnackbar(it); vm.dismissMessage() } }
+    LaunchedEffect(state.actionError) { if (state.actionError != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
     WebTheme {
         BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
             val wide = maxWidth >= 760.dp
             val railWidth = if(maxWidth<1100.dp) 190.dp else 222.dp
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, border=BorderStroke(1.dp,WebColors.line)) {
-                    Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal=13.dp,vertical=24.dp)) {
+                    BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
                         Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                            WebIcon("home",Modifier.size(34.dp))
-                            Column { Text("BuildLedger",fontSize=20.sp,fontWeight=FontWeight.ExtraBold);Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
+                            Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp))
+                            Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
                         }
-                        webDestinations.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target) } }
+                        webDestinations.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } }
                         Spacer(Modifier.weight(1f))
                         Text("●  Stored on this device",color=WebColors.teal,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                         Text("Private, offline-first\nBack up your project regularly.",Modifier.padding(top=9.dp),fontSize=12.sp,color=WebColors.muted)
-                    }
+                    } }
                 }
                 Scaffold(Modifier.weight(1f),containerColor=WebColors.background,
                     snackbarHost={ SnackbarHost(snackbar) },
@@ -109,7 +122,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=76.dp).padding(horizontal=if(wide) 40.dp else 16.dp,vertical=14.dp),
                                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    if(route in listOf("entry-form","allocate","payments","vendors","projects")) IconButton({ nav.popBackStack() }) { WebIcon("back",Modifier.semanticsLabel("Back")) }
+                                    if(route in listOf("entry-form","allocate","payments","vendors","projects")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back")) }
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
                                     TextButton({ navigate("projects") }, Modifier.weight(1f).semantics { contentDescription = "Select project. Current project: $projectName" }) {
                                         Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
@@ -128,11 +141,11 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                         Column {
                             HorizontalDivider(color=WebColors.line)
                             Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal=3.dp,vertical=6.dp)) {
-                                webDestinations.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target) } } }
+                                webDestinations.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
                             }
                         }
                     } }) { padding ->
-                    Column(Modifier.fillMaxSize().padding(padding)) {
+                    Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (state.recoveryState == com.constructioncost.nativeapp.data.local.LedgerRecoveryState.PREFERENCES_UNAVAILABLE) {
                             Text(state.error ?: "Preferences are unavailable. Unsaved drafts and settings may be lost when the app closes.",
                                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.error)
@@ -152,18 +165,18 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable("explore") { ProjectContent { key(state.projectId) { WebExploreScreen(vm,::activity,::detail,::navigate,enableReminders={actions.setReminders(true)}) } } }
                                 composable("payments") { ProjectContent { PaymentsScreen(vm,{ navigate("entry-form") },::detail) } }
                                 composable("calendar") { ProjectContent { WebExploreScreen(vm,::activity,::detail,::navigate,"calendar") {actions.setReminders(true)} } }
-                                dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.popBackStack()}) { ProjectContent { CategoriesScreen(vm) } } }
+                                dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()}) { ProjectContent { CategoriesScreen(vm) } } }
                                 composable("vendors") { ProjectContent { key(state.projectId) { VendorsScreen(vm,::activity,::detail) } } }
                                 composable("projects") { ProjectsScreen(vm,actions) }
-                                dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup & Restore",{nav.popBackStack()}) {
-                                    BackupScreen(vm,actions.copy(restoreBackup={ password -> nav.popBackStack(); actions.restoreBackup(password) }))
+                                dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup & Restore",{nav.navigateUp()}) {
+                                    BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))
                                 } }
-                                dialog("settings",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { key(state.projectId) { NativeModal("Project settings",{nav.popBackStack()}) {
+                                dialog("settings",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { key(state.projectId) { NativeModal("Project settings",{nav.navigateUp()}) {
                                     SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")})
                                 } } }
                                 dialog("detail/{type}/{id}",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { entry -> ProjectContent { key(state.projectId) {
-                                    NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";else->"Entry details"},{nav.popBackStack()}) {
-                                        DetailScreen(vm,entry.arguments?.getString("id").orEmpty(),entry.arguments?.getString("type").orEmpty(),actions,{ navigate("entry-form") },::detail,showTitle=false,onDeleted={nav.popBackStack()})
+                                    NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";else->"Entry details"},{nav.navigateUp()}) {
+                                        DetailScreen(vm,entry.arguments?.getString("id").orEmpty(),entry.arguments?.getString("type").orEmpty(),actions,{ navigate("entry-form") },::detail,showTitle=false,onDeleted={nav.navigateUp()})
                                     }
                                 } } }
                             }
@@ -189,7 +202,7 @@ private fun NativeModal(title:String,close:()->Unit,content:@Composable ()->Unit
     Surface(Modifier.fillMaxWidth(.94f).widthIn(max=980.dp).fillMaxHeight(.91f).imePadding(),shape=RoundedCornerShape(14.dp),color=Color.White) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                Text(title,Modifier.weight(1f).semantics { heading() },style=MaterialTheme.typography.titleLarge)
                 IconButton(close,Modifier.semanticsLabel("Close")) {Text("×",fontSize=28.sp,color=WebColors.muted)}
             }
             Box(Modifier.weight(1f)) {content()}
@@ -208,11 +221,11 @@ private fun WebHeaderButton(icon: String,label: String,click: () -> Unit) {
 
 @Composable
 private fun WebNavItem(target: String,label: String,selected: Boolean,compact: Boolean,click: () -> Unit) {
-    Surface(onClick=click,modifier=Modifier.fillMaxWidth().padding(1.dp),shape=RoundedCornerShape(if(compact) 8.dp else 12.dp),
+    Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(1.dp),shape=RoundedCornerShape(if(compact) 8.dp else 12.dp),
         color=if(selected) WebColors.blueSoft else WebColors.header,contentColor=if(selected) WebColors.blue else WebColors.muted) {
         if(compact) Column(Modifier.padding(vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)) {
             WebIcon(target,Modifier.size(21.dp),if(selected) WebColors.blue else WebColors.muted)
-            Text(label,fontSize=10.sp,fontWeight=FontWeight.SemiBold,maxLines=1)
+            Text(label,fontWeight=FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=7.sp,maxFontSize=10.sp))
         } else Row(Modifier.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
             WebIcon(target,tint=if(selected) WebColors.blue else WebColors.muted);Text(label,fontWeight=FontWeight.SemiBold)
         }

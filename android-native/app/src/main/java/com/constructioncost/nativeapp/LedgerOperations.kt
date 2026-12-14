@@ -267,9 +267,10 @@ class LedgerOperations(private val app: ConstructionApplication) {
         val packageFile = ProjectWorkbookExport.create(app.cacheDir, repository, documents, projectId, ::progress)
         try {
             progress("Saving verified project package")
-            val written = app.contentResolver.openOutputStream(uri, "wt")?.use { output -> packageFile.inputStream().use { DocumentPolicy.copy(it, output, ArchiveIO.MAX_ARCHIVE_BYTES) } }
-                ?: error("Cannot create project export destination")
-            check(written == packageFile.length()) { "Project export destination did not save the verified package completely" }
+            LedgerExports.writing(app.contentResolver, uri) { output ->
+                val written = packageFile.inputStream().use { DocumentPolicy.copy(it, output, ArchiveIO.MAX_ARCHIVE_BYTES) }
+                check(written == packageFile.length()) { "Project export destination did not save the verified package completely" }
+            }
             message("Project Excel package exported")
         } finally { packageFile.delete() }
     }

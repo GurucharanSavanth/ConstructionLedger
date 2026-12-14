@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -42,6 +43,18 @@ internal fun previewText(file: File): String = file.reader(Charsets.UTF_8).use {
     }
     if (reader.read() >= 0) text.append("\n\nPreview limited to the first 1 MiB of text. Export the original to read the complete file.")
     text.toString()
+}
+
+internal fun previewChunks(text: String): List<String> = text.lines().flatMap { line ->
+    buildList {
+        var start = 0
+        do {
+            var end = minOf(start + 4096, line.length)
+            if (end < line.length && Character.isHighSurrogate(line[end - 1])) end--
+            add(line.substring(start, end))
+            start = end
+        } while (start < line.length)
+    }
 }
 
 internal fun previewImage(file: File): Bitmap {
@@ -113,7 +126,12 @@ fun DocumentPreviewScreen(info: AttachmentInfo, store: AttachmentStore, back: ()
                     }
                 }
             }
-            text?.let { Text(it, Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) }
+            text?.let { content ->
+                val chunks = remember(content) { previewChunks(content) }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                    items(chunks.size) { index -> Text(chunks[index]) }
+                }
+            }
         }
     }
 }

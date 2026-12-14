@@ -51,6 +51,7 @@ class RecordBoundariesTest {
                 date = "2026-10-22", allocations = listOf(PaymentAllocationInput("max-expense", Long.MAX_VALUE))))
             sourceRepo.savePayment(PaymentInput(id = "small-payment", projectId = "small-project", amountPaise = 1,
                 date = "2026-10-22", allocations = listOf(PaymentAllocationInput("small-expense", 1))))
+            assertTrue(sourceRepo.instalments("max-project").first().isEmpty() && sourceRepo.instalments("small-project").first().isEmpty())
 
             val archive = File(sourceContext.cacheDir, "cross-project.blbackup")
             val sourceStore = AttachmentStore(sourceContext, sourceRepo)

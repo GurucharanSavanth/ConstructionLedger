@@ -8,6 +8,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.performScrollToNode
@@ -85,9 +87,9 @@ class EntryFlowTest {
         compose.onNodeWithText("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("Cost head: None").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithContentDescription("Cost category: None").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription("Cost head: None").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Cost category: None").performScrollTo().performClick()
         compose.onNodeWithText("Create category…").performClick()
         compose.onNodeWithText("Category name").performTextInput("Pool equipment")
         compose.onNodeWithText("Create and select").performClick()
@@ -95,7 +97,7 @@ class EntryFlowTest {
             runBlocking { repository.classifications("default-project").first().any { it.name == "Pool equipment" } }
         }
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("Cost head: Pool equipment").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithContentDescription("Cost category: Pool equipment").fetchSemanticsNodes().isNotEmpty()
         }
         val category = runBlocking { repository.classifications("default-project").first().single { it.name == "Pool equipment" } }
         val storedDraft = runBlocking { withTimeout(10_000) {
@@ -104,8 +106,11 @@ class EntryFlowTest {
             } }.asMap().values.filterIsInstance<String>().first { it.contains(category.id) && it.contains("COST") }
         } }
         assertEquals(category.id, EntryDraft.read(storedDraft).get("COST"))
-        compose.onNodeWithText("Find a category").performScrollTo().performTextInput("Pool equipment")
-        compose.waitUntil(30_000) { compose.onAllNodesWithText("Pool equipment").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Cost category: Pool equipment").performScrollTo().performClick()
+        compose.onNodeWithText("Search Cost category").performTextInput("Pool equip")
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText("Pool equipment") and hasClickAction() and !hasContentDescription("Cost category: Pool equipment")).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText("Close").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Search Cost category").fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { repository.classifications("default-project").first().any { it.name == "Pool equipment" } })
         compose.onNodeWithText("Material / item").performScrollTo().performTextInput("Pump")
         compose.onNodeWithText("Final amount (₹)").performScrollTo().performTextInput("50")

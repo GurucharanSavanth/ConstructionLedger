@@ -32,7 +32,6 @@ lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime-compose", v
 navigation = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 datastore = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
-room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }

@@ -145,7 +145,7 @@ class VendorNavigationTest {
         openSuppliers()
         compose.onNodeWithText("Original supplier", substring = false).performScrollTo().performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Showing 1 records").fetchSemanticsNodes().isNotEmpty() ||
+            compose.onAllNodesWithText("Showing 1 record").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("No matching activity").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("First house cement"))

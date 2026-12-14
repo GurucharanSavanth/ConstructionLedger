@@ -1,0 +1,25 @@
+package com.constructioncost.nativeapp.platform.files
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PreviewChunksTest {
+    @Test fun splitsLinesAndBoundsLongLinesWithoutLosingText() {
+        val long = "x".repeat(10_000)
+        val text = "a,b\n\n$long\nend"
+        val chunks = previewChunks(text)
+        assertTrue(chunks.all { it.length <= 4096 })
+        assertEquals(listOf("a,b", ""), chunks.take(2))
+        assertEquals("end", chunks.last())
+        assertEquals(text.replace("\n", ""), chunks.joinToString(""))
+        assertEquals(6, chunks.size)
+    }
+
+    @Test fun neverSplitsASurrogatePair() {
+        val line = "x".repeat(4095) + "😀" + "y"
+        val chunks = previewChunks(line)
+        assertEquals(listOf("x".repeat(4095), "😀y"), chunks)
+        assertTrue(chunks.none { it.isNotEmpty() && Character.isHighSurrogate(it.last()) })
+    }
+}

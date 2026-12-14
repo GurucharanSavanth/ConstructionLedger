@@ -7,6 +7,7 @@ import com.constructioncost.nativeapp.data.backup.ArchiveIO
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
+import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
@@ -40,7 +41,9 @@ internal object ProjectWorkbookExport {
                 ProjectWorkbookWriter.write(workbook, project, attachments) { consume ->
                     var projectSeen = false
                     var budget: Long? = null
+                    var rows = 0
                     repository.forEachExportRow(projectId) { table, row ->
+                        if (++rows % 1000 == 0) onProgress("Writing project workbook: $rows rows")
                         if (table == "projects") {
                             check(row.getString("name") == project.name && row.getLong("revision") == project.revision &&
                                 row.getBoolean("archived") == project.archived) { "Project changed while preparing export. Please retry." }
@@ -53,13 +56,13 @@ internal object ProjectWorkbookExport {
                 }
                 val entries = mutableListOf<ExportFile>()
                 var packageFiles = emptyList<ExportFile>()
-                ZipOutputStream(FileOutputStream(output)).use { zip ->
+                ZipOutputStream(FileOutputStream(output).buffered(64 * 1024)).use { zip ->
                     writeZip(zip, "workbook.xlsx", workbook)
                     entries += ExportFile("workbook.xlsx", "BuildLedger project workbook", workbook.length(), sha256(workbook))
                     attachments.forEachIndexed { index, info ->
                         onProgress("Verifying original ${index + 1} of ${attachments.size}")
                         val original = documents.verifiedFile(info)
-                        val path = "attachments/attachment-${(index + 1).toString().padStart(6, '0')}.bin"
+                        val path = attachmentPath(index, info)
                         writeZip(zip, path, original)
                         entries += ExportFile(path, info.name, original.length(), sha256(original), info.id)
                     }
@@ -92,6 +95,9 @@ internal object ProjectWorkbookExport {
         }
     }
 
+    internal fun attachmentPath(index: Int, info: AttachmentInfo) =
+        "attachments/attachment-${(index + 1).toString().padStart(6, '0')}.${DocumentPolicy.exportExtension(info.mimeType)}"
+
     private data class ExportFile(val path: String, val name: String, val size: Long, val sha256: String, val attachmentId: String? = null)
     private fun entriesJson(entries: List<ExportFile>) = JSONArray().also { array -> entries.forEach { file ->
         array.put(JSONObject().put("path", file.path).put("name", file.name).put("size", file.size).put("sha256", file.sha256).apply { file.attachmentId?.let { put("id", it) } })
@@ -100,11 +106,7 @@ internal object ProjectWorkbookExport {
         zip.putNextEntry(ZipEntry(path)); FileInputStream(file).use { input -> input.copyTo(zip, 64 * 1024) }; zip.closeEntry()
     }
     private fun writeZip(zip: ZipOutputStream, path: String, bytes: ByteArray) { zip.putNextEntry(ZipEntry(path)); zip.write(bytes); zip.closeEntry() }
-    private fun sha256(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input -> val buffer = ByteArray(64 * 1024); while (true) { val read = input.read(buffer); if (read < 0) break; digest.update(buffer, 0, read) } }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun sha256(file: File) = DocumentPolicy.sha256(file)
     private fun sha256(bytes: ByteArray): String = java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     private fun verifyPackage(file: File, exportedFiles: List<ExportFile>, files: List<ExportFile>) {
         ZipFile(file).use { zip ->
@@ -141,7 +143,7 @@ internal object ProjectWorkbookExport {
                         "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml", "xl/worksheets/sheet3.xml",
                         "xl/tables/table1.xml", "xl/drawings/drawing1.xml", "xl/charts/chart1.xml", "xl/charts/chart2.xml",
                         "xl/charts/chart3.xml", "xl/styles.xml"
-                    ).forEach { require(workbook.getEntry(it) != null) { "Workbook is missing $it" } }
+                    ).plus(ProjectWorkbookWriter.readableParts).forEach { require(workbook.getEntry(it) != null) { "Workbook is missing $it" } }
                     val summary = workbook.getInputStream(workbook.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().use { it.readText() }
                     val analytics = workbook.getInputStream(workbook.getEntry("xl/worksheets/sheet3.xml")).bufferedReader().use { it.readText() }
                     val chart = workbook.getInputStream(workbook.getEntry("xl/charts/chart1.xml")).bufferedReader().use { it.readText() }
@@ -173,6 +175,7 @@ internal object ProjectWorkbookWriter {
             .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
     }
     private fun cell(ref: String, value: String): String {
+        if (value.isEmpty()) return "" // an absent cell is blank; 400k empty-string cells only bloat the file
         val suffix = " [Full content: xl/overflow-records.jsonl]"
         val display = if (value.length <= 32_767) value else {
             var end = 32_767 - suffix.length
@@ -184,7 +187,7 @@ internal object ProjectWorkbookWriter {
     private fun number(ref: String, value: String, style: Int = 0) = "<c r=\"$ref\"${if (style == 0) "" else " s=\"$style\""}><v>$value</v></c>"
     private fun amount(paise: Long?) = paise?.let { BigDecimal.valueOf(it, 2).setScale(2).toPlainString() }.orEmpty()
     private fun text(row: JSONObject, key: String) = if (row.isNull(key)) "" else row.optString(key, "")
-    private fun excelDate(value: String): Long? = runCatching { LocalDate.parse(value).toEpochDay() - LocalDate.of(1899, 12, 30).toEpochDay() }.getOrNull()
+    private fun excelDate(value: String): Long? = if (value.isEmpty()) null else runCatching { LocalDate.parse(value).toEpochDay() - LocalDate.of(1899, 12, 30).toEpochDay() }.getOrNull()
     private fun label(ref: String, value: String, style: Int = 0) =
         "<c r=\"$ref\"${if (style == 0) "" else " s=\"$style\""} t=\"inlineStr\"><is><t xml:space=\"preserve\">${xml(value)}</t></is></c>"
     private fun formula(ref: String, value: String, cachedPaise: Long, style: Int = 5) =
@@ -199,6 +202,59 @@ internal object ProjectWorkbookWriter {
     private data class SupplierTotals(val label: String, var billedPaise: Long = 0, var settledPaise: Long = 0)
     private data class Ranking(val label: String, val paise: Long, val criterion: String, val placeholder: Boolean = false)
     private data class ChartSeries(val label: String, val values: List<Long>, val color: String)
+
+    private class SheetSpec(val title: String, val file: String, val table: String, val tableId: Int, val headers: List<String>, val widths: List<Int>)
+    private val readableSheets = listOf(
+        SheetSpec("Bills", "sheet4", "table2", 2, listOf("Date", "Invoice no.", "Description", "Supplier", "Bill amount (INR)", "Settled (INR)", "Outstanding (INR)", "Status", "Note", "Bill ID"), listOf(13, 16, 36, 24, 18, 16, 18, 13, 36, 28)),
+        SheetSpec("Payments", "sheet5", "table3", 3, listOf("Date", "Type", "Paid to", "Reference", "Amount (INR)", "Note", "Payment ID"), listOf(13, 12, 24, 22, 18, 36, 28)),
+        SheetSpec("Schedules", "sheet6", "table4", 4, listOf("Due date", "Title", "Supplier", "Scheduled (INR)", "Paid (INR)", "Outstanding (INR)", "Status", "Note", "Schedule ID"), listOf(13, 32, 24, 18, 16, 18, 13, 36, 28)),
+        SheetSpec("Contracts", "sheet7", "table5", 5, listOf("Date", "Title", "Supplier", "Agreed (INR)", "Status", "Note", "Contract ID"), listOf(13, 32, 24, 18, 12, 36, 28)),
+        SheetSpec("Suppliers", "sheet8", "table6", 6, listOf("Supplier", "Billed (INR)", "Settled (INR)", "Outstanding (INR)", "Supplier ID"), listOf(30, 18, 18, 18, 28))
+    )
+    internal val readableParts = readableSheets.flatMap { listOf("xl/worksheets/${it.file}.xml", "xl/tables/${it.table}.xml") }
+
+    private sealed interface Cell {
+        data class Text(val value: String) : Cell
+        data class Money(val paise: Long?) : Cell
+        data class Date(val iso: String) : Cell
+    }
+
+    private class ReadableSheet(val spec: SheetSpec, private val rowsFile: File) {
+        private val writer = rowsFile.bufferedWriter()
+        private var rows = 0
+        private fun column(index: Int) = ('A' + index).toString()
+        fun row(vararg cells: Cell) {
+            rows++
+            require(rows <= 1_048_575) { "Excel supports at most 1,048,575 rows per worksheet" }
+            val r = rows + 1
+            writer.write("<row r=\"$r\">")
+            cells.forEachIndexed { index, value ->
+                val ref = "${column(index)}$r"
+                writer.write(when (value) {
+                    is Cell.Text -> cell(ref, value.value)
+                    is Cell.Money -> value.paise?.let { number(ref, amount(it), 5) } ?: cell(ref, "")
+                    is Cell.Date -> excelDate(value.iso)?.let { number(ref, it.toString(), 7) } ?: cell(ref, value.iso)
+                })
+            }
+            writer.write("</row>")
+        }
+        fun writeTo(zip: ZipOutputStream) {
+            writer.close()
+            val last = column(spec.headers.lastIndex)
+            val end = (rows + 1).coerceAtLeast(2)
+            val widths = spec.widths.mapIndexed { index, width -> "<col min=\"${index + 1}\" max=\"${index + 1}\" width=\"$width\" customWidth=\"1\"/>" }.joinToString("")
+            zip.putNextEntry(ZipEntry("xl/worksheets/${spec.file}.xml"))
+            zip.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"18\"/><cols>$widths</cols><sheetData><row r=\"1\">" +
+                spec.headers.mapIndexed { index, header -> cell("${column(index)}1", header) }.joinToString("") + "</row>").toByteArray(Charsets.UTF_8))
+            rowsFile.inputStream().use { it.copyTo(zip, 64 * 1024) }
+            zip.write("</sheetData><tableParts count=\"1\"><tablePart r:id=\"rId1\"/></tableParts></worksheet>".toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+            writeText(zip, "xl/worksheets/_rels/${spec.file}.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/table\" Target=\"../tables/${spec.table}.xml\"/></Relationships>")
+            writeText(zip, "xl/tables/${spec.table}.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><table xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" id=\"${spec.tableId}\" name=\"${spec.title}Table\" displayName=\"${spec.title}Table\" ref=\"A1:$last$end\" totalsRowShown=\"0\"><autoFilter ref=\"A1:$last$end\"/><tableColumns count=\"${spec.headers.size}\">" +
+                spec.headers.mapIndexed { index, header -> "<tableColumn id=\"${index + 1}\" name=\"${xml(header)}\"/>" }.joinToString("") + "</tableColumns><tableStyleInfo name=\"TableStyleMedium2\" showFirstColumn=\"0\" showLastColumn=\"0\" showRowStripes=\"1\" showColumnStripes=\"0\"/></table>")
+        }
+        fun discard() { runCatching { writer.close() }; rowsFile.delete() }
+    }
 
     private class DashboardAnalytics(private val today: LocalDate) {
         var billedPaise = 0L
@@ -274,6 +330,8 @@ internal object ProjectWorkbookWriter {
         }
         fun categories() = categories.entries.sortedWith(compareByDescending<Map.Entry<String, CategoryTotals>> { it.value.paise }.thenBy { it.value.label }).take(10)
             .map { (id, total) -> Ranking(total.label, total.paise, id) }.ifEmpty { listOf(Ranking("No classified costs", 0L, "", true)) }
+        fun allSuppliers() = suppliers.entries.sortedWith(compareByDescending<Map.Entry<String, SupplierTotals>> { it.value.billedPaise - it.value.settledPaise }
+            .thenBy { it.value.label }).map { it.key to it.value }
         fun suppliers() = suppliers.entries.map { (id, total) ->
             Ranking(total.label.ifBlank { "Unassigned supplier" }, Math.subtractExact(total.billedPaise, total.settledPaise), id)
         }
@@ -282,7 +340,7 @@ internal object ProjectWorkbookWriter {
     }
 
     suspend fun write(target: File, project: ProjectInfo, attachments: List<AttachmentInfo>, writeRows: suspend ((String, JSONObject) -> Unit) -> Unit) = withContext(Dispatchers.IO) {
-        val attachmentPaths = attachments.mapIndexed { index, info -> info.id to "attachments/attachment-${(index + 1).toString().padStart(6, '0')}.bin" }.toMap()
+        val attachmentPaths = attachments.mapIndexed { index, info -> info.id to ProjectWorkbookExport.attachmentPath(index, info) }.toMap()
         val links = mutableListOf<Pair<String, String>>()
         var rowCount = 0
         val today = LocalDate.now()
@@ -290,19 +348,23 @@ internal object ProjectWorkbookWriter {
         val analytics = DashboardAnalytics(today)
         val overflow = File(target.parentFile, "${target.name}-overflow-${UUID.randomUUID()}.jsonl")
         val overflowWriter = overflow.bufferedWriter()
+        val readable = mutableListOf<ReadableSheet>()
         try {
-        ZipOutputStream(FileOutputStream(target)).use { zip ->
+        // Built inside try so a failed open still discards the temp files already created.
+        readableSheets.mapTo(readable) { ReadableSheet(it, File(target.parentFile, "${target.name}-${it.file}-${UUID.randomUUID()}.xml")) }
+        val (billSheet, paymentSheet, scheduleSheet, contractSheet, supplierSheet) = readable
+        ZipOutputStream(FileOutputStream(target).buffered(64 * 1024)).use { zip ->
             zip.putNextEntry(ZipEntry("xl/worksheets/sheet2.xml"))
-            zip.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"><pane xSplit=\"3\" ySplit=\"1\" topLeftCell=\"D2\" activePane=\"bottomRight\" state=\"frozen\"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"18\"/><cols><col min=\"1\" max=\"1\" width=\"25\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"26\" customWidth=\"1\"/><col min=\"3\" max=\"3\" width=\"14\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"32\" customWidth=\"1\"/><col min=\"5\" max=\"5\" width=\"24\" customWidth=\"1\"/><col min=\"6\" max=\"9\" width=\"18\" customWidth=\"1\"/><col min=\"10\" max=\"10\" width=\"22\" customWidth=\"1\"/><col min=\"11\" max=\"11\" width=\"30\" customWidth=\"1\"/><col min=\"12\" max=\"12\" width=\"60\" customWidth=\"1\"/><col min=\"13\" max=\"14\" width=\"22\" customWidth=\"1\"/></cols><sheetData><row r=\"1\">" + headers.mapIndexed { i, value -> cell("${columns[i]}1", value) }.joinToString("") + "</row>").toByteArray(Charsets.UTF_8))
+            zip.write(("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"><pane xSplit=\"3\" ySplit=\"1\" topLeftCell=\"D2\" activePane=\"bottomRight\" state=\"frozen\"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight=\"18\"/><cols><col min=\"1\" max=\"1\" width=\"25\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"26\" customWidth=\"1\"/><col min=\"3\" max=\"3\" width=\"14\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"32\" customWidth=\"1\"/><col min=\"5\" max=\"5\" width=\"24\" customWidth=\"1\"/><col min=\"6\" max=\"9\" width=\"18\" customWidth=\"1\"/><col min=\"10\" max=\"10\" width=\"22\" customWidth=\"1\"/><col min=\"11\" max=\"11\" width=\"30\" customWidth=\"1\"/><col min=\"12\" max=\"12\" width=\"60\" customWidth=\"1\"/><col min=\"13\" max=\"16\" width=\"22\" customWidth=\"1\"/></cols><sheetData><row r=\"1\">" + headers.mapIndexed { i, value -> cell("${columns[i]}1", value) }.joinToString("") + "</row>").toByteArray(Charsets.UTF_8))
             writeRows { table, row ->
                 rowCount++
                 require(rowCount <= 1_048_575) { "Excel supports at most 1,048,575 project rows per worksheet" }
                 val excelRow = rowCount + 1
                 val type = when (table) {
                     "expenses" -> if (row.optBoolean("voided")) "Voided expense" else "Expense"
-                    "expense_lines" -> "Expense line"
+                    "expense_lines" -> if (row.optBoolean("_voided")) "Voided expense line" else "Expense line"
                     "payments" -> "Payment"
-                    "payment_allocations" -> "Settlement"
+                    "payment_allocations" -> if (text(row, "_paymentKind") == "REFUND") "Settlement refund" else if (text(row, "_paymentKind") == "REVERSAL") "Settlement reversal" else "Settlement"
                     "classification_allocations" -> if (row.optBoolean("_voided")) "Voided classification allocation" else if (text(row, "dimension") == "COST") "Cost allocation" else "Classification allocation"
                     "instalments" -> when {
                         row.optBoolean("cancelled") -> "Cancelled schedule"
@@ -319,7 +381,9 @@ internal object ProjectWorkbookWriter {
                     else -> table.replace('_', ' ').replaceFirstChar { it.uppercase() }
                 }
                 val rawAmount = when (table) {
-                    "expenses", "expense_lines", "commitments", "budgets", "payment_allocations", "classification_allocations" -> if (row.isNull("amountPaise")) null else row.optLong("amountPaise")
+                    "expenses", "expense_lines", "commitments", "budgets", "classification_allocations" -> if (row.isNull("amountPaise")) null else row.optLong("amountPaise")
+                    // Refund and reversal allocations take money back from a bill, so they're negative like their payments.
+                    "payment_allocations" -> if (row.isNull("amountPaise")) null else row.optLong("amountPaise") * if (text(row, "_paymentKind").let { it == "REFUND" || it == "REVERSAL" }) -1 else 1
                     "payments" -> if (row.isNull("amountPaise")) null else row.optLong("amountPaise") * if (text(row, "kind") == "PAYMENT") 1 else -1
                     "instalments" -> if (row.optBoolean("cancelled")) 0L else row.optLong("amountPaise") - row.optLong("_paidPaise")
                     else -> null
@@ -328,6 +392,34 @@ internal object ProjectWorkbookWriter {
                 val categoryDimension = if (table == "classification_allocations") text(row, "dimension") else ""
                 val category = if (table == "classification_allocations") text(row, "_classificationName") else ""
                 analytics.record(table, row, rawAmount, settled)
+                when (table) {
+                    "expenses" -> {
+                        val voided = row.optBoolean("voided")
+                        val billed = row.optLong("amountPaise")
+                        val paid = settled ?: 0L
+                        billSheet.row(Cell.Date(text(row, "date")), Cell.Text(text(row, "invoiceNumber")), Cell.Text(text(row, "description")),
+                            Cell.Text(text(row, "_vendorName")), Cell.Money(billed), Cell.Money(paid),
+                            Cell.Money(if (voided) null else Math.subtractExact(billed, paid)),
+                            Cell.Text(when { voided -> "Voided"; paid >= billed -> "Paid"; paid > 0 -> "Partly paid"; else -> "Unpaid" }),
+                            Cell.Text(text(row, "note")), Cell.Text(text(row, "id")))
+                    }
+                    "payments" -> paymentSheet.row(Cell.Date(text(row, "date")),
+                        Cell.Text(when (text(row, "kind")) { "PAYMENT" -> "Payment"; "REFUND" -> "Refund"; "REVERSAL" -> "Reversal"; else -> text(row, "kind") }),
+                        Cell.Text(text(row, "_vendorName")), Cell.Text(text(row, "reference")), Cell.Money(rawAmount),
+                        Cell.Text(text(row, "note")), Cell.Text(text(row, "id")))
+                    "instalments" -> {
+                        val cancelled = row.optBoolean("cancelled")
+                        val due = text(row, "dueDate")
+                        val outstanding = rawAmount ?: 0L
+                        scheduleSheet.row(Cell.Date(due), Cell.Text(text(row, "title")), Cell.Text(text(row, "_vendorName")),
+                            Cell.Money(row.optLong("amountPaise")), Cell.Money(row.optLong("_paidPaise")), Cell.Money(outstanding),
+                            Cell.Text(when { cancelled -> "Cancelled"; outstanding <= 0 -> "Paid"; due < todayText -> "Overdue"; due == todayText -> "Due today"; else -> "Upcoming" }),
+                            Cell.Text(text(row, "note")), Cell.Text(text(row, "id")))
+                    }
+                    "commitments" -> contractSheet.row(Cell.Date(text(row, "date")), Cell.Text(text(row, "title")), Cell.Text(text(row, "_vendorName")),
+                        Cell.Money(row.optLong("amountPaise")), Cell.Text(if (row.optBoolean("archived")) "Archived" else "Active"),
+                        Cell.Text(text(row, "note")), Cell.Text(text(row, "id")))
+                }
                 val filePath = if (table == "attachments") attachmentPaths[row.optString("id")] ?: error("Project attachment inventory changed") else ""
                 val values = listOf(type, text(row, "id"), text(row, "date").ifBlank { text(row, "dueDate") }.ifBlank { text(row, "_expenseDate") },
                     text(row, "description").ifBlank { text(row, "_expenseDescription") }.ifBlank { text(row, "title") }.ifBlank { text(row, "name") }, text(row, "_vendorName"), rawAmount?.toString().orEmpty(),
@@ -369,6 +461,11 @@ internal object ProjectWorkbookWriter {
             val categories = analytics.categories()
             val suppliers = analytics.suppliers()
             val schedules = analytics.scheduledMonths()
+            analytics.allSuppliers().forEach { (id, total) ->
+                supplierSheet.row(Cell.Text(total.label.ifBlank { "Unassigned supplier" }), Cell.Money(total.billedPaise), Cell.Money(total.settledPaise),
+                    Cell.Money(Math.subtractExact(total.billedPaise, total.settledPaise)), Cell.Text(id))
+            }
+            readable.forEach { it.writeTo(zip) }
             writeText(zip, "xl/worksheets/sheet1.xml", dashboardSheet(project, analytics, schedules))
             writeText(zip, "xl/worksheets/sheet3.xml", analyticsSheet(trend, categories, suppliers, schedules))
             writeText(zip, "xl/worksheets/_rels/sheet1.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing1.xml\"/></Relationships>")
@@ -378,8 +475,8 @@ internal object ProjectWorkbookWriter {
             writeText(zip, "xl/charts/chart1.xml", lineChart("Recorded bills and net cash (INR)", trend.map { it.first }, listOf(ChartSeries("Recorded bills", trend.map { it.second.billedPaise }, "147D78"), ChartSeries("Net cash posted", trend.map { it.second.cashPaise }, "0B70B9"))))
             writeText(zip, "xl/charts/chart2.xml", barChart("Classified bill allocation (INR)", "Classified allocation", categories, "147D78"))
             writeText(zip, "xl/charts/chart3.xml", barChart("Supplier unpaid bills (INR)", "Unpaid bill exposure", suppliers, "C66A20"))
-            writeText(zip, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Dashboard\" sheetId=\"1\" r:id=\"rId1\"/><sheet name=\"Analytics\" sheetId=\"2\" r:id=\"rId2\"/><sheet name=\"Records\" sheetId=\"3\" r:id=\"rId3\"/></sheets><calcPr calcId=\"191029\" calcMode=\"auto\" fullCalcOnLoad=\"1\" forceFullCalc=\"1\"/></workbook>")
-            writeText(zip, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet3.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet2.xml\"/><Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>")
+            writeText(zip, "xl/workbook.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"Dashboard\" sheetId=\"1\" r:id=\"rId1\"/>" + readableSheets.mapIndexed { index, sheet -> "<sheet name=\"${sheet.title}\" sheetId=\"${index + 4}\" r:id=\"rId${index + 5}\"/>" }.joinToString("") + "<sheet name=\"Analytics\" sheetId=\"2\" r:id=\"rId2\"/><sheet name=\"Records\" sheetId=\"3\" r:id=\"rId3\"/></sheets><calcPr calcId=\"191029\" calcMode=\"auto\" fullCalcOnLoad=\"1\" forceFullCalc=\"1\"/></workbook>")
+            writeText(zip, "xl/_rels/workbook.xml.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet3.xml\"/><Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet2.xml\"/><Relationship Id=\"rId4\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" + readableSheets.mapIndexed { index, sheet -> "<Relationship Id=\"rId${index + 5}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/${sheet.file}.xml\"/>" }.joinToString("") + "</Relationships>")
             writeText(zip, "_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>")
             overflowWriter.flush()
             if (overflow.length() > 0) {
@@ -390,6 +487,7 @@ internal object ProjectWorkbookWriter {
             writeText(zip, "[Content_Types].xml", dashboardContentTypes())
         }
         } finally {
+            readable.forEach { it.discard() }
             try { overflowWriter.close() } finally { overflow.delete() }
         }
     }
@@ -438,7 +536,7 @@ internal object ProjectWorkbookWriter {
             add(row, formula("J${row}", "Analytics!L${index + 3}", paise))
         }
         val xmlRows = rows.entries.joinToString("") { (row, cells) -> "<row r=\"${row}\">${cells.joinToString("")}</row>" }
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"18\"/><cols><col min=\"1\" max=\"16\" width=\"15\" customWidth=\"1\"/></cols><sheetData>${xmlRows}</sheetData><drawing r:id=\"rId1\"/></worksheet>"
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheetViews><sheetView showGridLines=\"0\" workbookViewId=\"0\"/></sheetViews><sheetFormatPr defaultRowHeight=\"18\"/><cols><col min=\"1\" max=\"16\" width=\"22\" customWidth=\"1\"/></cols><sheetData>${xmlRows}</sheetData><drawing r:id=\"rId1\"/></worksheet>"
     }
 
     private fun analyticsSheet(
@@ -522,6 +620,7 @@ internal object ProjectWorkbookWriter {
 
     private fun dashboardStyles() = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"[$₹-en-IN] #,##0.00;[Red]([$₹-en-IN] #,##0.00);-\"/><numFmt numFmtId=\"165\" formatCode=\"dd-mmm-yyyy\"/></numFmts><fonts count=\"4\"><font><sz val=\"10\"/><color rgb=\"FF243746\"/><name val=\"Aptos\"/></font><font><b/><sz val=\"16\"/><color rgb=\"FF17324D\"/><name val=\"Aptos Display\"/></font><font><b/><sz val=\"10\"/><color rgb=\"FFFFFFFF\"/><name val=\"Aptos\"/></font><font><b/><sz val=\"10\"/><color rgb=\"FF17324D\"/><name val=\"Aptos\"/></font></fonts><fills count=\"5\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF17324D\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFDDEFEF\"/><bgColor indexed=\"64\"/></patternFill></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFEAF2F8\"/><bgColor indexed=\"64\"/></patternFill></fill></fills><borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><bottom style=\"thin\"><color rgb=\"FFD8E1E8\"/></bottom></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"11\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyFont=\"1\"/><xf numFmtId=\"0\" fontId=\"2\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFill=\"1\" applyFont=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\"/><xf numFmtId=\"164\" fontId=\"1\" fillId=\"4\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFill=\"1\" applyFont=\"1\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"0\" fontId=\"2\" fillId=\"2\" borderId=\"0\" xfId=\"0\" applyFill=\"1\" applyFont=\"1\"/><xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\"/><xf numFmtId=\"0\" fontId=\"3\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyFill=\"1\" applyFont=\"1\"/><xf numFmtId=\"164\" fontId=\"1\" fillId=\"3\" borderId=\"1\" xfId=\"0\" applyNumberFormat=\"1\" applyFill=\"1\" applyFont=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>"
 
-    private fun dashboardContentTypes() = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"jsonl\" ContentType=\"application/x-ndjson\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/worksheets/sheet3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/tables/table1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/><Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/><Override PartName=\"/xl/charts/chart1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/charts/chart2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/charts/chart3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>"
+    private fun dashboardContentTypes() = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"jsonl\" ContentType=\"application/x-ndjson\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/worksheets/sheet2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/worksheets/sheet3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/tables/table1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/><Override PartName=\"/xl/drawings/drawing1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/><Override PartName=\"/xl/charts/chart1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/charts/chart2.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/charts/chart3.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
+        readableSheets.joinToString("") { "<Override PartName=\"/xl/worksheets/${it.file}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/tables/${it.table}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>" } + "</Types>"
 
 }

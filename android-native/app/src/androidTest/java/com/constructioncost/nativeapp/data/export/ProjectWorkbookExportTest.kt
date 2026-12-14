@@ -159,8 +159,30 @@ class ProjectWorkbookExportTest {
                 assertTrue(records.contains("😀"))
                 assertFalse(records.contains("\uFFFE") || records.contains("\uFFFF"))
                 assertTrue(table.contains("<autoFilter ref=\"A1:P16\""))
-                assertTrue(records.contains("attachments/attachment-000001.bin"))
-                assertTrue(links.contains("Target=\"attachments/attachment-000001.bin\""))
+                assertTrue(records.contains("attachments/attachment-000001.pdf"))
+                assertTrue(links.contains("Target=\"attachments/attachment-000001.pdf\""))
+                fun part(name: String) = zip.getInputStream(zip.getEntry(name)).bufferedReader().use { it.readText() }
+                val workbookXml = part("xl/workbook.xml")
+                assertEquals(listOf("Dashboard", "Bills", "Payments", "Schedules", "Contracts", "Suppliers", "Analytics", "Records"),
+                    Regex("<sheet name=\"([^\"]+)\"").findAll(workbookXml).map { it.groupValues[1] }.toList())
+                (4..8).forEach { index -> assertWellFormedXml(part("xl/worksheets/sheet$index.xml")); assertWellFormedXml(part("xl/tables/table${index - 2}.xml")) }
+                assertWellFormedXml(workbookXml)
+                assertWellFormedXml(part("xl/_rels/workbook.xml.rels"))
+                val bills = part("xl/worksheets/sheet4.xml")
+                assertTrue(bills.contains("<c r=\"A2\" s=\"7\"><v>46318</v></c>"))
+                assertTrue(bills.contains("<c r=\"E2\" s=\"5\"><v>125.05</v></c>") && bills.contains("<c r=\"F2\" s=\"5\"><v>25.00</v></c>") && bills.contains("<c r=\"G2\" s=\"5\"><v>100.05</v></c>"))
+                assertTrue(bills.contains("<t xml:space=\"preserve\">Partly paid</t>") && bills.contains("<t xml:space=\"preserve\">Unpaid</t>"))
+                assertTrue(bills.contains("<t xml:space=\"preserve\">=HYPERLINK(&quot;bad&quot;)") && !bills.contains("<f>"))
+                val payments = part("xl/worksheets/sheet5.xml")
+                assertTrue(payments.contains("<v>50.00</v>") && payments.contains("<v>-10.00</v>") && payments.contains(">Refund<"))
+                val schedules = part("xl/worksheets/sheet6.xml")
+                listOf("Upcoming", "Overdue", "Due today").forEach { assertTrue(it, schedules.contains("<t xml:space=\"preserve\">$it</t>")) }
+                assertTrue(schedules.contains("<c r=\"F2\" s=\"5\"><v>70.00</v></c>"))
+                assertTrue(part("xl/worksheets/sheet7.xml").contains("<t xml:space=\"preserve\">Active</t>"))
+                val suppliers = part("xl/worksheets/sheet8.xml")
+                assertTrue(suppliers.contains("<c r=\"D2\" s=\"5\"><v>100.05</v></c>") && suppliers.contains("<c r=\"D3\" s=\"5\"><v>10.00</v></c>") && suppliers.contains("<c r=\"A3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">Unassigned supplier</t>"))
+                assertTrue(part("xl/tables/table2.xml").contains("ref=\"A1:J3\"") && part("xl/tables/table2.xml").contains("name=\"BillsTable\""))
+                assertTrue(part("[Content_Types].xml").contains("/xl/worksheets/sheet8.xml") && part("[Content_Types].xml").contains("/xl/tables/table6.xml"))
                 assertTrue(zip.getEntry("xl/charts/chart1.xml") != null)
                 assertTrue(zip.getEntry("xl/drawings/_rels/drawing1.xml.rels") != null)
             }
@@ -191,7 +213,7 @@ class ProjectWorkbookExportTest {
                 val manifest = archive.getInputStream(archive.getEntry("export-manifest.json")).bufferedReader().use { it.readText() }
                 assertTrue(manifest.contains("north-project"))
                 assertFalse(manifest.contains("south-project"))
-                val path = "attachments/attachment-000001.bin"
+                val path = "attachments/attachment-000001.pdf"
                 val copied = archive.getInputStream(archive.getEntry(path)).use { it.readBytes() }
                 assertTrue(original.contentEquals(copied))
                 val checksum = MessageDigest.getInstance("SHA-256").digest(copied).joinToString("") { "%02x".format(it) }
@@ -207,6 +229,14 @@ class ProjectWorkbookExportTest {
                 val records = workbook.getInputStream(workbook.getEntry("xl/worksheets/sheet2.xml")).bufferedReader().use { it.readText() }
                 assertTrue(records.contains("North invoice"))
                 assertFalse(records.contains("Private south invoice"))
+                // The dashboard's cached totals must equal the database, not just look plausible.
+                val dashboard = workbook.getInputStream(workbook.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().use { it.readText() }
+                fun cached(ref: String) = Regex("<c r=\"$ref\"[^>]*>(?:<f>[^<]*</f>)?<v>([^<]*)</v>").find(dashboard)!!.groupValues[1]
+                val summary = repository.summary("north-project").first()
+                assertEquals(com.constructioncost.nativeapp.domain.Money.input(summary.recordedPaise), cached("A6"))
+                assertEquals("250.05", cached("A6"))
+                assertEquals(com.constructioncost.nativeapp.domain.Money.input(summary.paidPaise), cached("C6"))
+                assertEquals(com.constructioncost.nativeapp.domain.Money.input(summary.outstandingPaise), cached("E6"))
                 var externalLinks = 0
                 workbook.entries().asSequence().filter { it.name.endsWith(".rels") }.forEach { entry ->
                     val parser = Xml.newPullParser().apply {

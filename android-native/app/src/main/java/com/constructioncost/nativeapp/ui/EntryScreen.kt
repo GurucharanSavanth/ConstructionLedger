@@ -32,9 +32,10 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
     val project = draft.projectId.ifBlank { state.projectId }
     val projects = remember(repo) { repo.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val classes = remember(project) { repo.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val paths = remember(classes) { classificationPaths(classes) }
     val vendors = remember(project) { repo.vendors(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val files = remember(project) { repo.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val commitments = remember(project) { repo.commitments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val commitments = remember(project) { repo.commitments(project, true) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val plans = remember(project) { repo.instalments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     var expensePage by rememberSaveable(project) { mutableIntStateOf(0) }
     var expenseQuery by rememberSaveable(project) { mutableStateOf("") }
@@ -85,10 +86,10 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
             item { DateField(if (draft.kind in listOf("Plan", "Contract")) "Due / first schedule date" else "Date", draft.date, { change("date", it) }) }
             if (draft.kind != "Work log") item { SupplierField(vm, draft, vendors, change) }
             if (cost) item {
-                @Composable fun ClassificationFields() {
+                @Composable fun ClassificationFields() = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CostClassificationFields(vm, project, draft, classes, change)
                 ClassificationChoice(vm, project, "Work stage", draft.get("WORK"),
-                    classes.filter { kindDimension(it.kind) == "WORK" && (!it.archived || it.id == draft.get("WORK")) }.map { it.id to classificationPath(it, classes) },
+                    classes.filter { kindDimension(it.kind) == "WORK" && (!it.archived || it.id == draft.get("WORK")) }.map { it.id to paths.getValue(it.id) },
                     classes, "STAGE", choose = { change("WORK", it); change("classesChanged", "true") })
                 ClassificationChoice(vm, project, "Where used?", draft.get("PLACE"),
                     classes.filter { it.kind == "PLACE" && (!it.archived || it.id == draft.get("PLACE")) }.map { it.id to it.name },
@@ -175,7 +176,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
                         Text("Planned classifications describe future schedules. They do not increase recorded cost or cash.")
                         listOf("WORK" to "Work stage", "COST" to "Cost head", "PLACE" to "Place").forEach { (dimension, label) ->
                             ClassificationChoice(vm, project, label, draft.get(dimension), classes.filter { kindDimension(it.kind) == dimension && (!it.archived || it.id == draft.get(dimension)) }
-                                .map { it.id to classificationPath(it, classes) }, classes,
+                                .map { it.id to paths.getValue(it.id) }, classes,
                                 when (dimension) { "WORK" -> "STAGE"; "COST" -> "COST_HEAD"; else -> "PLACE" }, choose = {
                                     change(dimension, it); change("plannedChanged$dimension", "true")
                                 })
@@ -201,13 +202,13 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
                         }
                     }
                     if (draft.kind == "Payment" || cost) {
-                        Choice("Linked schedule", draft.get("instalment"), plans.filter { !it.cancelled && (draft.get("vendor").isBlank() || it.vendorId == draft.get("vendor")) }
-                            .map { it.id to "${it.title} · ${it.dueDate} · ${Money.format(it.outstandingPaise)}" }, { id ->
+                        Choice("Linked schedule", draft.get("instalment"), plans.filter { it.id == draft.get("instalment") || !it.cancelled && (draft.get("vendor").isBlank() || it.vendorId == draft.get("vendor")) }
+                            .map { it.id to "${it.title} · ${it.dueDate} · ${if (it.cancelled) "Cancelled" else Money.format(it.outstandingPaise)}" }, { id ->
                                 change("instalment", id)
                                 if (draft.kind == "Payment") plans.firstOrNull { it.id == id }?.let { change("vendor", it.vendorId.orEmpty()); change("amount", Money.input(it.outstandingPaise)) }
                             })
                     }
-                    if (cost || draft.kind == "Plan") Choice("Linked commitment", draft.get("commitment"), commitments.filter { !it.archived }.map { it.id to it.title }, { change("commitment", it) })
+                    if (cost || draft.kind == "Plan") Choice("Linked commitment", draft.get("commitment"), commitments.filter { !it.archived || it.id == draft.get("commitment") }.map { it.id to if (it.archived) "${it.title} · Archived" else it.title }, { change("commitment", it) })
                     if (draft.kind in listOf("Plan", "Contract")) Toggle("Local reminder for this schedule", draft.get("remind") == "true", { change("remind", it.toString()) })
                     if (draft.kind == "Plan" && draft.get("remind") == "true") {
                         Choice("Reminder lead time", draft.get("reminderDays", "3"), listOf("0" to "On due date", "1" to "1 day before", "3" to "3 days before", "7" to "7 days before") +
@@ -300,7 +301,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
                     else -> "Saves a work log. No cost or cash is posted."
                 })
                 if (draft.get("vendor").isNotBlank()) Text("Vendor: ${vendors.firstOrNull { it.id == draft.get("vendor") }?.name}")
-                listOf("WORK", "COST", "PLACE").forEach { dimension -> classes.firstOrNull { it.id == draft.get(dimension) }?.let { Text("$dimension: ${classificationPath(it, classes)}") } }
+                listOf("WORK", "COST", "PLACE").forEach { dimension -> classes.firstOrNull { it.id == draft.get(dimension) }?.let { Text("$dimension: ${paths.getValue(it.id)}") } }
                 state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }, confirmButton = { TextButton({ vm.saveDraft { review = false; saved() } }, enabled = !state.saving) { Text(if (state.saving) "Saving…" else "Save entry") } },
@@ -310,6 +311,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
 
 @Composable
 internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDraft, change: (String, String) -> Unit, classes: List<ClassificationInfo>) {
+    val paths = remember(classes) { classificationPaths(classes) }
     val text = draft.get("invoiceLines")
     val lines = remember(text) { if (text.isBlank()) emptyList() else LedgerViewModel.readLines(text) }
     var editId by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
@@ -370,7 +372,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                 listOf(Triple("WORK", "Line work stage", lineWork), Triple("COST", "Line cost head", lineCost),
                     Triple("PLACE", "Line place", linePlace)).forEach { (dimension, label, selected) ->
                     item { ClassificationChoice(vm, projectId, label, selected, classes.filter { kindDimension(it.kind) == dimension && (!it.archived || it.id == selected) }
-                        .map { it.id to classificationPath(it, classes) }, classes,
+                        .map { it.id to paths.getValue(it.id) }, classes,
                         when (dimension) { "WORK" -> "STAGE"; "COST" -> "COST_HEAD"; else -> "PLACE" }, choose = { id ->
                             when (dimension) { "WORK" -> lineWork = id; "COST" -> lineCost = id; else -> linePlace = id }
                         }) }

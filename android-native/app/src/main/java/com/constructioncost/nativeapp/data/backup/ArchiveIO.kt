@@ -6,6 +6,16 @@ import java.io.InputStream
 import java.util.zip.ZipFile
 
 internal object ArchiveIO {
+    /** Parses untrusted JSON after a nesting check: org.json recurses, and a StackOverflowError would escape catch(Exception) and crash the app. */
+    fun jsonObject(text: String, maxDepth: Int = 64): org.json.JSONObject {
+        var depth = 0; var inString = false; var escaped = false
+        for (c in text) {
+            if (inString) { if (escaped) escaped = false else if (c == '\\') escaped = true else if (c == '"') inString = false }
+            else when (c) { '"' -> inString = true; '{', '[' -> require(++depth <= maxDepth) { "JSON is nested too deeply" }; '}', ']' -> depth-- }
+        }
+        // org.json also accepts single quotes and comments, which the scan above doesn't parse.
+        return try { org.json.JSONObject(text) } catch (_: StackOverflowError) { throw IllegalArgumentException("JSON is nested too deeply") }
+    }
     const val MAX_ARCHIVE_BYTES = 850L * 1024 * 1024
     const val MAX_JSON_BYTES = 256L * 1024 * 1024
     const val MAX_MANIFEST_BYTES = 1024L * 1024

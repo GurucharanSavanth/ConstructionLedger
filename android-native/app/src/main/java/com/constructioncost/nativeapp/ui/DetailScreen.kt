@@ -15,6 +15,7 @@ import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import java.time.LocalDate
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -58,6 +59,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     var reason by rememberSaveable(id) { mutableStateOf("") }
     var date by rememberSaveable(id) { mutableStateOf(LocalDate.now().toString()) }
     var refund by rememberSaveable(id) { mutableStateOf("") }
+    var paymentCorrectionKey by rememberSaveable(id) { mutableStateOf(newId()) }
     var name by rememberSaveable(id) { mutableStateOf("") }
     var action by remember { mutableStateOf("") }
     val payment = payments.firstOrNull { it.id == id && it.projectId == project }
@@ -78,6 +80,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     paymentEditId = ""; paymentEditFingerprint = ""
                     vm.showError("Payment changed while this correction was open. Reopen it and review the latest version.")
                 }
+            } catch (cancelled: CancellationException) { throw cancelled
             } catch (failure: Exception) {
                 paymentEditId = ""; paymentEditFingerprint = ""
                 if (failure is android.database.sqlite.SQLiteException) vm.storageFailure(failure)
@@ -92,11 +95,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             vm.repository.paymentAllocationStates(payment.id, 26, allocationPage * 25) else emptyList()
     }
     val allocationRows = allocationSnapshot?.value.orEmpty()
-    val allocationNamesLookup = ledgerLookup(vm, allocationRows) {
-        allocationRows.associate { row -> row.expenseId to
-            (vm.repository.expense(row.expenseId)?.description ?: row.expenseId) }
-    }
-    val allocationNames = allocationNamesLookup?.value.orEmpty()
+    val allocationNames = allocationRows.associate { it.expenseId to it.expenseDescription.ifBlank { it.expenseId } }
     var correction by remember(id) { mutableStateOf<AllocationCorrectionState?>(null) }
     var correctionLoading by remember(id) { mutableStateOf(false) }
     var correctionAmount by remember(id) { mutableStateOf("") }
@@ -136,7 +135,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     }.readLedger(vm)
     val linkCandidates = loadedLinkCandidates.orEmpty()
     if (fetchedExpense == null || fetchedPaymentExpense == null || receiptSnapshot == null ||
-        allocationSnapshot == null || allocationNamesLookup == null || linkSnapshot == null)
+        allocationSnapshot == null || linkSnapshot == null)
         return StartupScreen("Loading saved entry")
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showTitle) item { Title("Entry detail") }
@@ -166,7 +165,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     if (paymentReceiptIds.isNotEmpty()) item { Title("Linked receipts") }
                     items(paymentReceiptIds, key = { it }) { receiptId ->
                         files.firstOrNull { it.id == receiptId && it.projectId == project }?.let { receipt ->
-                            RecordCard(receipt.name, "${receipt.mimeType} · ${receipt.size} bytes") { actions.viewDocument(receipt) }
+                            RecordCard(receipt.name, "${receipt.mimeType} · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, receipt.size)}") { actions.viewDocument(receipt) }
                         }
                     }
                     row.originalPaymentId?.let { original -> item { TextButton({ detail(original, "PAYMENT") }) { Text("View original payment") } } }
@@ -198,6 +197,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                                         correctionQuery = ""
                                         correctionPage = 0
                                         correctionKey = UUID.randomUUID().toString()
+                                    } catch (cancelled: CancellationException) { throw cancelled
                                     } catch (failure: Exception) {
                                         if (failure is android.database.sqlite.SQLiteException) vm.storageFailure(failure)
                                         else vm.showError(failure.message ?: "Allocation could not be opened.")
@@ -248,8 +248,12 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                             item { Field("Refund or reversal reason", reason, { reason = it }) }
                             item { DateField("Refund or reversal date", date, { date = it }) }
                             item { OutlinedButton({ action = "reverse" }) { Text("Reverse payment") } }
-                            item { Field("Refund amount (₹)", refund, { refund = it }, numeric = true) }
-                            item { OutlinedButton({ action = "refund" }) { Text("Refund settled funds") } }
+                            // The repository refunds only money still allocated to bills; an unapplied advance can only be reversed.
+                            val refundable = row.allocatedPaise - Money.sum(payments.filter { it.originalPaymentId == row.id }.map { it.allocatedPaise })
+                            if (refundable > 0) {
+                                item { Field("Refund amount (₹)", refund, { refund = it }, numeric = true) }
+                                item { OutlinedButton({ action = "refund" }) { Text("Refund settled funds") } }
+                            }
                         } else item { Text("This payment has been fully reversed or refunded. Its history remains available.") }
                     }
                 }
@@ -301,12 +305,12 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     Field("Status", documentStatus, { documentStatus = it })
                     Field("Revision label", documentRevisionLabel, { documentRevisionLabel = it })
                     Field("Work", documentWork, { documentWork = it })
-                    ClassificationChoice(vm, state.projectId, "Suggested work stage", documentWork,
-                        classifications.filter { it.kind == "STAGE" && it.parentId == null && !it.archived }
-                            .sortedWith(compareBy<ClassificationInfo> { it.sortOrder }.thenBy { it.name })
-                            .distinctBy { it.name }
-                            .map { it.name to it.name },
-                        classifications, "STAGE", choose = { documentWork = it }, onCreated = { documentWork = it.name })
+                    val stages = classifications.filter { it.kind == "STAGE" && it.parentId == null && !it.archived }
+                        .sortedWith(compareBy<ClassificationInfo> { it.sortOrder }.thenBy { it.name })
+                        .distinctBy { it.name }
+                    ClassificationChoice(vm, state.projectId, "Suggested work stage", stages.firstOrNull { it.name == documentWork }?.id ?: documentWork,
+                        stages.map { it.id to it.name }, classifications, "STAGE", nested = false,
+                        choose = { id -> documentWork = stages.firstOrNull { it.id == id }?.name.orEmpty() }, onCreated = { documentWork = it.name })
                     Text("Choose a stage or keep your custom Work text.", style = MaterialTheme.typography.bodySmall)
                     Field("Place", documentPlace, { documentPlace = it })
                     Field("Notes", documentNotes, { documentNotes = it }, multiline = true)
@@ -323,7 +327,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                 } }
                 item { Field("Document name", name, { name = it }) }
                 item { OutlinedButton({ actions.renameDocument(row, name.trim()) }, enabled = name.isNotBlank()) { Text("Rename") } }
-                item { OutlinedButton({ action = "delete document" }) { Text("Delete original") } }
+                item { OutlinedButton({ file?.let(actions.deleteDocument) }) { Text("Delete original") } } // MainActivity asks for confirmation
                 item { Section("Link document to ledger entry") {
                     Choice("Record type", linkType, listOf("EXPENSE" to "Expense", "PAYMENT" to "Payment", "NOTE" to "Work log"), {
                         linkType = it; linkTarget = ""; linkTargetLabel = ""; linkPage = 0
@@ -373,7 +377,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                 val family = files.filter { it.id == rootId || it.parentId == rootId }
                 if (family.isNotEmpty()) item { Title("Revision family") }
                 items(family.filter { it.id != row.id }, key = { it.id }) { related ->
-                    RecordCard(related.name, "Original preserved · ${related.size} bytes") { detail(related.id, "DOCUMENT") }
+                    RecordCard(related.name, "Original preserved · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, related.size)}") { detail(related.id, "DOCUMENT") }
                 }
             }
         }
@@ -415,9 +419,9 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         "delete bill" -> Confirm("Delete bill?", "The bill cost is removed. Cash payments stay recorded and become available as advances. Original documents and the permanent change log are kept.",
             { expense?.revision?.let { revision -> vm.command("Bill deleted; cash and originals preserved") { vm.repository.deleteExpense(id, revision); onDeleted() } } }, { action = "" })
         "reverse" -> Confirm("Reverse payment?", "The original and its allocations remain in history. Cash and settlement are reversed exactly once.",
-            { vm.command("Payment reversed") { require(reason.isNotBlank()) { "Enter a reason for the reversal." }; vm.repository.reversePayment(id, reason.trim(), date) } }, { action = "" })
+            { vm.command("Payment reversed") { require(reason.isNotBlank()) { "Enter a reason for the reversal." }; vm.repository.reversePayment(id, reason.trim(), date, paymentCorrectionKey); paymentCorrectionKey = newId() } }, { action = "" })
         "refund" -> Confirm("Refund settled funds?", "This reduces cash and settlement by the entered amount.",
-            { vm.command("Refund recorded") { require(reason.isNotBlank()) { "Enter a reason for the refund." }; vm.repository.refundPayment(id, Money.parse(refund), reason.trim(), date) } }, { action = "" })
+            { vm.command("Refund recorded") { require(reason.isNotBlank()) { "Enter a reason for the refund." }; vm.repository.refundPayment(id, Money.parse(refund), reason.trim(), date, paymentCorrectionKey); paymentCorrectionKey = newId() } }, { action = "" })
         "cancel" -> Confirm("Cancel schedule?", "Already recorded cash stays in the ledger.",
             { plan?.let { vm.command("Schedule cancelled") { vm.repository.cancelInstalment(id, it.revision) } } }, { action = "" })
         "archive agreement" -> Confirm("Archive commitment?", "This hides the agreement from active commitments. Its schedules stay active; payments and history remain available.",
@@ -430,7 +434,5 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             }, { action = "" })
         "delete note" -> Confirm("Delete work log?", "The work log is removed; its audit history remains.",
             { note?.let { vm.command("Work log deleted") { vm.repository.deleteNote(id, it.revision) } } }, { action = "" })
-        "delete document" -> Confirm("Delete original document?", "This permanently removes its bytes. Linked or revision source documents may need unlinking first.",
-            { file?.let(actions.deleteDocument) }, { action = "" })
     }
 }

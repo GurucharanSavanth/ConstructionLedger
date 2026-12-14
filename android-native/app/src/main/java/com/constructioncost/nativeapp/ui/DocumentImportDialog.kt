@@ -36,8 +36,9 @@ internal fun DocumentImportDialog(vm:LedgerViewModel,actions:UiActions,dismiss:(
             Choice("Drawing / file status",status,listOf("Received","For review","Approved for construction","Superseded","Archived").map{it to it},{status=it},allowNone = false)
             Field("Revision label",revision,{revision=it})
             if (loadedClasses == null) Text("Loading project categories")
-            ClassificationChoice(vm, project, "Related work", work, classes.filter { it.kind == "STAGE" && !it.archived }.map { it.name to it.name },
-                classes, "STAGE", choose = { work = it }, onCreated = { work = it.name })
+            val stages = classes.filter { it.kind == "STAGE" && !it.archived }
+            ClassificationChoice(vm, project, "Related work", stages.firstOrNull { it.name == work }?.id ?: work, stages.map { it.id to it.name },
+                classes, "STAGE", nested = false, choose = { id -> work = stages.firstOrNull { it.id == id }?.name.orEmpty() }, onCreated = { work = it.name })
             Field("Floor / room / area",place,{place=it})
             Field("Find related invoice",query,{query=it})
             if (loadedBills == null) Text("Loading related invoices")

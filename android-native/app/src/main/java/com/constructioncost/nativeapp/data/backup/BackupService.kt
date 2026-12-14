@@ -241,11 +241,14 @@ class BackupService(private val context: Context, private val repository: Ledger
                 try { NativeBackupEncryption.decrypt(staged, file, password) }
                 catch (failure: javax.crypto.AEADBadTagException) { throw IllegalArgumentException("Incorrect backup password or damaged encrypted archive", failure) }
             }
-        } else staged
+        } else {
+            require(password == null) { "This backup is not encrypted; clear the password to restore it" }
+            staged
+        }
         progress.phase("Extracting backup")
         val entries = ArchiveIO.extract(archive, directory) { availablePrivateBytes(context, directory) }
         if (restoring) restoreCheckpoint("after-extraction")
-        val manifest = JSONObject(entries["manifest.json"]?.readText() ?: error("Backup manifest is missing"))
+        val manifest = ArchiveIO.jsonObject(entries["manifest.json"]?.readText() ?: error("Backup manifest is missing"))
         val schema = manifest.get("schema")
         require(manifest.get("product") == "BuildLedgerNative" && manifest.get("format") == 1 && schema is Int && schema in 1..LedgerRepository.SNAPSHOT_VERSION) { "Unsupported native backup format" }
         val version = schema

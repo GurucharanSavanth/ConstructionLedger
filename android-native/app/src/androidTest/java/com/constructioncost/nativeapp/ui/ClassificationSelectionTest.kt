@@ -25,6 +25,55 @@ class ClassificationSelectionTest {
     @Test fun expensePickerSelectionsSurviveDraftRecreationAndPosting() = selections("Direct cost")
     @Test fun plannedPickerSelectionsSurviveDraftRecreationAndPosting() = selections("Plan")
 
+    @Test fun stageNamesBrowseWithoutSearchAndLeavesAcceptTheirFirstChild() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = LedgerRepository.inMemory(context)
+        val preferences = TestPreferences()
+        val models = ViewModelStore()
+        try {
+            runBlocking {
+                repository.ensureDefaultProject()
+                repository.saveClassification(ClassificationInfo("pool", "default-project", "Pool equipment", "COST_HEAD"))
+                repository.saveClassification(ClassificationInfo("foundation", "default-project", "Foundation", "STAGE"))
+            }
+            val draft = EntryDraft.fresh("default-project", "Direct cost")
+            val model = LedgerViewModel(context, repository, SavedStateHandle(mapOf("project" to "default-project", "draft" to draft.json())), preferences.store)
+            models.put("model", model)
+            var work by mutableStateOf("")
+            compose.setContent {
+                val state by model.state.collectAsState()
+                val classes by repository.classifications("default-project").collectAsState(emptyList())
+                val stages = classes.filter { it.kind == "STAGE" }
+                Column {
+                    ClassificationChoice(model, "default-project", "Related work", stages.firstOrNull { it.name == work }?.id ?: work,
+                        stages.map { it.id to it.name }, classes, "STAGE", nested = false,
+                        choose = { id -> work = stages.firstOrNull { it.id == id }?.name.orEmpty() }, onCreated = { work = it.name })
+                    ClassificationChoice(model, "default-project", "COST", state.draft.get("COST"),
+                        classes.filter { kindDimension(it.kind) == "COST" }.map { it.id to it.name }, classes, "COST_HEAD",
+                        choose = { model.field("COST", it) })
+                }
+            }
+            compose.waitUntil(10_000) { model.state.value.ready }
+            compose.onNodeWithContentDescription("Related work: None").performClick()
+            compose.onNodeWithText("Foundation").performClick()
+            compose.waitUntil(10_000) { work == "Foundation" }
+            compose.onNodeWithContentDescription("COST: None").performClick()
+            compose.onNodeWithContentDescription("Open Pool equipment").performClick()
+            compose.onNodeWithText("Create category…").performClick()
+            compose.onNodeWithText("Category name").performTextInput("Pumps")
+            compose.onNodeWithText("Create and select").performClick()
+            compose.waitUntil(10_000) { !model.state.value.saving && model.state.value.draft.get("COST").isNotBlank() }
+            val created = runBlocking { repository.classifications("default-project").first() }.single { it.id == model.state.value.draft.get("COST") }
+            assertEquals("Pumps", created.name)
+            assertEquals("COST_SUBHEAD", created.kind)
+            assertEquals("pool", created.parentId)
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { models.clear() }
+            preferences.close()
+            repository.close()
+        }
+    }
+
     private fun selections(kind: String) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)
@@ -57,18 +106,20 @@ class ClassificationSelectionTest {
                 compose.onNodeWithContentDescription("$dimension: None").performClick()
                 compose.onNodeWithText("Create category…").performClick()
                 if (dimension == "COST") {
-                    compose.onNodeWithText("Category name").performTextInput("Existing cost")
+                    compose.onNodeWithText("Category name").performTextInput("existing  COST ")
                     compose.onNodeWithText("Create and select").performClick()
-                    compose.waitUntil(10_000) { !model.state.value.saving && model.state.value.actionError != null }
+                    // The duplicate is caught before any write and the existing category is offered instead.
+                    compose.onNodeWithText("Select existing “Existing cost”").assertExists()
+                    assertEquals(null, model.state.value.actionError)
                     assertEquals("", model.state.value.draft.get("COST"))
-                    compose.onNodeWithText("Category name").assertTextContains("Existing cost")
+                    compose.onNodeWithText("Category name").assertTextContains("existing  COST", substring = true)
                     compose.onNodeWithText("Category name").performTextReplacement("")
                 }
                 compose.onNodeWithText("Category name").performTextInput("New $dimension")
                 compose.onNodeWithText("Create and select").performClick()
                 compose.waitUntil(10_000) { !model.state.value.saving && model.state.value.draft.get(dimension).isNotBlank() }
                 selected[dimension] = model.state.value.draft.get(dimension)
-                compose.onNodeWithContentDescription("$dimension: New $dimension").assertExists()
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("$dimension: New $dimension").fetchSemanticsNodes().isNotEmpty() }
             }
             runBlocking { withTimeout(10_000) { preferences.store.data.first { it.asMap().values.any { value ->
                 value is String && value.contains(selected.getValue("PLACE"))

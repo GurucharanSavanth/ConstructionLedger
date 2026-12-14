@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.export.ProjectWorkbookExport
@@ -14,6 +15,7 @@ import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.domain.ExpenseFilter
+import com.constructioncost.nativeapp.domain.ExpenseInput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -38,7 +40,9 @@ class LedgerPerformanceTest {
             override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
             override fun getCacheDir() = File(sandbox, "cache").apply { mkdirs() }
         }
-        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
+        // On disk with the production journal and sync settings; an in-memory database hides both costs.
+        val database = Room.databaseBuilder(context, LedgerDatabase::class.java, File(sandbox, "ledger.db").absolutePath)
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).addCallback(LedgerDatabase.DURABILITY_CALLBACK).build()
         val repo = LedgerRepository(database, context)
         try {
             val sql = database.openHelper.writableDatabase
@@ -53,14 +57,14 @@ class LedgerPerformanceTest {
                 val expense = sql.compileStatement("INSERT INTO expenses(id,projectId,description,amountPaise,date,vendorId,note,mode,calculationJson,revision,voided,commitmentId,instalmentId,idempotencyKey,requestJson) VALUES(?, 'stress', ?, 100, '2026-01-01', NULL, '', 'DIRECT_AMOUNT', '', 0, 0, NULL, NULL, ?, '{}')")
                 val line = sql.compileStatement("INSERT INTO expense_lines VALUES(?, ?, 'Synthetic item', 100, 'DIRECT_AMOUNT', NULL, NULL, '1', 'unit', 'unit', '', 'Material')")
                 val allocation = sql.compileStatement("INSERT INTO classification_allocations VALUES(?, ?, ?, 'WORK', 100)")
-                val audit = sql.compileStatement("INSERT INTO audit_records VALUES(?, 'expenses', ?, 'CREATE', 'null', '{\"amountPaise\":100,\"projectId\":\"stress\"}', 1)")
+                val audit = sql.compileStatement("INSERT INTO audit_records VALUES(?, 'expenses', ?, 'CREATE', 'null', '{\"amountPaise\":100,\"projectId\":\"stress\"}', ?)")
                 try {
                     repeat(count) { index ->
                         val id = "expense-$index"
                         expense.bindString(1, id); expense.bindString(2, "Expense $index"); expense.bindString(3, id); expense.executeInsert()
                         line.bindString(1, "line-$index"); line.bindString(2, id); line.executeInsert()
                         allocation.bindString(1, "class-$index"); allocation.bindString(2, id); allocation.bindString(3, "stage-${index % 1000}"); allocation.executeInsert()
-                        audit.bindString(1, "audit-$index"); audit.bindString(2, id); audit.executeInsert()
+                        audit.bindString(1, "audit-$index"); audit.bindString(2, id); audit.bindLong(3, index.toLong()); audit.executeInsert()
                     }
                 } finally { expense.close(); line.close(); allocation.close(); audit.close() }
                 sql.setTransactionSuccessful()
@@ -70,6 +74,8 @@ class LedgerPerformanceTest {
                 val time = SystemClock.elapsedRealtime(); action()
                 Log.i("BuildLedgerPerformance", "$count expenses | $label | ${SystemClock.elapsedRealtime() - time} ms")
             }
+            measure("startup validateStorage") { repo.validateStorage() }
+            measure("journal first page") { repo.journal("stress", ExpenseFilter()).first() }
             measure("dashboard") { val summary = repo.summary("stress").first(); assertEquals(expectedPaise, summary.recordedPaise); assertEquals(0L, summary.paidPaise); assertEquals(expectedPaise, summary.outstandingPaise); assertEquals(0L, summary.advancePaise) }
             measure("last history page") { assertEquals(75, repo.expenses("stress", limit = 75, offset = count - 75).first().size) }
             measure("search") { assertEquals("expense-${count - 1}", repo.expenses("stress", ExpenseFilter(query = "Expense ${count - 1}")).first().single().id) }
@@ -116,6 +122,7 @@ class LedgerPerformanceTest {
                 assertEquals(0L, restored.advancePaise)
                 assertEquals(count.toLong(), expenseAuditCount())
                 originals.forEach { (name, hash) -> assertEquals(name, hash, DocumentPolicy.sha256(File(store.root, name))) }
+                measure("save one expense") { repo.saveExpense(ExpenseInput(id = "extra", projectId = "stress", description = "Extra", amountPaise = 100, date = "2026-01-01")) }
             }
         } finally { repo.close(); sandbox.deleteRecursively() }
     }

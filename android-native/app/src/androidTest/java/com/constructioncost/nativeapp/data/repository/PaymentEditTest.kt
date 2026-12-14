@@ -41,6 +41,22 @@ class PaymentEditTest {
         } finally { repository.close() }
     }
 
+    @Test fun paymentOnCancelledScheduleCanBeCorrectedButNotIncreased() = runBlocking<Unit> {
+        val repository = repository()
+        try {
+            repository.saveProject(ProjectInfo("p", "Build"))
+            repository.saveInstalment(InstalmentInput("plan", "p", "Cement", 10_000, "2026-01-01"))
+            repository.savePayment(PaymentInput("old", projectId = "p", amountPaise = 4_000, date = "2026-01-01", instalmentId = "plan"))
+            repository.cancelInstalment("plan", repository.instalments("p").first().single().revision)
+            val edit = repository.paymentEditState("old")
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.replacePayment("old", edit.fingerprint, 5_000, "2026-01-01", null, "UPI", "", "More", "edit-up") } }
+            repository.replacePayment("old", edit.fingerprint, 4_000, "2026-01-01", null, "UPI 456", "", "Reference fix", "edit-ref")
+            assertEquals(4_000L, repository.summary("p").first().paidPaise)
+            assertEquals(4_000L, repository.instalments("p").first().single().paidPaise)
+        } finally { repository.close() }
+    }
+
     @Test fun overpaymentAndKeyCollisionRollBackReversalAndKeepOriginal() = runBlocking<Unit> {
         val repository = repository()
         try {

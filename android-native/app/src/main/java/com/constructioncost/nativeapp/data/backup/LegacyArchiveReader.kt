@@ -30,11 +30,13 @@ class LegacyArchiveReader(private val context: Context) {
         try {
             val archive = context.contentResolver.openInputStream(source)?.use { ArchiveIO.stage(it, directory) } ?: error("Cannot open legacy backup")
             val entries = ArchiveIO.extract(archive, directory, legacy = true) { availablePrivateBytes(context, directory) }
-            val header = JSONObject(entries["header.json"]?.readText() ?: error("Legacy backup header is missing"))
+            val header = ArchiveIO.jsonObject(entries["header.json"]?.readText() ?: error("Legacy backup header is missing"))
             require(header.get("product") == "BuildLedger" && header.get("format") == 1 && header.get("encrypted") == true && header.get("kdf") == "PBKDF2-SHA256" && header.get("iterations") == 250000) { "Unsupported legacy encryption format" }
             val salt = decode(header.getString("salt"), 16)
-            val passwordSpec = PBEKeySpec(password.toCharArray(), salt, 250000, 256)
-            val key = try { SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(passwordSpec).encoded, "AES") } finally { passwordSpec.clearPassword() }
+            val chars = password.toCharArray()
+            val passwordSpec = PBEKeySpec(chars, salt, 250000, 256)
+            // PBEKeySpec clears only its own copy; wipe ours too.
+            val key = try { SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(passwordSpec).encoded, "AES") } finally { passwordSpec.clearPassword(); chars.fill('\u0000') }
             val database = header.getJSONObject("database")
             val stateFile = File(directory, "state.json")
             decrypt(entries["state.enc"] ?: error("Legacy database is missing"), stateFile, key, database.getString("iv"), legacyDecryptLimit(Runtime.getRuntime().maxMemory(), true))
