@@ -3,20 +3,20 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="@android:color/transparent"
-        android:pathData="M27,53L54,30L81,53"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:strokeWidth="5.5" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M39,50H69A4,4 0,0 1,73 54V73A4,4 0,0 1,69 77H39A4,4 0,0 1,35 73V54A4,4 0,0 1,39 50Z" />
-    <path
-        android:fillColor="@color/icon_background"
-        android:pathData="M41,63H47V71H41ZM51,58H57V71H51ZM61,53H67V71H61Z" />
-    <path
-        android:fillColor="#FF54D8B5"
-        android:pathData="M41,73H67V75H41Z" />
+    <group
+        android:translateY="2">
+        <path
+            android:pathData="M31,46L54,27L77,46"
+            android:fillColor="@android:color/transparent"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="6"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M36.5,71H51.5A1.5,1.5 0,0 1,53 72.5V76.5A1.5,1.5 0,0 1,51.5 78H36.5A1.5,1.5 0,0 1,35 76.5V72.5A1.5,1.5 0,0 1,36.5 71ZM57.0,71H71.5A1.5,1.5 0,0 1,73.0 72.5V76.5A1.5,1.5 0,0 1,71.5 78H57.0A1.5,1.5 0,0 1,55.5 76.5V72.5A1.5,1.5 0,0 1,57.0 71ZM36.5,61.5H42.5A1.5,1.5 0,0 1,44 63.0V67.0A1.5,1.5 0,0 1,42.5 68.5H36.5A1.5,1.5 0,0 1,35 67.0V63.0A1.5,1.5 0,0 1,36.5 61.5ZM48.0,61.5H62.0A1.5,1.5 0,0 1,63.5 63.0V67.0A1.5,1.5 0,0 1,62.0 68.5H48.0A1.5,1.5 0,0 1,46.5 67.0V63.0A1.5,1.5 0,0 1,48.0 61.5ZM67.5,61.5H71.5A1.5,1.5 0,0 1,73 63.0V67.0A1.5,1.5 0,0 1,71.5 68.5H67.5A1.5,1.5 0,0 1,66 67.0V63.0A1.5,1.5 0,0 1,67.5 61.5ZM36.5,52H51.5A1.5,1.5 0,0 1,53 53.5V57.5A1.5,1.5 0,0 1,51.5 59H36.5A1.5,1.5 0,0 1,35 57.5V53.5A1.5,1.5 0,0 1,36.5 52Z" />
+        <path
+            android:fillColor="#FFF2A33A"
+            android:pathData="M57.0,52H71.5A1.5,1.5 0,0 1,73.0 53.5V57.5A1.5,1.5 0,0 1,71.5 59H57.0A1.5,1.5 0,0 1,55.5 57.5V53.5A1.5,1.5 0,0 1,57.0 52Z" />
+    </group>
 </vector>
