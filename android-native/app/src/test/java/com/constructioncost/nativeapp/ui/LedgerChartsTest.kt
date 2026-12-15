@@ -50,4 +50,11 @@ class LedgerChartsTest {
         assertEquals(0f, cashChartY(0, -100, 0), 0f)
         assertEquals(.5f, cashChartY(0, Long.MIN_VALUE, Long.MAX_VALUE), .00001f)
     }
+
+    @Test fun cumulativeCostFillsQuietMonthsAndKeepsExactPaise() {
+        val rows = listOf(MonthlyRow("2026-03", 250, 0), MonthlyRow("2025-12", 100, 40), MonthlyRow("2026-01", 0, 60))
+        assertEquals(listOf("2025-12" to 100L, "2026-01" to 100L, "2026-02" to 100L, "2026-03" to 350L),
+            cumulativeCost(rows).map { it.first.toString() to it.second })
+        assertTrue(cumulativeCost(emptyList()).isEmpty())
+    }
 }

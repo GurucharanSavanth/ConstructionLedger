@@ -261,8 +261,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY date DESC,id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),
-        costs AS (SELECT COALESCE(SUM(e.amountPaise),0) total,COALESCE(SUM(COALESCE(s.amount,0)),0) settled FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE e.projectId=? AND NOT e.voided)
-        SELECT costs.total recordedPaise,cash.total paidPaise,costs.total-costs.settled outstandingPaise,cash.total-costs.settled advancePaise,
+        costs AS (SELECT COALESCE(SUM(e.amountPaise),0) total,COALESCE(SUM(COALESCE(s.amount,0)),0) settled,COUNT(*) bills,COALESCE(SUM(COALESCE(s.amount,0)<e.amountPaise),0) openBills FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE e.projectId=? AND NOT e.voided)
+        SELECT costs.total recordedPaise,cash.total paidPaise,costs.total-costs.settled outstandingPaise,cash.total-costs.settled advancePaise,costs.bills billCount,costs.openBills openBillCount,
         (SELECT COALESCE(SUM(i.amountPaise-COALESCE((SELECT SUM(CASE p.kind WHEN 'PAYMENT' THEN p.amountPaise ELSE -p.amountPaise END) FROM payments p WHERE p.instalmentId=i.id),0)),0) FROM instalments i WHERE i.projectId=? AND NOT i.cancelled AND i.dueDate BETWEEN ? AND ?) upcomingPaise,
         (SELECT amountPaise FROM budgets WHERE projectId=?) budgetPaise,
         (SELECT COALESCE(SUM(amountPaise),0) FROM commitments WHERE projectId=? AND NOT archived) commitmentPaise FROM costs,cash""", projectId, projectId, projectId, projectId, today.toString(), today.plusDays(30).toString(), projectId, projectId))

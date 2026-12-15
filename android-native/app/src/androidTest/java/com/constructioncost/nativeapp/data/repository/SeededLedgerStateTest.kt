@@ -111,7 +111,8 @@ class SeededLedgerStateTest {
                             val paid = payments.sumOf { it.remaining }
                             val allocated = payments.sumOf { it.settled }
                             assertEquals(LedgerSummary(recordedPaise = 12_345, paidPaise = paid,
-                                outstandingPaise = 12_345 - allocated, advancePaise = paid - allocated, budgetPaise = 50_000),
+                                outstandingPaise = 12_345 - allocated, advancePaise = paid - allocated, budgetPaise = 50_000,
+                                billCount = 1, openBillCount = if (12_345 - allocated > 0) 1 else 0),
                                 repository.summary("project-$project").first())
                         }
                         assertEquals(cash.size, repository.payments("project-0").first().count { it.kind == "PAYMENT" } +

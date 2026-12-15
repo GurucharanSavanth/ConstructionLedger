@@ -104,7 +104,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
             val railWidth = if(maxWidth<1100.dp) 190.dp else 222.dp
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, border=BorderStroke(1.dp,WebColors.line)) {
-                    BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.statusBars).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
+                    BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
                         Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
                             Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp))
                             Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
@@ -203,7 +203,7 @@ private fun NativeModal(title:String,close:()->Unit,content:@Composable ()->Unit
         Column {
             Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(title,Modifier.weight(1f).semantics { heading() },style=MaterialTheme.typography.titleLarge)
-                IconButton(close,Modifier.semanticsLabel("Close")) {Text("×",fontSize=28.sp,color=WebColors.muted)}
+                IconButton(close,Modifier.semanticsLabel("Close")) {WebIcon("close",tint=WebColors.muted)}
             }
             Box(Modifier.weight(1f)) {content()}
         }
@@ -214,7 +214,7 @@ private fun Modifier.semanticsLabel(label: String) = this.then(Modifier.semantic
 
 @Composable
 private fun WebHeaderButton(icon: String,label: String,click: () -> Unit) {
-    Surface(onClick=click,modifier=Modifier.size(43.dp).semanticsLabel(label),shape=RoundedCornerShape(12.dp),color=Color.White,border=BorderStroke(1.dp,Color(0xFFD1DFEF))) {
+    Surface(onClick=click,modifier=Modifier.size(48.dp).semanticsLabel(label),shape=RoundedCornerShape(12.dp),color=Color.White,border=BorderStroke(1.dp,WebColors.line)) {
         Box(contentAlignment=Alignment.Center) { WebIcon(icon,tint=WebColors.ink) }
     }
 }
@@ -224,10 +224,10 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
     Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(1.dp),shape=RoundedCornerShape(if(compact) 8.dp else 12.dp),
         color=if(selected) WebColors.blueSoft else WebColors.header,contentColor=if(selected) WebColors.blue else WebColors.muted) {
         if(compact) Column(Modifier.padding(vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            WebIcon(target,Modifier.size(21.dp),if(selected) WebColors.blue else WebColors.muted)
-            Text(label,fontWeight=FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=7.sp,maxFontSize=10.sp))
+            WebIcon(target,Modifier.size(22.dp),if(selected) WebColors.blue else WebColors.muted,filled=selected)
+            Text(label,fontWeight=FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=10.sp,maxFontSize=12.sp))
         } else Row(Modifier.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-            WebIcon(target,tint=if(selected) WebColors.blue else WebColors.muted);Text(label,fontWeight=FontWeight.SemiBold)
+            WebIcon(target,tint=if(selected) WebColors.blue else WebColors.muted,filled=selected);Text(label,fontWeight=FontWeight.SemiBold)
         }
     }
 }

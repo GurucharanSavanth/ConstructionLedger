@@ -56,9 +56,9 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
         item { header() }
         item {WebCard(Modifier.padding(horizontal=16.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                OutlinedButton({displayMonth=month.minusMonths(1).toString()}) {Text("←",Modifier.semantics{contentDescription="Previous month"})}
+                OutlinedButton({displayMonth=month.minusMonths(1).toString()}) {WebIcon("back",Modifier.semantics{contentDescription="Previous month"},WebColors.ink)}
                 Text(month.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")),style=MaterialTheme.typography.titleLarge)
-                OutlinedButton({displayMonth=month.plusMonths(1).toString()}) {Text("→",Modifier.semantics{contentDescription="Next month"})}
+                OutlinedButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
             }
             Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall)}}
             Column {
@@ -87,11 +87,12 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                 OutlinedButton({vm.openNewEntry("Plan", selected, add)}) {Text("+ Plan")}
             }
             if (loadedEvents == null) Text("Loading records",color=WebColors.muted)
-            events.take(75).filter {it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE")}.forEach {row->
-                val plan=plans.firstOrNull{it.id==row.id}
-                if(plan?.cancelled!=true) WebListRow(row.title,when{row.type=="INSTALMENT" && row.amountPaise==0L -> "Completed instalment";row.type=="INSTALMENT" -> "Scheduled, not paid";row.type=="PAYMENT" -> "Payment made";else -> "Recorded"},row.amountPaise?.let(Money::format)) {detail(row.id,row.type)}
+            val cancelled=plans.filter{it.cancelled}.mapTo(HashSet()){it.id}
+            val shown=events.take(75).filter {it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE","COMMITMENT","ATTACHMENT") && it.id !in cancelled}
+            shown.forEach {row->
+                WebListRow(row.title,when{row.type=="INSTALMENT" && row.amountPaise==0L -> "Completed instalment";row.type=="INSTALMENT" -> "Scheduled, not paid";row.type=="PAYMENT" -> "Payment made";row.type=="COMMITMENT" -> "Contract agreed";row.type=="ATTACHMENT" -> "File added";else -> "Recorded"},row.amountPaise?.let(Money::format)) {detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type)}
             }
-            if(loadedEvents != null && events.isEmpty()) EmptyPanel("No records for this date.","")
+            if(loadedEvents != null && shown.isEmpty()) EmptyPanel("No records for this date.","")
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 TextButton({pageIndex--},enabled=pageIndex>0) {Text("Previous records")}
                 TextButton({pageIndex++},enabled=events.size>75) {Text("Next records")}

@@ -5,17 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,16 +35,12 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
     val date = rememberLedgerDate()
     val loadedSummary by key(project, date) { remember(project, date) { vm.repository.summary(project, date.today).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<LedgerSummary?>(null) }
     val loadedBills by remember(project) { vm.repository.expenses(project,ExpenseFilter(status="OUTSTANDING",sort="AMOUNT_DESC"),4).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<ExpenseRow>?>(null)
-    val loadedBillTotals by remember(project) { vm.repository.filteredExpenseSummary(project,ExpenseFilter(postedOnly=true)).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
-    val loadedUnpaidTotals by remember(project) { vm.repository.filteredExpenseSummary(project,ExpenseFilter(status="OUTSTANDING")).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
     val loadedPlans by remember(project) { vm.repository.instalments(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<InstalmentRow>?>(null)
     val loadedRecent by remember(project) { vm.repository.activity(project,6,sortByRecordedTime=true).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<ActivityRow>?>(null)
     val loadedCosts by remember(project) { vm.repository.insights(project,dimension="COST").catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<InsightRow>?>(null)
-    val loadedCash by remember(project) { vm.repository.monthlyCash(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<MonthlyRow>?>(null)
+    val loadedCash by remember(project) { vm.repository.monthly(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<MonthlyRow>?>(null)
     val summary = loadedSummary ?: return StartupScreen("Loading project finances")
     val bills = loadedBills ?: return StartupScreen("Loading project finances")
-    val billTotals = loadedBillTotals ?: return StartupScreen("Loading project finances")
-    val unpaidTotals = loadedUnpaidTotals ?: return StartupScreen("Loading project finances")
     val plans = loadedPlans ?: return StartupScreen("Loading project finances")
     val recent = loadedRecent ?: return StartupScreen("Loading project finances")
     val costs = loadedCosts ?: return StartupScreen("Loading project finances")
@@ -53,12 +49,12 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
     val upcoming=plans.filter { !it.cancelled && it.outstandingPaise>0 }.sortedBy { it.dueDate }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),contentPadding=PaddingValues(vertical=24.dp),verticalArrangement=Arrangement.spacedBy(20.dp)) {
         item { PageHeading("Project overview","Your construction finances, clearly accounted for.")
-            Row(Modifier.padding(top=15.dp),horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+            FlowRow(Modifier.padding(top=15.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
                 OutlinedButton({ navigate("calendar") }) { Text("Payment calendar") }
                 Button({ navigate("entry") }) { Text("+ New entry") }
             }
         }
-        if (recent.isEmpty() && billTotals.count == 0 && plans.isEmpty()) item { WebCard(color=WebColors.blueSoft) {
+        if (recent.isEmpty() && summary.billCount == 0 && plans.isEmpty()) item { WebCard(color=WebColors.blueSoft) {
             Text("Your project is ready",style=MaterialTheme.typography.titleLarge)
             Text("Start with a bill or purchase. You can add details and documents as you go.",color=WebColors.muted)
             Button({ navigate("entry") }) { Text("Add your first entry") }
@@ -67,10 +63,10 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
             Column(verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.height(IntrinsicSize.Max)) {
                     Kpi("Money paid",summary.paidPaise,"Actual cash outflow ↗",true,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="PAYMENT")) }
-                    Kpi("Recorded cost",summary.recordedPaise,"${billTotals.count} supplier ${if (billTotals.count == 1) "bill" else "bills"}",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="BILLS")) }
+                    Kpi("Recorded cost",summary.recordedPaise,"${summary.billCount} supplier ${if (summary.billCount == 1) "bill" else "bills"}",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="BILLS")) }
                 }
                 Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.height(IntrinsicSize.Max)) {
-                    Kpi("Outstanding bills",summary.outstandingPaise,"${unpaidTotals.count} awaiting settlement",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="OUTSTANDING")) }
+                    Kpi("Outstanding bills",summary.outstandingPaise,"${summary.openBillCount} awaiting settlement",false,Modifier.weight(1f).fillMaxHeight()) { activity(ExpenseFilter(status="OUTSTANDING")) }
                     Kpi("Next 30 days",summary.upcomingPaise,"Scheduled payments ↗",false,Modifier.weight(1f).fillMaxHeight()) { navigate("calendar") }
                 }
             }
@@ -87,10 +83,11 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
             Text(summary.budgetPaise?.takeIf {it>0}?.let(Money::format) ?: "Set your budget",fontSize=30.sp,fontWeight=FontWeight.SemiBold)
             Text("Recorded bills against your project budget.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
             val budget=summary.budgetPaise ?: 0L
-            LinearProgressIndicator(progress={ if(budget>0) (summary.recordedPaise.toDouble()/budget).toFloat().coerceIn(0f,1f) else 0f },modifier=Modifier.fillMaxWidth().height(8.dp),color=WebColors.teal,trackColor=WebColors.soft)
+            ShareBar(summary.recordedPaise,budget,if(budget>0 && summary.recordedPaise>budget) MaterialTheme.colorScheme.error else WebColors.teal)
             val percentage=if(budget>0) java.math.BigDecimal.valueOf(summary.recordedPaise).multiply(java.math.BigDecimal(100)).divide(java.math.BigDecimal.valueOf(budget),0,java.math.RoundingMode.HALF_UP).toPlainString()+"%" else "—"
             Text(percentage,fontSize=21.sp,fontWeight=FontWeight.Bold)
             Text(if(budget>0) Money.format(kotlin.math.abs(budget-summary.recordedPaise))+if(summary.recordedPaise>budget) " over budget" else " remaining" else "Add a budget to track remaining funds",color=WebColors.muted)
+            BudgetBurnUp(cash,summary.budgetPaise)
             OutlinedButton({ navigate("settings") }) { Text("Edit project budget") }
         } }
         item { WebCard {
@@ -98,8 +95,8 @@ internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit
             Text("Where the cost went",style=MaterialTheme.typography.titleLarge)
             TextButton({ navigate("explore") },contentPadding=PaddingValues(0.dp)) { Text("Explore costs →") }
             if(costs.none { it.amountPaise>0 }) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
-            costs.filter { it.amountPaise>0 }.sortedByDescending { it.amountPaise }.take(6).forEachIndexed { i,row ->
-                CostBar(row.name,row.amountPaise,summary.recordedPaise,i) { activity(if(row.id==null) ExpenseFilter(status="UNCLASSIFIED") else ExpenseFilter(classificationId=row.id)) }
+            costs.filter { it.amountPaise>0 }.sortedByDescending { it.amountPaise }.take(6).forEach { row ->
+                CostBar(row.name,row.amountPaise,summary.recordedPaise) { activity(if(row.id==null) ExpenseFilter(status="UNCLASSIFIED") else ExpenseFilter(classificationId=row.id)) }
             }
         } }
         item { WebCard {
@@ -123,7 +120,8 @@ private fun Kpi(label:String,amount:Long,description:String,hero:Boolean,modifie
     Surface(onClick=click,modifier=modifier,shape=RoundedCornerShape(12.dp),color=if(hero) WebColors.teal else Color.White,contentColor=if(hero) Color.White else WebColors.ink,border=BorderStroke(1.dp,if(hero) WebColors.teal else WebColors.line)) {
         Column(Modifier.padding(horizontal=15.dp,vertical=18.dp).heightIn(min=105.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Text(label,color=if(hero) Color(0xFFD1E6DC) else WebColors.muted,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
-            Text(Money.format(amount),fontSize=22.sp,fontWeight=FontWeight.Bold,letterSpacing=(-0.7).sp)
+            // Shrink rather than wrap or clip: a split or cut total reads as a different amount.
+            Text(Money.format(amount),fontWeight=FontWeight.Bold,letterSpacing=(-0.7).sp,maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=22.sp))
             Spacer(Modifier.weight(1f));Text(description,color=if(hero) Color(0xFFD1E6DC) else WebColors.muted,fontSize=13.sp)
         }
     }
@@ -132,13 +130,24 @@ private fun Kpi(label:String,amount:Long,description:String,hero:Boolean,modifie
 @Composable
 internal fun Eyebrow(label:String) { Text(label,color=WebColors.muted,fontSize=10.sp,letterSpacing=1.2.sp,fontWeight=FontWeight.Bold) }
 
+// One hue: rank is already shown by order and length, so colour must not imply separate identities.
 @Composable
-internal fun CostBar(label:String,amount:Long,total:Long,index:Int,click:()->Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=6.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+internal fun CostBar(label:String,amount:Long,total:Long,click:()->Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text(label,Modifier.weight(1f),fontSize=13.sp);Text(Money.format(amount),fontSize=13.sp,fontWeight=FontWeight.SemiBold)
+            Text(label,Modifier.weight(1f),fontSize=13.sp)
+            if(total>0) Text("${insightSharePercent(amount,total)}%",fontSize=13.sp,color=WebColors.muted)
+            Text(Money.format(amount),fontSize=13.sp,fontWeight=FontWeight.SemiBold)
         }
-        LinearProgressIndicator(progress={ if(total>0) (amount.toDouble()/total).toFloat().coerceIn(0f,1f) else 0f },modifier=Modifier.fillMaxWidth().height(7.dp),color=WebColors.chart[index%WebColors.chart.size],trackColor=WebColors.soft)
+        ShareBar(amount,total,WebColors.teal)
+    }
+}
+
+@Composable
+private fun ShareBar(amount:Long,total:Long,color:Color) {
+    val fraction=if(total>0) (amount.toDouble()/total).toFloat().coerceIn(0f,1f) else 0f
+    Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(WebColors.soft)) {
+        Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().clip(RoundedCornerShape(4.dp)).background(color))
     }
 }
 
@@ -167,7 +176,9 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
     val project=state.projectId
     var type by rememberSaveable(project) { mutableStateOf("ALL") }
     val eventStatuses=setOf("PAYMENT","BILLS","OVERDUE","SETTLED")
-    val expenseFilter=filter.copy(status=if(filter.status=="SETTLED") "PAID" else if(filter.status in eventStatuses) "ALL" else filter.status,postedOnly=true)
+    var query by remember(project) { mutableStateOf(filter.query) }
+    LaunchedEffect(filter.query) { if (filter.query.isNotEmpty()) delay(250); if (filter.query.length<=200) query=filter.query }
+    val expenseFilter=filter.copy(query=query,status=if(filter.status=="SETTLED") "PAID" else if(filter.status in eventStatuses) "ALL" else filter.status,postedOnly=true)
     val error=when {
         filter.query.length>200 -> "Search must be 200 characters or less."
         filter.fromDate.isNotBlank() && runCatching { LocalDate.parse(filter.fromDate) }.isFailure -> "Enter a valid from date."
@@ -176,22 +187,23 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
         else -> null
     }
     val classes = remember(project) { vm.repository.classifications(project).catch { vm.storageFailure(it) } }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val totals by key(project,expenseFilter,error) {
-        remember(project,expenseFilter,error) { if(error==null) vm.repository.filteredExpenseSummary(project,expenseFilter).catch { vm.storageFailure(it) } else flowOf(null) }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
-    }
     val billOnly=filter.status !in setOf("ALL","PAYMENT","OVERDUE","SETTLED") || filter.classificationId!=null || filter.vendorId!=null || filter.missingVendor || filter.materialName!=null || filter.costNature!=null
     val selectedType=if(filter.status=="PAYMENT") "PAYMENT" else if(filter.status=="OVERDUE") "INSTALMENT" else if(billOnly) "EXPENSE" else type
+    val showTotals=selectedType in setOf("ALL","EXPENSE")
+    val totals by key(project,expenseFilter,error,showTotals) {
+        remember(project,expenseFilter,error,showTotals) { if(error==null && showTotals) vm.repository.filteredExpenseSummary(project,expenseFilter).catch { vm.storageFailure(it) } else flowOf(null) }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
+    }
     val date = rememberLedgerDate()
-    val firstPage = remember(project, filter, error, selectedType, date) {
+    val firstPage = remember(project, expenseFilter, filter.status, error, selectedType, date) {
         if (error == null) vm.repository.journal(project, expenseFilter, selectedType,
             includeAudits = selectedType == "AUDIT" || selectedType == "ALL" && filter.status == "ALL",
             settlementStatus = filter.status.takeIf { it in setOf("OVERDUE", "SETTLED") } ?: "ALL") else flowOf(emptyList())
     }.readLedger(vm)
     val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
-    var previousPages by remember(project, filter, selectedType, date, revision) { mutableStateOf(emptyList<JournalRow>()) }
-    var before by remember(project, filter, selectedType, date, revision) { mutableStateOf<ActivityCursor?>(null) }
+    var previousPages by remember(project, expenseFilter, filter.status, selectedType, date, revision) { mutableStateOf(emptyList<JournalRow>()) }
+    var before by remember(project, expenseFilter, filter.status, selectedType, date, revision) { mutableStateOf<ActivityCursor?>(null) }
     LaunchedEffect(firstPage) { previousPages = emptyList(); before = null }
-    val page = if (before == null) firstPage else remember(project, filter, error, selectedType, before, date) {
+    val page = if (before == null) firstPage else remember(project, expenseFilter, filter.status, error, selectedType, before, date) {
         vm.repository.journal(project, expenseFilter, selectedType,
             includeAudits = selectedType == "AUDIT" || selectedType == "ALL" && filter.status == "ALL",
             settlementStatus = filter.status.takeIf { it in setOf("OVERDUE", "SETTLED") } ?: "ALL", before = before)
@@ -212,12 +224,13 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
         item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom) {
             Box(Modifier.weight(1f)) { DateField("From",filter.fromDate,{ setFilter(filter.copy(fromDate=it)) },compact=true) }
             Box(Modifier.weight(1f)) { DateField("To",filter.toDate,{ setFilter(filter.copy(toDate=it)) },compact=true) }
-            OutlinedButton({ setFilter(ExpenseFilter());type="ALL" }) { Text("Clear filters") }
         } }
+        // Only while something is filtered, so the default screen keeps its records near the top.
+        if(filter!=ExpenseFilter() || type!="ALL") item { OutlinedButton({ setFilter(ExpenseFilter());type="ALL" }) { Text("Clear filters") } }
         error?.let { item { Text(it,color=MaterialTheme.colorScheme.error) } }
         item { WebCard(color=WebColors.soft) {
             Text(if (loading) "Loading activity" else "Showing ${rows.size} ${if (rows.size == 1) "record" else "records"}",fontWeight=FontWeight.SemiBold)
-            if(selectedType in setOf("ALL","EXPENSE")) {
+            if(showTotals) {
                 val verifiedTotals = totals
                 if (error == null && verifiedTotals != null) {
                     Text("Bill cost ${Money.format(verifiedTotals.recordedPaise)}",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
@@ -276,7 +289,7 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
         }
     }
     val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val monthly = remember(project) { vm.repository.monthlyCash(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val monthly = remember(project) { vm.repository.monthly(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val comparison=insightComparison(rows.orEmpty())
     val visibleRows=exploreResults(rows.orEmpty(),levelQuery,sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" }
@@ -325,14 +338,14 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                 Text("Cost by nature",style=MaterialTheme.typography.titleLarge)
                 if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
                 else if(visibleNature.isEmpty()) EmptyPanel("No matches","Try another search.")
-                visibleNature.forEachIndexed { i,row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,Money.sum(nature.map{it.amountPaise}),i) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
+                visibleNature.forEach { row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,Money.sum(nature.map{it.amountPaise})) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
             } }
             else if(rows == null) item { WebCard(Modifier.padding(horizontal=16.dp)) { Text("Loading this level…") } }
             else {
                 if(tab !in listOf("cost","hierarchy") && comparison.totalPaise>0) item { WebCard(Modifier.padding(horizontal=16.dp)) { Eyebrow("RECORDED BILL COSTS");InsightDonut(comparison) { row ->
                     activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"},postedOnly=true) else ExpenseFilter(classificationId=row.id,postedOnly=true)})
                 } } }
-                item { WebCard(modifier=Modifier.padding(horizontal=16.dp).animateContentSize(animationSpec=tween(220))) {
+                item { WebCard(modifier=Modifier.padding(horizontal=16.dp)) {
                     Text(if(tab=="hierarchy") "Construction cost explorer" else if(tab=="cost") "Cost head explorer" else "Category ranking",style=MaterialTheme.typography.titleLarge)
                     Text(if(tab=="cost") "Cost Head → Subhead → Item / Service → Original Bill" else if(tab=="hierarchy") "Select a stage to see its substages, materials, and original bills." else "Recorded invoices only. Payments, advances and future plans are kept separate.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
                     if(tab in listOf("cost","hierarchy")) OutlinedButton({navigate("categories")}) {Text("+ Categories")}
@@ -346,8 +359,8 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                     } else Text(Money.format(comparison.totalPaise),fontSize=28.sp,fontWeight=FontWeight.Bold)
                     if(rows.none {it.amountPaise>0}) EmptyPanel("No recorded costs","Add a bill or classify an existing bill.")
                     if(levelQuery.isNotBlank() && visibleRows.isEmpty()) EmptyPanel("No matches","Try another search or level.")
-                    visibleRows.forEachIndexed { i,row ->
-                        CostBar(row.name,row.amountPaise,comparison.totalPaise,i) {
+                    visibleRows.forEach { row ->
+                        CostBar(row.name,row.amountPaise,comparison.totalPaise) {
                             if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) { parent=row.id; navigatingLevel=true }
                             else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
                         }
