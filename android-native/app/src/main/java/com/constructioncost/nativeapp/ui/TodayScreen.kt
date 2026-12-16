@@ -178,7 +178,8 @@ private fun FirstBillCard(bill: () -> Unit, paid: () -> Unit, plan: () -> Unit) 
             Text("Anything you bought or owe. You can photograph the receipt.", style = MaterialTheme.typography.bodyLarge, fontSize = 17.sp)
             androidx.compose.material3.Button(bill, Modifier.fillMaxWidth().heightIn(min = 54.dp), shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = WebColors.mint, contentColor = WebColors.ink)) { Text("Add a bill", fontSize = 17.sp) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                maxItemsInEachRow = if (largeText()) 1 else 2) {
                 listOf("Paid someone" to paid, "Plan a payment" to plan).forEach { (label, click) ->
                     androidx.compose.material3.Button(click, Modifier.weight(1f).heightIn(min = 50.dp), shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1F6356), contentColor = Color.White)) { Text(label) }

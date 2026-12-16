@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.ConstructionApplication
 import com.constructioncost.nativeapp.MainActivity
 import com.constructioncost.nativeapp.SeparateVerification
+import com.constructioncost.nativeapp.platform.CatalogSeeder
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -41,9 +42,10 @@ class RecoveryV7ActivityTest {
         if (app.recoveryState.isRecoveryRequired()) {
             check(app.recoveryState.clearForSafeOpenRetry()) { "Verification app has unresolved recovery artifacts" }
         }
-        // A fresh install has no project, and the home screen only exists inside one.
-        runBlocking { app.repository.ensureDefaultProject() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            // A fresh install has no project, and the home screen only exists inside one. Added after startup, so launch is unchanged.
+            compose.waitUntil(30_000) { app.startupCompleted && app.recoveryState.isLedgerValidated() }
+            runBlocking { app.repository.ensureDefaultProject(); CatalogSeeder(context, app.repository).seed("default-project") }
             compose.waitUntil(30_000) {
                 app.recoveryState.isLedgerValidated() &&
                     compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()
