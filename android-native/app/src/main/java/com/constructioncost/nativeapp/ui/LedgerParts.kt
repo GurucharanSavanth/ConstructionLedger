@@ -281,6 +281,28 @@ internal fun MoneyPicture(split: MoneySplit, modifier: Modifier = Modifier, onBi
     }
 }
 
+/** The settled picture before there is anything to put in it. */
+@Composable
+internal fun EmptyMoneyPicture() {
+    @Composable fun slot(words: String, modifier: Modifier) =
+        Box(modifier.dashed(WebColors.fieldBorder, 14.dp).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+            Text(words, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BookEdge("Bills", 0, null)
+        if (largeText()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            listOf("Bills you have paid", "Still unpaid", "Paid ahead").forEach { slot(it, Modifier.fillMaxWidth().heightIn(min = 48.dp)) }
+        } else Row(Modifier.fillMaxWidth().height(108.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            slot("Bills you have paid", Modifier.weight(.63f).fillMaxHeight())
+            Column(Modifier.weight(.37f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                slot("Still unpaid", Modifier.fillMaxWidth().weight(1f))
+                slot("Paid ahead", Modifier.fillMaxWidth().weight(1f))
+            }
+        }
+        BookEdge("Cash out", 0, null)
+    }
+}
+
 /** One part of what a form is about to save. Without [paise] it is a plain statement such as "No new cash". */
 internal data class SaveFigure(val kind: MoneyKind, val label: String, val paise: Long? = null)
 

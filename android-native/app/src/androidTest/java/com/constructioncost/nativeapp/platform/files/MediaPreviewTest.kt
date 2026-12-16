@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
@@ -183,7 +184,7 @@ class MediaNavigationTest {
         return result as T
     }
     @Test fun actualDocumentNavigationPreparesAndPlaysVideoThenReleasesOnBack() {
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         val model = ViewModelProvider(compose.activity)[LedgerViewModel::class.java]
         compose.activityRule.scenario.onActivity { model.selectProject(projectId) }
         compose.waitUntil(5_000) { model.state.value.projectId == projectId }

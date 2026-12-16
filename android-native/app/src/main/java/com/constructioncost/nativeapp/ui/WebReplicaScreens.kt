@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,9 +45,6 @@ import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.style.TextAlign
@@ -59,179 +55,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-
-@Composable
-internal fun WebHomeScreen(vm: LedgerViewModel,activity: (ExpenseFilter) -> Unit,detail: (String,String) -> Unit,navigate: (String) -> Unit) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val project=state.projectId
-    val date = rememberLedgerDate()
-    val loadedSummary by key(project, date) { remember(project, date) { vm.repository.summary(project, date.today).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<LedgerSummary?>(null) }
-    val loadedPlans by remember(project) { vm.repository.instalments(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<InstalmentRow>?>(null)
-    val loadedCosts by remember(project) { vm.repository.insights(project,dimension="COST").catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<InsightRow>?>(null)
-    val loadedCash by remember(project) { vm.repository.monthly(project).catch { vm.storageFailure(it) } }.collectAsStateWithLifecycle<List<MonthlyRow>?>(null)
-    val photos = remember(project) { vm.repository.photos(project,6) }.readLedger(vm).orEmpty()
-    val summary = loadedSummary ?: return StartupScreen("Loading project finances")
-    val plans = loadedPlans ?: return StartupScreen("Loading project finances")
-    val costs = loadedCosts ?: return StartupScreen("Loading project finances")
-    val cash = loadedCash ?: return StartupScreen("Loading project finances")
-    val context = LocalContext.current
-    val files = remember(context, vm.repository) { AttachmentStore(context, vm.repository) }
-    val unclassified=costs.firstOrNull { it.id==null }?.amountPaise ?: 0L
-    val upcoming=plans.filter { !it.cancelled && it.outstandingPaise>0 }.sortedBy { it.dueDate }
-    val overdue=upcoming.filter { it.dueDate<date.today.toString() }
-    val overBudget=summary.budgetPaise?.takeIf { it>0 }?.let { summary.recordedPaise-it } ?: 0L
-    val untouched=summary.billCount==0 && summary.paidPaise==0L && plans.isEmpty()
-    val needs=listOf(overdue.isNotEmpty(),unclassified>0,overBudget>0).count { it }
-    var trend by rememberSaveable { mutableStateOf("month") }
-    // One column on phones, two or more when the window is wide enough.
-    LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(320.dp),Modifier.fillMaxSize().padding(horizontal=14.dp),contentPadding=PaddingValues(top=4.dp,bottom=24.dp),
-        verticalItemSpacing=12.dp,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        item(span=StaggeredGridItemSpan.FullLine) { Column(Modifier.padding(start=10.dp,end=10.dp,bottom=6.dp)) {
-            Text("Project overview",color=WebColors.muted,style=MaterialTheme.typography.titleSmall)
-            Text(when { untouched -> "Start with your first bill"; needs==0 -> "You're all caught up"; needs==1 -> "One thing needs you today"; needs==2 -> "Two things need you today"; else -> "Three things need you today" },
-                Modifier.semantics { heading() },style=MaterialTheme.typography.headlineSmall)
-        } }
-        if(untouched) item { ActionCard("New project","Your ledger is empty",null,"Add a bill, a payment or a plan. You can attach photos and receipts as you go.","Add your first entry",false) { navigate("entry") } }
-        overdue.firstOrNull()?.let { plan -> item { ActionCard(dueLabel(plan.dueDate,date.today),plan.title,plan.outstandingPaise,null,"Record the payment",true,
-            if(overdue.size>1) "${overdue.size-1} more overdue, ${Money.format(Money.sum(overdue.drop(1).map { it.outstandingPaise }))}" to { activity(ExpenseFilter(status="OVERDUE")) } else null) {
-            vm.preparePayment(instalment=plan) { navigate("entry-form") }
-        } } }
-        if(overBudget>0) item { NudgeCard("${Money.format(overBudget)} over budget","See where the cost went","Look") { navigate("explore") } }
-        if(unclassified>0) item { NudgeCard("${Money.format(unclassified)} has no cost category","It is already in every total","Choose") { activity(ExpenseFilter(status="UNCLASSIFIED")) } }
-        item { BudgetCard(summary,{ activity(ExpenseFilter(status=it)) },{ navigate("settings") }) }
-        item { Surface(shape=RoundedCornerShape(28.dp),color=Color.White) { Column(Modifier.padding(vertical=8.dp)) {
-            FigureRow("Money paid",summary.paidPaise,"All cash out, less refunds") { activity(ExpenseFilter(status="PAYMENT")) }
-            if(summary.advancePaise!=0L) FigureRow("Advances to apply",summary.advancePaise,"Paid, not yet on a bill") { navigate("allocate") }
-        } } }
-        item { WebCard {
-            val buckets=dueBuckets(upcoming,date.today)
-            val soon=Money.sum(buckets.filter { !it.late }.map { it.amountPaise })
-            Column {
-                Text("Coming up",color=WebColors.muted,style=MaterialTheme.typography.titleSmall)
-                Text(if(soon>0) "${Money.format(soon)} due in the next 4 weeks" else "Nothing due in the next 4 weeks",Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
-            }
-            if(buckets.any { it.amountPaise>0 }) DueChart(buckets)
-            Column { upcoming.take(3).forEach { plan -> PlanRow(plan,date.today) { detail(plan.id,"INSTALMENT") } } }
-            if(upcoming.isNotEmpty()) Text("Plans may overlap unpaid bills, so don't add the two together.",color=WebColors.muted,style=MaterialTheme.typography.bodySmall)
-            OutlinedButton({ navigate("calendar") },Modifier.fillMaxWidth()) { Text("Payment calendar") }
-        } }
-        item { WebCard {
-            WebTabs(listOf("month" to "By month","total" to "Running total"),trend) { trend=it }
-            if(trend=="month") MonthlyCashChart(cash)
-            else if(cumulativeCost(cash).size<2) EmptyPanel("No trend yet","Record bills in two different months to see the running total.")
-            else BudgetBurnUp(cash,summary.budgetPaise)
-        } }
-        if(costs.any { it.amountPaise>0 }) item { WebCard {
-            SectionHeading("Where the cost went","Explore costs") { navigate("explore") }
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) { costs.filter { it.amountPaise>0 }.sortedByDescending { it.amountPaise }.take(6).forEach { row ->
-                CostBar(row.name,row.amountPaise,summary.recordedPaise) { activity(if(row.id==null) ExpenseFilter(status="UNCLASSIFIED") else ExpenseFilter(classificationId=row.id)) }
-            } }
-        } }
-        if(photos.isNotEmpty()) item { WebCard {
-            SectionHeading("Latest photos","View files") { navigate("documents") }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                photos.forEach { photo ->
-                    AttachmentThumbnail(photo,files,148.dp,Modifier.clip(RoundedCornerShape(22.dp)).background(WebColors.soft).clickable { detail(photo.id,"DOCUMENT") }) {
-                        Text(photo.name,Modifier.padding(12.dp),color=WebColors.muted,style=MaterialTheme.typography.bodySmall,maxLines=4,overflow=TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        } }
-    }
-}
-
-/** The one thing to do next. [more] links to the rest when there are several. */
-@Composable
-private fun ActionCard(status:String,title:String,amountPaise:Long?,note:String?,action:String,urgent:Boolean,more:Pair<String,()->Unit>?=null,click:()->Unit) {
-    val ink=if(urgent) WebColors.alertInk else Color.White
-    val quiet=if(urgent) WebColors.alertText else WebColors.mint
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(32.dp),color=if(urgent) WebColors.alert else WebColors.blue,contentColor=ink) {
-        Column(Modifier.padding(20.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-            Text(status,color=quiet,style=MaterialTheme.typography.titleSmall)
-            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
-                Text(title,Modifier.padding(end=12.dp),style=MaterialTheme.typography.titleLarge)
-                amountPaise?.let { Text(Money.format(it),fontSize=26.sp,lineHeight=32.sp,fontWeight=FontWeight.Bold,letterSpacing=(-0.6).sp) }
-            }
-            note?.let { Text(it,color=quiet,style=MaterialTheme.typography.bodyLarge) }
-            Button(click,Modifier.fillMaxWidth().padding(top=12.dp).heightIn(min=54.dp),shape=CircleShape,
-                colors=ButtonDefaults.buttonColors(containerColor=if(urgent) WebColors.alertInk else WebColors.mint,contentColor=if(urgent) Color.White else WebColors.ink)) { Text(action,fontSize=17.sp) }
-            more?.let { (label,open) -> TextButton(open,Modifier.align(Alignment.CenterHorizontally),colors=ButtonDefaults.textButtonColors(contentColor=quiet)) { Text(label) } }
-        }
-    }
-}
-
-@Composable
-private fun NudgeCard(title:String,note:String,action:String,click:()->Unit) {
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(28.dp),color=Color.White) {
-        Row(Modifier.padding(start=20.dp,end=14.dp,top=14.dp,bottom=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(title,style=MaterialTheme.typography.titleMedium)
-                Text(note,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-            }
-            OutlinedButton(click) { Text(action) }
-        }
-    }
-}
-
-@Composable
-private fun FigureRow(label:String,amountPaise:Long,note:String,click:()->Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=click).heightIn(min=60.dp).padding(horizontal=20.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(label,style=MaterialTheme.typography.titleMedium)
-            Text(note,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-        }
-        Text(Money.format(amountPaise),fontSize=18.sp,fontWeight=FontWeight.Bold)
-        WebIcon("chevron",Modifier.size(18.dp),WebColors.muted)
-    }
-}
-
-/** Budget position: the arc is the budget, filled by what is paid and what is still owed on recorded bills. */
-@Composable
-private fun BudgetCard(summary:LedgerSummary,bills:(String)->Unit,budget:()->Unit) {
-    val limit=summary.budgetPaise?.takeIf { it>0 }
-    val settled=Math.subtractExact(summary.recordedPaise,summary.outstandingPaise)
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(32.dp),color=WebColors.blue,contentColor=Color.White) {
-        Column(Modifier.padding(top=10.dp,bottom=18.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().clickable { bills("BILLS") }.padding(horizontal=20.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Recorded cost",color=WebColors.mint,style=MaterialTheme.typography.titleSmall)
-                    Text(Money.format(summary.recordedPaise),style=MaterialTheme.typography.titleLarge)
-                }
-                Text("${summary.billCount} ${if(summary.billCount==1) "bill" else "bills"}",color=WebColors.mint,style=MaterialTheme.typography.bodyMedium)
-                WebIcon("chevron",Modifier.padding(start=6.dp).size(18.dp),WebColors.mint)
-            }
-            BudgetGauge(settled,summary.outstandingPaise,limit)
-            // Both parts of the arc open their own list, so the legend doubles as the way in.
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow=if(LocalDensity.current.fontScale>1.3f) 1 else 2) {
-                GaugeKey(WebColors.gaugePaid,"Paid on bills",settled,Modifier.weight(1f)) { bills("PAYMENT") }
-                GaugeKey(WebColors.gaugeUnpaid,"Unpaid bills",summary.outstandingPaise,Modifier.weight(1f)) { bills("OUTSTANDING") }
-            }
-            TextButton(budget,Modifier.padding(top=6.dp),colors=ButtonDefaults.textButtonColors(contentColor=WebColors.mint)) { Text(if(limit==null) "Set your budget" else "Edit budget") }
-        }
-    }
-}
-
-@Composable
-private fun GaugeKey(color:Color,label:String,amountPaise:Long,modifier:Modifier,click:()->Unit) {
-    Surface(onClick=click,modifier=modifier,shape=RoundedCornerShape(20.dp),color=Color.White.copy(alpha=.08f),contentColor=Color.White) {
-        Column(Modifier.padding(horizontal=14.dp,vertical=10.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(12.dp).background(color,CircleShape))
-                Text(label,color=WebColors.mint,style=MaterialTheme.typography.bodyMedium)
-            }
-            Text(Money.format(amountPaise),style=MaterialTheme.typography.titleMedium)
-        }
-    }
-}
-
-@Composable
-private fun SectionHeading(title:String,action:String,click:()->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Text(title,Modifier.weight(1f).semantics { heading() },style=MaterialTheme.typography.titleLarge)
-        TextButton(click,contentPadding=PaddingValues(start=12.dp)) { Text(action) }
-    }
-}
 
 /** "3 days overdue", "Due today" or "Due in 5 days"; anything past a month is a plain date. */
 internal fun dueLabel(due:String,today:LocalDate):String {
@@ -255,19 +78,6 @@ private fun DateTile(iso:String,late:Boolean=false) {
         verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
         Text(day?.dayOfMonth?.toString() ?: "–",color=ink,fontSize=18.sp,lineHeight=20.sp,fontWeight=FontWeight.Bold)
         Text(day?.format(DateTimeFormatter.ofPattern("MMM")).orEmpty(),color=ink,fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.SemiBold)
-    }
-}
-
-@Composable
-private fun PlanRow(plan:InstalmentRow,today:LocalDate,click:()->Unit) {
-    val late=plan.dueDate<today.toString()
-    Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        DateTile(plan.dueDate,late)
-        Column(Modifier.weight(1f)) {
-            Text(plan.title,style=MaterialTheme.typography.titleMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text(dueLabel(plan.dueDate,today),color=if(late) WebColors.alertText else WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-        }
-        Text(Money.format(plan.outstandingPaise),style=MaterialTheme.typography.titleMedium)
     }
 }
 
@@ -312,7 +122,7 @@ private fun highlighted(text:String,query:String):AnnotatedString = buildAnnotat
 }
 
 /** Where a bill stands, from its own settlement: paid, part paid or untouched. */
-private fun billState(bill:ExpenseRow)=when { bill.outstandingPaise<=0L -> "Paid"; bill.settledPaise>0 -> "${Money.format(bill.outstandingPaise)} due"; else -> "Unpaid" }
+internal fun billState(bill:ExpenseRow)=when { bill.outstandingPaise<=0L -> "Paid"; bill.settledPaise>0 -> "${Money.format(bill.outstandingPaise)} due"; else -> "Unpaid" }
 
 @Composable
 private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String="",photo:AttachmentInfo?=null,files:AttachmentStore?=null,bill:ExpenseRow?=null,today:LocalDate?=null,click:()->Unit) {
@@ -347,7 +157,7 @@ private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String
     }
 }
 
-private fun eventLabel(type:String)=when(type){"EXPENSE"->"Bill";"PAYMENT"->"Payment";"INSTALMENT"->"Planned";"COMMITMENT"->"Contract";"NOTE"->"Work log";"ATTACHMENT"->"File added";"AUDIT"->"Change log";else->type.lowercase().replaceFirstChar { it.uppercase() }}
+internal fun eventLabel(type:String)=when(type){"EXPENSE"->"Bill";"PAYMENT"->"Payment";"INSTALMENT"->"Planned";"COMMITMENT"->"Contract";"NOTE"->"Work log";"ATTACHMENT"->"File added";"AUDIT"->"Change log";else->type.lowercase().replaceFirstChar { it.uppercase() }}
 
 // Key, chip text, full name read out by TalkBack.
 private val activityTabs = listOf("ALL" to "All","UNPAID" to "Unpaid","INSTALMENT" to "Planned","PAYMENT" to "Paid")
@@ -476,6 +286,7 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
                 if(showTotals) {
                     if (verifiedTotals != null) FlowRow(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
                         Text("Bill cost ${Money.format(verifiedTotals.recordedPaise)}",style=MaterialTheme.typography.titleSmall)
+                        Text("Bill settled ${Money.format(verifiedTotals.settledPaise)}",style=MaterialTheme.typography.titleSmall)
                         Text("Bill unpaid ${Money.format(verifiedTotals.outstandingPaise)}",color=WebColors.alertText,style=MaterialTheme.typography.titleSmall)
                     } else if (error == null) Text("Loading bill totals", color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
                 }
@@ -626,6 +437,7 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
     var scope by rememberSaveable(project) { mutableStateOf("ALL") }
     var recentRaw by rememberSaveable(project) { mutableStateOf("") }
     var sort by rememberSaveable(project) { mutableStateOf("highest") }
+    var trend by rememberSaveable(project) { mutableStateOf("month") }
     var searchFocused by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var navigatingLevel by remember { mutableStateOf(false) }
@@ -771,6 +583,12 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                 if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
                 if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("payments") },cardPad.fillMaxWidth()) { Text("Planned payments and agreements") } }
                 if(tab !in listOf("cost","hierarchy")) item { WebCard(cardPad) { MonthlyCashChart(monthly) } }
+                else item { WebCard(cardPad) {
+                    WebTabs(listOf("month" to "By month","total" to "Running total"),trend) { trend=it }
+                    if(trend=="month") MonthlyCashChart(monthly)
+                    else if(cumulativeCost(monthly).size<2) EmptyPanel("No trend yet","Record bills in two different months to see the running total.")
+                    else BudgetBurnUp(monthly,state.projects.firstOrNull { it.id==project }?.budgetPaise)
+                } }
             }
         }
     }

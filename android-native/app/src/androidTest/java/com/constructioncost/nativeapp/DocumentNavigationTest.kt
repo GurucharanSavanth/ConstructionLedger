@@ -74,7 +74,7 @@ class DocumentNavigationTest {
         val number = captures.list().indexOfFirst { it.name == photo.name } + 1
         var imported: AttachmentInfo? = null
         try {
-            compose.waitUntil(30_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Files").performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithText("Kept camera photos").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Kept camera photos").performClick()
@@ -105,7 +105,7 @@ class DocumentNavigationTest {
             showSavedDocuments()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Home", substring = false).performClick()
-            compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Files", substring = false).performClick()
             showSavedDocuments()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
@@ -125,7 +125,7 @@ class DocumentNavigationTest {
     }
 
     @Test fun viewerReturnsToDocumentDetailAfterToolbarBackBackDispatcherAndRecreation() {
-        compose.waitUntil(30_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Files").performClick()
         showSavedDocuments()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(attachment.name).fetchSemanticsNodes().isNotEmpty() }

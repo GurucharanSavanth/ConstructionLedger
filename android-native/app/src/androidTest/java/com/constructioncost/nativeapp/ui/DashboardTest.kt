@@ -4,8 +4,11 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -49,7 +52,7 @@ class DashboardTest {
         repository.insertAttachment(AttachmentInfo(newId(), project, name, "image/jpeg", file.length(), DocumentPolicy.sha256(file), file.name, System.currentTimeMillis()))
     }
 
-    private fun start(budgetPaise: Long = 250_000_000) {
+    private fun start(budgetPaise: Long = 250_000_000, fontScale: Float? = null) {
         repository = LedgerRepository.inMemory(context)
         val today = LocalDate.now()
         runBlocking {
@@ -73,8 +76,13 @@ class DashboardTest {
             photo("Slab reinforcement.jpg", Color.rgb(196, 140, 92))
             photo("North wall brickwork.jpg", Color.rgb(120, 160, 190))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale ?: density.fontScale)) {
+                BuildLedgerApp(repository, actions, preferences.preferences.store)
+            }
+        }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
     }
 
     private fun list() = compose.onNode(hasScrollToNodeAction())
@@ -86,35 +94,162 @@ class DashboardTest {
         try { File(context.cacheDir, "dashboard-$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bitmap.recycle() }
     }
 
+    private fun awaitNode(matcher: SemanticsMatcher) = compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    private val inFigures = hasAnyAncestor(hasTestTag("figures"))
+    private fun awaitFigures(title: String, paise: Long) = awaitNode(hasText(title) and hasText(Money.format(paise)) and inFigures)
+    private fun closeFigures() {
+        compose.onNodeWithContentDescription("Close list").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("figures").fetchSemanticsNodes().isEmpty() }
+    }
+    private fun home() {
+        compose.onNodeWithText("Home").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun scrollTo(text: String) = list().performScrollToNode(hasText(text))
+
     @Test fun homeLeadsWithTheNextStepAndShowsTheExactBudgetPosition() {
         start()
         compose.onNodeWithText("Two things need you today").assertIsDisplayed()
-        compose.onNodeWithText("${Money.format(9_600_000)} has no cost category").assertIsDisplayed()
+        compose.onNodeWithText("Also: ${Money.format(9_600_000)} has no cost category").assertIsDisplayed()
         screenshot("home-1")
         // 88,570,050 of 250,000,000 paise, of which 56,190,000 is settled on bills.
-        compose.onNode(hasText("Recorded cost") and hasText(Money.format(88_570_050))).assertExists()
-        list().performScrollToNode(hasText("Edit budget"))
-        compose.onNodeWithText("35% used").assertExists()
-        compose.onNodeWithText(Money.format(161_429_950)).assertExists()
-        compose.onNodeWithText(Money.format(56_190_000)).assertExists()
-        compose.onAllNodesWithText(Money.format(32_380_050)).onFirst().assertExists()
+        scrollTo("Cash out")
+        compose.onNode(hasText("Bills") and hasText(Money.format(88_570_050))).assertExists()
+        compose.onNode(hasText("Settled") and hasText(Money.format(56_190_000))).assertExists()
+        compose.onNode(hasText("Unpaid") and hasText(Money.format(32_380_050))).assertExists()
+        compose.onNodeWithText("${Money.format(5_000_000)} paid, not on a bill").assertExists()
+        compose.onNode(hasText("Cash out") and hasText(Money.format(61_190_000))).assertExists()
+        compose.onNodeWithText("${Money.format(161_429_950)} left").assertExists()
+        compose.onNodeWithText("35% of ${Money.format(250_000_000)}").assertExists()
         screenshot("home-2")
-        list().performScrollToNode(hasText("Payment calendar"))
-        compose.onNodeWithText("${Money.format(15_000_000)} due in the next 4 weeks").assertExists()
-        compose.onNodeWithContentDescription("Late: ${Money.format(7_500_000)}").assertExists()
-        compose.onNodeWithText("Payment calendar").performScrollTo()
+        scrollTo("Open plans")
+        compose.onNodeWithText("${Money.format(15_000_000)} due in 30 days").assertExists()
+        compose.onNodeWithContentDescription("Late now: ${Money.format(7_500_000)}").assertExists()
         screenshot("home-3")
-        list().performScrollToNode(hasText("By month"))
-        compose.onNodeWithText("${Money.format(8_650_000)} less than", substring = true).performScrollTo()
-        list().performScrollToNode(hasText("Explore costs"))
+        scrollTo("You owe most")
+        awaitNode(hasText("Sri Balaji Steel") and hasText("1 unpaid bill") and hasText(Money.format(12_780_050)))
+        awaitNode(hasText("Ramesh Cement Traders") and hasText("1 unpaid bill") and hasText(Money.format(10_000_000)))
+        scrollTo("Last entered")
+        awaitText("Slab curing started")
+        compose.onNodeWithText("Window frames balance").assertExists()
         screenshot("home-4")
-        list().performScrollToNode(hasText("Running total"))
+        // The month chart and running total moved from the home screen to the cost explorer.
+        compose.onNodeWithText("Explore").performClick()
+        awaitDescription("Search this view")
+        scrollTo("By month")
+        compose.onNodeWithText("${Money.format(8_650_000)} less than", substring = true).performScrollTo()
+        screenshot("explore-month")
+        scrollTo("Running total")
         compose.onNodeWithText("Running total").performScrollTo().performClick()
         awaitText("Cost over time")
-        screenshot("home-5")
-        list().performScrollToNode(hasText("Latest photos"))
-        awaitDescription("North wall brickwork.jpg")
-        screenshot("home-6")
+        screenshot("explore-running-total")
+        compose.onNodeWithText("Files").performClick()
+        awaitText("North wall brickwork.jpg")
+    }
+
+    @Test fun everyFigureOpensAListThatAddsUpToIt() {
+        start()
+        val today = LocalDate.now().toString()
+        runBlocking {
+            // Part of the advance goes onto the unpaid labour bill, then some of that comes back as a refund.
+            repository.allocateAdvance("advance", "b5", 2_000_000, "apply-part")
+            repository.refundPayment("advance", 1_000_000, "Returned by Balaji", today)
+        }
+        // Cash is 61,190,000 less the refund; settled is 56,190,000 + 2,000,000 - 1,000,000; the rest of the advance is on no bill.
+        scrollTo("Cash out")
+        awaitNode(hasText("Cash out") and hasText(Money.format(60_190_000)))
+        compose.onNode(hasText("Cash out") and hasText(Money.format(60_190_000))).performClick()
+        awaitFigures("Cash out", 60_190_000)
+        compose.onNodeWithTag("figures").performScrollToNode(hasText("Returned by Balaji", substring = true))
+        compose.onNode(hasText(Money.format(-1_000_000)) and inFigures).assertExists()
+        screenshot("figure-cash")
+        closeFigures()
+
+        compose.onNodeWithText("${Money.format(3_000_000)} paid, not on a bill").performClick()
+        awaitFigures("Paid, not on a bill", 3_000_000)
+        compose.onNodeWithText("Apply an advance to a bill").assertExists()
+        screenshot("figure-free")
+        closeFigures()
+
+        scrollTo("Open plans")
+        compose.onNodeWithText("${Money.format(15_000_000)} due in 30 days").performClick()
+        awaitFigures("Due in 30 days", 15_000_000)
+        compose.onNode(hasText("Electrician first instalment") and inFigures).assertExists()
+        compose.onNode(hasText("Contractor milestone 2") and inFigures).assertDoesNotExist()
+        closeFigures()
+        compose.onNodeWithContentDescription("Late now: ${Money.format(7_500_000)}").performClick()
+        awaitFigures("Late now", 7_500_000)
+        compose.onNode(hasText("Contractor milestone 2") and inFigures).assertExists()
+        closeFigures()
+
+        scrollTo("Cash out")
+        compose.onNode(hasText("Unpaid") and hasText(Money.format(31_380_050))).performClick()
+        awaitText("still to pay")
+        compose.onNodeWithText(Money.format(31_380_050)).assertIsDisplayed()
+        home()
+        scrollTo("Cash out")
+        compose.onNode(hasText("Settled") and hasText(Money.format(57_190_000))).performClick()
+        awaitText("Bill settled ${Money.format(57_190_000)}")
+        compose.onNodeWithText("Bill cost ${Money.format(88_570_050)}").assertExists()
+        home()
+        scrollTo("You owe most")
+        compose.onNode(hasText("Sri Balaji Steel") and hasText("1 unpaid bill")).performClick()
+        awaitText("still to pay")
+        compose.onNodeWithText(Money.format(12_780_050)).assertIsDisplayed()
+        home()
+        scrollTo("Also: ${Money.format(9_600_000)} has no cost category")
+        compose.onNodeWithText("Also: ${Money.format(9_600_000)} has no cost category").performClick()
+        awaitText("Bill cost ${Money.format(9_600_000)}")
+        home()
+
+        // The newest money records say where they stand.
+        runBlocking {
+            repository.savePayment(PaymentInput(id = "late-advance", projectId = project, amountPaise = 700_000, date = today, vendorId = "steel", reference = "Advance for binding wire"))
+            repository.saveExpense(ExpenseInput(id = "late-bill", projectId = project, description = "Sand, one load", amountPaise = 800_000, date = today))
+        }
+        scrollTo("Last entered")
+        awaitNode(hasText("Advance for binding wire") and hasText("Sri Balaji Steel") and hasText("Not on a bill"))
+        awaitNode(hasText("Sand, one load") and hasText("Bill, no supplier") and hasText("Unpaid"))
+        compose.onNode(hasText("Sand, one load") and hasText("Unpaid")).assertIsDisplayed()
+        screenshot("home-entered")
+    }
+
+    @Test fun atVeryLargeTextTheFiguresStackAndStillOpenTheirLists() {
+        start(fontScale = 2f)
+        screenshot("large-1")
+        scrollTo("Cash out")
+        compose.onNode(hasText("Paid, not on a bill") and hasText(Money.format(5_000_000))).assertExists()
+        scrollTo("Open plans")
+        // Six pegs cannot stay readable side by side, so each bucket with money in it is a row.
+        compose.onNode(hasText("Late now") and hasText(Money.format(7_500_000))).performScrollTo().performClick()
+        awaitFigures("Late now", 7_500_000)
+        screenshot("large-2")
+        closeFigures()
+        screenshot("large-3")
+    }
+
+    @Test fun aNewProjectOffersThreeWaysInAndAnEmptyPicture() {
+        repository = LedgerRepository.inMemory(context)
+        runBlocking { repository.ensureDefaultProject() }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Start with your first bill").assertIsDisplayed()
+        compose.onNodeWithText("Bills you have paid").assertExists()
+        compose.onNodeWithText("Planned, not paid yet").assertDoesNotExist()
+        scrollTo("Set a budget")
+        screenshot("home-empty")
+        scrollTo("Add a bill")
+        compose.onNodeWithText("Add a bill").performClick()
+        awaitText("Material / item")
+        home()
+        compose.onNodeWithText("Paid someone").performClick()
+        awaitText("Payment description (optional)")
+        home()
+        compose.onNodeWithText("Plan a payment").performClick()
+        awaitText("Due / first schedule date")
+        home()
+        compose.onNodeWithText("Start with your first bill").assertIsDisplayed()
+        assertEquals(0, runBlocking { repository.summary(project).first().billCount })
     }
 
     @Test fun recordThePaymentOpensAPaymentFilledInForTheOverduePlan() {
@@ -131,9 +266,10 @@ class DashboardTest {
     @Test fun overspentBudgetIsStatedInWords() {
         start(budgetPaise = 80_000_000)
         compose.onNodeWithText("Three things need you today").assertIsDisplayed()
-        list().performScrollToNode(hasText("Edit budget"))
-        compose.onNodeWithText("over your ${Money.format(80_000_000)} budget").assertExists()
-        compose.onNodeWithText("111% used").assertExists()
+        compose.onNodeWithText("Also: ${Money.format(8_570_050)} over budget").assertExists()
+        scrollTo("Cash out")
+        compose.onNodeWithText("${Money.format(8_570_050)} over").assertExists()
+        compose.onNodeWithText("111% of ${Money.format(80_000_000)}").assertExists()
         screenshot("home-over")
     }
 
@@ -199,8 +335,8 @@ class DashboardTest {
 
     @Test fun sharedStyleKeepsSecondaryScreensReachable() {
         start()
-        list().performScrollToNode(hasText("Payment calendar"))
-        compose.onNodeWithText("Payment calendar").performScrollTo().performClick()
+        list().performScrollToNode(hasText("Open plans"))
+        compose.onNodeWithText("Open plans").performScrollTo().performClick()
         awaitText("Cost explorer")
         screenshot("calendar")
         compose.onNodeWithContentDescription("Project settings").performClick()

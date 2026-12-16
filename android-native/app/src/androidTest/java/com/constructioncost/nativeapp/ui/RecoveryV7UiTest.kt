@@ -3,6 +3,8 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -107,9 +109,9 @@ class RecoveryV7UiTest {
             SideEffect { model = ViewModelProvider(owner)[LedgerViewModel::class.java] }
         }
         compose.waitUntil(10_000) {
-            model.state.value.ready && compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty()
+            model.state.value.ready && compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Project overview").assertIsDisplayed()
+        compose.onNodeWithTag("today").assertIsDisplayed()
         compose.onNodeWithText("Retry saving preferences").assertIsDisplayed()
         compose.runOnIdle {
             model.field("description", "Retained unsaved invoice")
@@ -137,7 +139,7 @@ class RecoveryV7UiTest {
         assertTrue(JSONObject(checkNotNull(preferences.saved[stringPreferencesKey("settings")])).getBoolean("showArchived"))
         assertFalse(model.state.value.recoveryRequired)
         assertTrue(runBlocking { ledger.expenses("v7-preferences").first().isEmpty() })
-        compose.onNodeWithText("Project overview").assertIsDisplayed()
+        compose.onNodeWithTag("today").assertIsDisplayed()
     }
 
     @Test fun backupRestoreClosesDialogBeforeLaunchingDocumentPicker() {
@@ -153,7 +155,7 @@ class RecoveryV7UiTest {
             exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
         compose.setContent { BuildLedgerApp(ledger, actions, preferences) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Backup and restore").performClick()
         compose.onNodeWithText("Backup & Restore").assertIsDisplayed()
         compose.onNodeWithText("Select backup to restore").performScrollTo().performClick()
@@ -162,7 +164,7 @@ class RecoveryV7UiTest {
         }
         assertEquals(1, restores.get())
         assertEquals(null, restoredPassword)
-        compose.onNodeWithText("Project overview").assertIsDisplayed()
+        compose.onNodeWithTag("today").assertIsDisplayed()
         compose.onNodeWithText("Replace local ledger?").assertDoesNotExist()
     }
 }

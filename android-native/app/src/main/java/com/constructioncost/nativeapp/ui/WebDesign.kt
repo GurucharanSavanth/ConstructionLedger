@@ -46,10 +46,8 @@ internal object WebColors {
     val alert = Color(0xFFFFD9C7)
     val alertText = Color(0xFF7A2B0C)
     val alertInk = Color(0xFF3A1406)
-    // Gauge parts on the dark card: 3:1 against it and told apart under colour-vision simulation; always labelled too.
-    val gaugePaid = Color(0xFF2FB79A)
+    // Unpaid money; told apart from settled under colour-vision simulation, and always labelled too.
     val gaugeUnpaid = Color(0xFFF2814E)
-    val gaugeTrack = Color(0xFF2F7567)
     // Categorical slots pass colour-vision and contrast checks on white; the sixth is the neutral "Other".
     val chart = listOf(Color(0xFF00826E), Color(0xFFC96F12), Color(0xFF3566B0), Color(0xFFB0446F), Color(0xFF6E8B1F), Color(0xFF8C9691))
     val baseline = Color(0xFF7F8F88)

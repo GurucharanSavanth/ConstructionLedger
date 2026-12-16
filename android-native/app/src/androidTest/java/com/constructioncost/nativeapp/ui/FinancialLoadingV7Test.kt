@@ -167,14 +167,14 @@ class FinancialLoadingV7Test {
             }
             compose.waitUntil(5_000) { summaryBlocked.count == 0L }
             compose.onNodeWithText("Loading project finances").assertIsDisplayed()
-            compose.onNodeWithText("Money paid").assertDoesNotExist()
-            compose.onNodeWithText("Recorded cost").assertDoesNotExist()
+            compose.onNodeWithText("Cash out").assertDoesNotExist()
+            compose.onNodeWithText("Bills").assertDoesNotExist()
 
             releaseSummary.countDown()
             compose.waitUntil(10_000) {
-                compose.onAllNodesWithText("Recorded cost").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodesWithText("Bills").fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNode(hasText("Recorded cost") and hasText(Money.format(12_345))).assertIsDisplayed()
+            compose.onNode(hasText("Bills") and hasText(Money.format(12_345))).assertIsDisplayed()
             compose.onNodeWithText("Loading project finances").assertDoesNotExist()
         } finally {
             releaseSummary.countDown()

@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -56,7 +57,7 @@ class EntryFlowTest {
             importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {}
         )
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
@@ -83,7 +84,7 @@ class EntryFlowTest {
             importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {}
         )
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {

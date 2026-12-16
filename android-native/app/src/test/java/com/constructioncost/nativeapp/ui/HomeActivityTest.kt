@@ -39,12 +39,18 @@ class HomeActivityTest {
     private fun plan(id: String, due: String, paise: Long, paid: Long = 0, cancelled: Boolean = false) =
         InstalmentRow(id, "p", id, paise, due, paidPaise = paid, outstandingPaise = paise - paid, cancelled = cancelled)
 
-    @Test fun dueBucketsCoverOverdueAndFourWholeWeeksWithoutLosingOrCountingTwice() {
+    @Test fun dueBucketsHoldEveryOpenPlanOnceAndThirtyDaysStopsOnDayThirty() {
         val plans = listOf(plan("late", "2026-02-28", 100), plan("today", "2026-03-01", 1_000), plan("sixth", "2026-03-07", 10_000), plan("seventh", "2026-03-08", 100_000),
-            plan("last", "2026-03-28", 1_000_000), plan("beyond", "2026-03-29", 10_000_000), plan("cancelled", "2026-03-02", 7, cancelled = true), plan("part", "2026-03-15", 500, paid = 200))
+            plan("last", "2026-03-28", 1_000_000), plan("beyond", "2026-03-29", 10_000_000), plan("thirtieth", "2026-03-31", 20_000_000), plan("after", "2026-04-01", 40_000_000),
+            plan("cancelled", "2026-03-02", 7, cancelled = true), plan("paid", "2026-03-02", 9, paid = 9), plan("part", "2026-03-15", 500, paid = 200))
         val buckets = dueBuckets(plans, today)
-        assertEquals(listOf(100L, 11_000L, 100_000L, 300L, 1_000_000L), buckets.map { it.amountPaise })
-        assertEquals(listOf(true, false, false, false, false), buckets.map { it.late })
+        assertEquals(listOf(100L, 11_000L, 100_000L, 300L, 1_000_000L, 70_000_000L), buckets.map { it.amountPaise })
+        assertEquals(listOf(true, false, false, false, false, false), buckets.map { it.late })
+        assertEquals("Late now" to "later on", buckets.first().label to buckets.last().label)
+        // The heading's figure: today to day thirty, without the late, settled or cancelled ones.
+        val soon = dueWithin(plans, today)
+        assertEquals(listOf("today", "sixth", "seventh", "part", "last", "beyond", "thirtieth"), soon.map { it.id })
+        assertEquals(31_111_300L, soon.sumOf { it.outstandingPaise })
     }
 
     @Test fun compactRupeesUseIndianUnits() {

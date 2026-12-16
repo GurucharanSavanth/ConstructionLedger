@@ -46,7 +46,7 @@ class SupplierDrilldownV7Test {
             assertTrue(repository.projectAudits("default-project").first().isNotEmpty())
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Explore", substring = false).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()

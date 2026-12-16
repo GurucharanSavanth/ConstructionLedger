@@ -1,6 +1,7 @@
 package com.constructioncost.nativeapp.ui
 
 import android.database.sqlite.SQLiteDatabase
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -40,10 +41,12 @@ class RecoveryV7ActivityTest {
         if (app.recoveryState.isRecoveryRequired()) {
             check(app.recoveryState.clearForSafeOpenRetry()) { "Verification app has unresolved recovery artifacts" }
         }
+        // A fresh install has no project, and the home screen only exists inside one.
+        runBlocking { app.repository.ensureDefaultProject() }
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitUntil(30_000) {
                 app.recoveryState.isLedgerValidated() &&
-                    compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()
             }
             lateinit var model: LedgerViewModel
             lateinit var repository: LedgerRepository
@@ -77,7 +80,7 @@ class RecoveryV7ActivityTest {
                 compose.onNodeWithText("Retry").performScrollTo().performClick()
                 compose.waitUntil(30_000) {
                     app.recoveryState.isLedgerValidated() && model.state.value.ready && !model.state.value.recoveryRequired &&
-                        compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()
                 }
                 scenario.onActivity { activity ->
                     assertSame(repository, activity.repository)
@@ -90,7 +93,7 @@ class RecoveryV7ActivityTest {
                 scenario.recreate()
                 compose.waitUntil(30_000) {
                     app.recoveryState.isLedgerValidated() &&
-                        compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty()
+                        compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()
                 }
                 scenario.onActivity { activity ->
                     assertSame(model, ViewModelProvider(activity)[LedgerViewModel::class.java])

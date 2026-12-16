@@ -89,7 +89,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         if (!state.ready || state.recoveryRequired) return
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
         nav.navigateIfGraphReady(destination) {
-        if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore}
+        // Home restores nothing: what Home opens sits on top of it, and would come straight back.
+        if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore && destination!="home"}
         launchSingleTop = true
     } }
     @Composable fun ProjectContent(content: @Composable () -> Unit) {

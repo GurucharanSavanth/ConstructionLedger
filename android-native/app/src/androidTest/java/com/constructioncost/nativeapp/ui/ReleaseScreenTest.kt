@@ -164,8 +164,8 @@ class ReleaseScreenTest {
         runBlocking { repository.saveProject(repository.projects.first().single().copy(budgetPaise = 0)) }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Set your budget"))
-        compose.onNodeWithText("Set your budget").assertExists()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Set a budget"))
+        compose.onNodeWithText("Set a budget").assertExists()
         compose.onNodeWithText("null%", substring = true).assertDoesNotExist()
     }
 

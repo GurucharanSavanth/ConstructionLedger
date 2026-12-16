@@ -29,7 +29,7 @@ class NativeReplicaTest {
         repository=LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {repository.ensureDefaultProject();CatalogSeeder(InstrumentationRegistry.getInstrumentation().targetContext,repository).seed("default-project")}
         compose.setContent {BuildLedgerApp(repository,actions,preferences.preferences.store)}
-        compose.waitUntil(10_000){compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty()}
+        compose.waitUntil(10_000){compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()}
     }
 
     @Test fun workChartUnclassifiedOpensOnlyUnclassifiedRecordedBills() = chartUnclassified("WORK", "Work stage")
@@ -219,7 +219,7 @@ class NativeReplicaTest {
             repeat(151) { index -> repository.saveNote(ActivityNote("note-$index", "default-project", "Journal work $index", "2026-10-23", "")) }
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Activity").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Filter activities: All activity").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Filters").performClick()

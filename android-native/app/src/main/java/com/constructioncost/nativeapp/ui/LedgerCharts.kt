@@ -1,9 +1,8 @@
 package com.constructioncost.nativeapp.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.text.style.TextAlign
@@ -13,6 +12,7 @@ import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -133,73 +134,78 @@ internal fun compactRupees(paise: Long): String {
     return (if (value.signum() < 0) "-" else "") + "₹" + value.abs().toPlainString() + suffix
 }
 
-internal data class DueBucket(val label: String, val amountPaise: Long, val late: Boolean = false)
+internal data class DueBucket(val label: String, val plans: List<InstalmentRow>, val late: Boolean = false) {
+    val amountPaise: Long get() = Money.sum(plans.map { it.outstandingPaise })
+}
 
-/** Unpaid plans as one overdue bucket and four seven-day buckets, each labelled by its last day. */
+/** Plans still waiting for money, soonest first. */
+internal fun openPlans(plans: List<InstalmentRow>): List<InstalmentRow> = plans.filter { !it.cancelled && it.outstandingPaise > 0 }.sortedBy { it.dueDate }
+
+private fun datedPlans(plans: List<InstalmentRow>, today: LocalDate): List<Pair<Long, InstalmentRow>> = openPlans(plans).mapNotNull { plan ->
+    runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(plan.dueDate)) }.getOrNull()?.let { it to plan } }
+
+/** Open plans due from today to [days] days ahead. Late ones are not included. */
+internal fun dueWithin(plans: List<InstalmentRow>, today: LocalDate, days: Long = 30): List<InstalmentRow> =
+    datedPlans(plans, today).filter { it.first in 0..days }.map { it.second }
+
+/** Every open plan once: the late ones, four seven-day weeks each labelled by its last day, then the rest. */
 internal fun dueBuckets(plans: List<InstalmentRow>, today: LocalDate): List<DueBucket> {
-    val open = plans.filter { !it.cancelled && it.outstandingPaise > 0 }.mapNotNull { plan ->
-        runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(plan.dueDate)) }.getOrNull()?.let { it to plan.outstandingPaise } }
+    val dated = datedPlans(plans, today)
     val format = DateTimeFormatter.ofPattern("d MMM")
-    return listOf(DueBucket("Late", Money.sum(open.filter { it.first < 0 }.map { it.second }), late = true)) + (0L..3L).map { week ->
-        DueBucket("by ${today.plusDays(week * 7 + 6).format(format)}", Money.sum(open.filter { it.first in week * 7..week * 7 + 6 }.map { it.second })) }
+    fun bucket(label: String, days: LongRange, late: Boolean = false) = DueBucket(label, dated.filter { it.first in days }.map { it.second }, late)
+    return listOf(bucket("Late now", Long.MIN_VALUE..-1L, late = true)) +
+        (0L..3L).map { week -> bucket("to ${today.plusDays(week * 7 + 6).format(format)}", week * 7..week * 7 + 6) } +
+        bucket("later on", 28L..Long.MAX_VALUE)
 }
 
-@Composable
-internal fun DueChart(buckets: List<DueBucket>) {
-    val maximum = buckets.maxOf { it.amountPaise }.coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-        buckets.forEach { bucket ->
-            val amount = if (bucket.amountPaise > 0) Money.format(bucket.amountPaise) else "nothing due"
-            Column(Modifier.weight(1f).clearAndSetSemantics { contentDescription = "${bucket.label}: $amount" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                if (bucket.amountPaise > 0) Text(compactRupees(bucket.amountPaise), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                // Heights are proportional to the amount; an empty week keeps a hairline so the timeline stays readable.
-                val share = (bucket.amountPaise.toDouble() / maximum).toFloat()
-                Box(Modifier.padding(top = 4.dp).widthIn(max = 44.dp).fillMaxWidth().height(if (bucket.amountPaise > 0) (92 * share).dp.coerceAtLeast(6.dp) else 4.dp)
-                    .background(if (bucket.amountPaise == 0L) WebColors.track else if (bucket.late) WebColors.chart[1] else WebColors.chart[0],
-                        RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)))
-                // Always two lines: bars are bottom-aligned, so an uneven label height would shift their shared baseline.
-                Text(bucket.label.replaceFirst(" ", "\n"), Modifier.padding(top = 6.dp), minLines = 2, maxLines = 2, style = MaterialTheme.typography.labelSmall, color = WebColors.muted, textAlign = TextAlign.Center)
-            }
-        }
+/** An open-footed dashed block: money that is planned, not paid. */
+private fun Modifier.peg(late: Boolean) = drawBehind {
+    val stroke = 2.dp.toPx()
+    val edge = stroke / 2
+    val round = min(12.dp.toPx(), min(size.width / 2, size.height) - edge) * 2
+    val path = Path().apply {
+        moveTo(edge, size.height)
+        arcTo(Rect(edge, edge, edge + round, edge + round), 180f, 90f, false)
+        arcTo(Rect(size.width - edge - round, edge, size.width - edge, edge + round), 270f, 90f, false)
+        lineTo(size.width - edge, size.height)
     }
+    if (late) drawPath(path, WebColors.alert)
+    drawPath(path, if (late) WebColors.alertText else WebColors.ink,
+        style = Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
 }
 
-/** A 240 degree arc. With a budget the arc is the budget; past it, the arc is the spend and a tick marks the budget. */
+/** What is planned along one line of time. [open] is given the bucket that was tapped. */
 @Composable
-internal fun BudgetGauge(settledPaise: Long, owedPaise: Long, budgetPaise: Long?) {
-    val recorded = Math.addExact(settledPaise, owedPaise)
-    val whole = max(budgetPaise ?: 0L, recorded).coerceAtLeast(1)
-    var shown by rememberSaveable { mutableStateOf(false) }
-    val sweep = remember { Animatable(if (shown) 1f else 0f) }
-    LaunchedEffect(Unit) { sweep.animateTo(1f, spring(dampingRatio = .8f, stiffness = 60f)); shown = true }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 20.dp), contentAlignment = Alignment.TopCenter) {
-        val diameter = maxWidth.coerceAtMost(290.dp)
-        Box(Modifier.width(diameter).height(diameter * .8f), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
-                val thick = 26.dp.toPx()
-                val box = Size(size.width - thick, size.width - thick)
-                val corner = Offset(thick / 2, thick / 2)
-                fun arc(color: Color, from: Float, length: Float, cap: StrokeCap, width: Float = thick) =
-                    drawArc(color, 150f + from, length, false, corner, box, style = Stroke(width, cap = cap))
-                fun part(paise: Long) = (paise.toDouble() / whole * 240).toFloat() * sweep.value
-                arc(WebColors.gaugeTrack, 0f, 240f, StrokeCap.Round)
-                if (recorded > 0) arc(if (owedPaise > 0) WebColors.gaugeUnpaid else WebColors.gaugePaid, 0f, part(recorded), StrokeCap.Round)
-                if (settledPaise > 0 && owedPaise > 0) {
-                    arc(WebColors.gaugePaid, 0f, .01f, StrokeCap.Round)
-                    arc(WebColors.gaugePaid, 0f, part(settledPaise), StrokeCap.Butt)
-                    arc(WebColors.blue, part(settledPaise), 1.2f, StrokeCap.Butt)
+internal fun DuePegs(buckets: List<DueBucket>, open: (Int) -> Unit) {
+    val maximum = buckets.maxOf { it.amountPaise }.coerceAtLeast(1)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Side by side every peg needs a 48dp target and a readable label; otherwise they are rows.
+        if (largeText() || maxWidth < 48.dp * buckets.size) Column {
+            buckets.forEachIndexed { index, bucket ->
+                if (bucket.amountPaise > 0) FlowRow(Modifier.fillMaxWidth().clickable { open(index) }.heightIn(min = 48.dp).padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(bucket.label.replaceFirstChar { it.uppercase() }, Modifier.padding(end = 10.dp),
+                        color = if (bucket.late) WebColors.alertText else WebColors.ink, style = MaterialTheme.typography.titleMedium)
+                    Text(Money.format(bucket.amountPaise), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 }
-                if (budgetPaise != null && recorded > budgetPaise) arc(Color.White, (budgetPaise.toDouble() / whole * 240).toFloat(), 1.8f, StrokeCap.Butt, thick + 10.dp.toPx())
             }
-            Column(Modifier.padding(start = 40.dp, end = 40.dp, top = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                val over = budgetPaise != null && recorded > budgetPaise
-                if (budgetPaise != null) Text("${BigDecimal.valueOf(recorded).multiply(BigDecimal(100)).divide(BigDecimal.valueOf(budgetPaise), 0, RoundingMode.HALF_UP).toPlainString()}% used",
-                    color = WebColors.mint, style = MaterialTheme.typography.titleSmall)
-                // Shrink rather than wrap or clip: a split or cut total reads as a different amount.
-                Text(Money.format(if (budgetPaise == null) recorded else kotlin.math.abs(Math.subtractExact(budgetPaise, recorded))), fontWeight = FontWeight.Bold, letterSpacing = (-1).sp, maxLines = 1, softWrap = false,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 34.sp))
-                Text(when { budgetPaise == null -> "spent so far"; over -> "over your ${Money.format(budgetPaise)} budget"; else -> "left of ${Money.format(budgetPaise)}" },
-                    color = WebColors.mint, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            buckets.forEachIndexed { index, bucket ->
+                val amount = bucket.amountPaise
+                val ink = if (bucket.late) WebColors.alertText else WebColors.muted
+                val words = "${bucket.label}: ${if (amount > 0) Money.format(amount) else "nothing due"}"
+                Column(Modifier.weight(1f).then(if (amount > 0) Modifier.clickable { open(index) } else Modifier)
+                    .semantics(mergeDescendants = true) { contentDescription = words }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Heights are proportional to the amount; an empty week keeps a hairline so the timeline stays readable.
+                    if (amount > 0) {
+                        Text(compactRupees(amount), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Box(Modifier.padding(top = 5.dp).width(40.dp).height((72 * (amount.toDouble() / maximum).toFloat()).dp.coerceAtLeast(8.dp)).peg(bucket.late))
+                    } else Box(Modifier.width(40.dp).height(3.dp).background(WebColors.track))
+                    HorizontalDivider(thickness = 2.dp, color = WebColors.ink)
+                    // Always two lines: pegs are bottom-aligned, so an uneven label height would shift their shared baseline.
+                    Text(bucket.label.replaceFirst(" ", "\n"), Modifier.padding(top = 6.dp).clearAndSetSemantics {}, color = ink, minLines = 2, maxLines = 2,
+                        fontWeight = if (bucket.late) FontWeight.Bold else null, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                }
             }
         }
     }
