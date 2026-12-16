@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -41,14 +42,18 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
@@ -166,11 +171,22 @@ internal fun SplitBar(settledPaise: Long, totalPaise: Long, modifier: Modifier =
 
 private fun Modifier.opens(click: (() -> Unit)?) = if (click == null) semantics(mergeDescendants = true) {} else clickable(onClick = click)
 
+private val smallestAmount = 9.sp
+
 /** An amount that shrinks to stay on one line, so figures never wrap or run together. */
 @Composable
 private fun FittedAmount(paise: Long, size: TextUnit, color: Color = Color.Unspecified) {
     Text(Money.format(paise), color = color, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
-        autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = size))
+        autoSize = TextAutoSize.StepBased(minFontSize = smallestAmount, maxFontSize = size))
+}
+
+/** Whether a [FittedAmount] can stay whole in a width. Where it cannot, side-by-side figures become rows. */
+@Composable
+private fun amountFits(): (Long, Dp) -> Boolean {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = LocalTextStyle.current.copy(fontSize = smallestAmount, fontWeight = FontWeight.Bold)
+    return { paise, width -> with(density) { measurer.measure(Money.format(paise), style, softWrap = false).size.width <= width.toPx() } }
 }
 
 /** A full-width swatch, label and amount: how side-by-side figures read at very large text. */
@@ -195,71 +211,105 @@ private fun BookEdge(label: String, paise: Long, click: (() -> Unit)?) {
     }
 }
 
-/** Bills run along the top edge, cash along the bottom; what is settled belongs to both. Each figure can open its list. */
+/**
+ * Bills run along the top edge, cash along the bottom; what is settled belongs to both. Each figure can open its list.
+ * The words sit inside the picture while all of them fit; otherwise it is drawn bare above labelled rows.
+ */
 @Composable
 internal fun MoneyPicture(split: MoneySplit, modifier: Modifier = Modifier, onBills: (() -> Unit)? = null, onSettled: (() -> Unit)? = null,
     onUnpaid: (() -> Unit)? = null, onNotOnBill: (() -> Unit)? = null, onCash: (() -> Unit)? = null) {
     val settled = split.settledPaise != 0L
     val unpaid = split.unpaidPaise != 0L
     val free = split.notOnBillPaise != 0L
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        BookEdge("Bills", split.recordedPaise, onBills)
-        if (largeText()) Column {
-            if (settled) FigureLine(MoneyKind.CASH, "Settled", split.settledPaise, onSettled)
-            if (unpaid) FigureLine(MoneyKind.UNPAID, "Unpaid", split.unpaidPaise, onUnpaid)
-            if (free) FigureLine(MoneyKind.FREE, "Paid, not on a bill", split.notOnBillPaise, onNotOnBill)
-        } else if (settled || unpaid || free) Row(Modifier.fillMaxWidth().height(108.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            // Proportional within limits, so both sides keep room for their words.
-            val left = split.settledFraction.toFloat().coerceIn(.35f, .65f)
-            val both = settled && (unpaid || free)
-            if (settled) Column(Modifier.weight(if (both) left else 1f).fillMaxHeight()
-                .clip(RoundedCornerShape(16.dp, 4.dp, 4.dp, 16.dp)).background(WebColors.settled).opens(onSettled).padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.Center) {
-                Text("Settled", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                FittedAmount(split.settledPaise, 19.sp, Color.White)
-            }
-            if (unpaid || free) Column(Modifier.weight(if (both) 1f - left else 1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (unpaid) Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 4.dp))
-                    .background(WebColors.gaugeUnpaid).opens(onUnpaid).padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
-                    Text("Unpaid", color = WebColors.alertInk, style = MaterialTheme.typography.labelMedium)
-                    FittedAmount(split.unpaidPaise, 15.sp, WebColors.alertInk)
-                } else Spacer(Modifier.weight(1f))
-                if (free) Row(Modifier.weight(1f).fillMaxWidth().opens(onNotOnBill), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.widthIn(min = 12.dp).fillMaxWidth(split.notOnBillFraction.toFloat().coerceAtMost(.25f)).fillMaxHeight()
-                        .background(WebColors.free, RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp)))
-                    Text("${Money.format(split.notOnBillPaise)} paid, not on a bill", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-                } else Spacer(Modifier.weight(1f))
-            }
+    val both = settled && (unpaid || free)
+    // Proportional within limits, so both sides keep room for their words.
+    val left = split.settledFraction.toFloat().coerceIn(.35f, .65f)
+    val share = split.notOnBillFraction.toFloat().coerceAtMost(.25f)
+    val large = largeText()
+    val fits = amountFits()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val height = 108.dp * density.fontScale.coerceAtLeast(1f)
+    val note = "${Money.format(split.notOnBillPaise)} paid, not on a bill"
+    val noteStyle = MaterialTheme.typography.labelMedium
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val leftWidth = if (!settled) 0.dp else if (both) (maxWidth - 3.dp) * left else maxWidth
+        val rightWidth = if (settled) maxWidth - 3.dp - leftWidth else maxWidth
+        val noteWidth = rightWidth - max(12.dp, rightWidth * share) - 8.dp
+        fun noteFits() = noteWidth > 0.dp && with(density) {
+            measurer.measure(Money.format(split.notOnBillPaise), noteStyle, softWrap = false).size.width <= noteWidth.toPx() &&
+                measurer.measure(note, noteStyle, constraints = Constraints(maxWidth = noteWidth.roundToPx())).size.height <= ((height - 3.dp) / 2).roundToPx()
         }
-        BookEdge("Cash out", split.cashPaise, onCash)
+        val words = !large && (!settled || fits(split.settledPaise, leftWidth - 28.dp)) &&
+            (!unpaid || fits(split.unpaidPaise, rightWidth - 20.dp)) && (!free || noteFits())
+        fun Modifier.figure(click: (() -> Unit)?) = if (words) opens(click) else this
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            BookEdge("Bills", split.recordedPaise, onBills)
+            if (settled || unpaid || free) Row(Modifier.fillMaxWidth().height(if (words) height else 108.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (settled) Column(Modifier.weight(if (both) left else 1f).fillMaxHeight()
+                    .clip(RoundedCornerShape(16.dp, 4.dp, 4.dp, 16.dp)).background(WebColors.settled).figure(onSettled).padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.Center) {
+                    if (words) {
+                        Text("Settled", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        FittedAmount(split.settledPaise, 19.sp, Color.White)
+                    }
+                }
+                if (unpaid || free) Column(Modifier.weight(if (both) 1f - left else 1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (unpaid) Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(4.dp, 16.dp, 16.dp, 4.dp))
+                        .background(WebColors.gaugeUnpaid).figure(onUnpaid).padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
+                        if (words) {
+                            Text("Unpaid", color = WebColors.alertInk, style = MaterialTheme.typography.labelMedium)
+                            FittedAmount(split.unpaidPaise, 15.sp, WebColors.alertInk)
+                        }
+                    } else Spacer(Modifier.weight(1f))
+                    if (free) Row(Modifier.weight(1f).fillMaxWidth().figure(onNotOnBill), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Without words beside it the free part needs no limit.
+                        Box(Modifier.widthIn(min = 12.dp).fillMaxWidth(if (words) share else split.notOnBillFraction.toFloat()).fillMaxHeight()
+                            .background(WebColors.free, RoundedCornerShape(4.dp, 10.dp, 10.dp, 4.dp)))
+                        if (words) Text(note, Modifier.weight(1f), style = noteStyle)
+                    } else Spacer(Modifier.weight(1f))
+                }
+            }
+            if (!words) Column {
+                if (settled) FigureLine(MoneyKind.CASH, "Settled", split.settledPaise, onSettled)
+                if (unpaid) FigureLine(MoneyKind.UNPAID, "Unpaid", split.unpaidPaise, onUnpaid)
+                if (free) FigureLine(MoneyKind.FREE, "Paid, not on a bill", split.notOnBillPaise, onNotOnBill)
+            }
+            BookEdge("Cash out", split.cashPaise, onCash)
+        }
     }
 }
 
 /** One part of what a form is about to save. Without [paise] it is a plain statement such as "No new cash". */
 internal data class SaveFigure(val kind: MoneyKind, val label: String, val paise: Long? = null)
 
-/** What will be saved, one column per kind of money; titled rows at very large text. */
+/** What will be saved, one column per kind of money; titled rows at very large text or when a column is too narrow. */
 @Composable
 internal fun SaveColumns(figures: List<SaveFigure>, modifier: Modifier = Modifier) {
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    val large = largeText()
+    val fits = amountFits()
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         val amounts = figures.filter { it.paise != null }
-        if (largeText()) {
-            if (amounts.isNotEmpty()) Text("This will be saved", style = MaterialTheme.typography.titleMedium)
-            amounts.forEach { HorizontalDivider(color = WebColors.line); FigureLine(it.kind, it.label, it.paise!!) }
-        } else if (amounts.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            amounts.forEach { figure ->
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MoneySwatch(figure.kind)
-                        Text(figure.label, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+        val column = (maxWidth - 10.dp * (amounts.size - 1)) / amounts.size.coerceAtLeast(1)
+        val rows = large || !amounts.all { fits(it.paise!!, column) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (rows) {
+                if (amounts.isNotEmpty()) Text("This will be saved", style = MaterialTheme.typography.titleMedium)
+                amounts.forEach { HorizontalDivider(color = WebColors.line); FigureLine(it.kind, it.label, it.paise!!) }
+            } else if (amounts.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                amounts.forEach { figure ->
+                    Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            MoneySwatch(figure.kind)
+                            Text(figure.label, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                        }
+                        FittedAmount(figure.paise!!, 18.sp, if (figure.kind == MoneyKind.UNPAID) WebColors.alertText else WebColors.ink)
                     }
-                    FittedAmount(figure.paise!!, 18.sp, if (figure.kind == MoneyKind.UNPAID) WebColors.alertText else WebColors.ink)
                 }
             }
+            figures.filter { it.paise == null }.forEach { Text(it.label, color = WebColors.muted, style = MaterialTheme.typography.labelLarge) }
         }
-        figures.filter { it.paise == null }.forEach { Text(it.label, color = WebColors.muted, style = MaterialTheme.typography.labelLarge) }
     }
 }
 
@@ -299,6 +349,16 @@ internal fun TornSlip(modifier: Modifier = Modifier, content: @Composable Column
     }
 }
 
+/** Words with their figures at the end of the line; the figures move underneath before the words are crushed. */
+@Composable
+private fun WordsAndFigures(modifier: Modifier, words: @Composable ColumnScope.() -> Unit, figures: @Composable ColumnScope.() -> Unit) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f).widthIn(min = 110.dp), verticalArrangement = Arrangement.spacedBy(2.dp), content = words)
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp), content = figures)
+    }
+}
+
 /** One effect of saving, as listed on the slip. */
 @Composable
 internal fun SlipRow(kind: MoneyKind, title: String, note: String, paise: Long) {
@@ -307,12 +367,11 @@ internal fun SlipRow(kind: MoneyKind, title: String, note: String, paise: Long) 
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 60.dp).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MoneySwatch(kind, if (kind == MoneyKind.PLAN) 9.dp else 12.dp, 34.dp)
-            Column(Modifier.weight(1f)) {
+            WordsAndFigures(Modifier.weight(1f), words = {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 if (large) Text(Money.format(paise), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            }
-            if (!large) Text(Money.format(paise), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }) { if (!large) Text(Money.format(paise), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
         }
         HorizontalDivider(color = WebColors.line)
     }
@@ -368,7 +427,8 @@ internal fun DateChips(label: String, value: String, change: (String) -> Unit, m
             Text(day?.format(longDate) ?: value, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (other) PickChip(shortDate(value), true, icon = "calendar") { pickDate(context, value, change) }
+            // The picked date shows only itself, so TalkBack is told that a tap picks again.
+            if (other) PickChip(shortDate(value), true, Modifier.semantics { onClick("Choose another date", null) }, "calendar") { pickDate(context, value, change) }
             PickChip("Today", day == today) { change(today.toString()) }
             PickChip("Yesterday", day == yesterday) { change(yesterday.toString()) }
             if (!other) PickChip("Other date", false, icon = "calendar") { pickDate(context, value, change) }
@@ -452,13 +512,12 @@ internal fun LedgerLine(title: String, subtitle: String, paise: Long?, lead: @Co
         Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 60.dp).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             lead()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            WordsAndFigures(Modifier.weight(1f), words = {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 if (subtitle.isNotBlank()) Text(subtitle, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 if (bar != null) SplitBar(bar.first, bar.second, Modifier.padding(top = 4.dp))
                 if (large) figures()
-            }
-            if (!large) Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) { figures() }
+            }) { if (!large) figures() }
         }
     }
 }

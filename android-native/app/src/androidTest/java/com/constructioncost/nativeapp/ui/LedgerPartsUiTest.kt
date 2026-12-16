@@ -1,6 +1,7 @@
 package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -10,13 +11,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,6 +85,61 @@ class LedgerPartsUiTest {
         }
     }
 
+    private fun assertNoTextIsCutOrBroken(at: String) {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+            .fetchSemanticsNodes().forEach { node ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                compose.runOnUiThread { node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts) }
+                val layout = layouts.single()
+                val text = layout.layoutInput.text.text
+                // hasVisualOverflow is also true for a short text in a wide box, so the lines themselves are checked.
+                assertFalse("cut short $at: $text", layout.didOverflowHeight)
+                repeat(layout.lineCount) { assertTrue("cut off $at: $text", layout.getLineRight(it) <= layout.size.width + 1f) }
+                Regex("₹[\\d,.]+").findAll(text).forEach {
+                    assertEquals("amount broken $at: $text", layout.getLineForOffset(it.range.first), layout.getLineForOffset(it.range.last))
+                }
+            }
+    }
+
+    @Test fun figuresAndWordsStayWholeInsideACardOnNarrowPhones() {
+        // What is left inside a card on a 360dp and a 320dp phone.
+        var width by mutableStateOf(296.dp)
+        var recorded by mutableStateOf(88_570_050L)
+        show {
+            Column(Modifier.width(width)) {
+                // Board figures first, then crore-sized ones that cannot sit side by side.
+                val large = recorded > 100_000_000L
+                MoneyPicture(if (large) moneySplit(recorded, 350_000_000L, 7_750_000_050L) else moneySplit(recorded, 32_380_050L, 61_190_000L))
+                SaveColumns(listOf(SaveFigure(MoneyKind.COST, "Cost", recorded), SaveFigure(MoneyKind.CASH, "Cash out", recorded / 2),
+                    SaveFigure(MoneyKind.UNPAID, "Unpaid", recorded / 2)))
+                LedgerLine("TMT steel, 6.2 tonnes", "Sri Balaji Steel", recorded, { DateLead("2026-10-15") },
+                    status = "${Money.format(recorded)} due") {}
+                SlipRow(MoneyKind.CASH, "Cash out", "Paid by bank transfer", recorded)
+            }
+        }
+        listOf(296.dp, 256.dp).forEach { card ->
+            listOf(88_570_050L, 1_234_567_850L).forEach { paise ->
+                // A crore figure at double-size text is wider than the card itself, so it may wrap there.
+                (if (paise > 100_000_000L) listOf(1f, 1.3f) else listOf(1f, 1.3f, 2f)).forEach { scale ->
+                    compose.runOnIdle { width = card; recorded = paise; fontScale = scale }
+                    compose.waitForIdle()
+                    val at = "at $card, $scale, $paise"
+                    assertNoTextIsCutOrBroken(at)
+                    listOf("TMT steel, 6.2 tonnes", "Paid by bank transfer").forEach {
+                        val box = compose.onNodeWithText(it, useUnmergedTree = true).getUnclippedBoundsInRoot()
+                        assertTrue("words crushed $at: $it", box.right - box.left >= 100.dp)
+                    }
+                }
+            }
+        }
+        // A short figure still sits beside its words.
+        compose.runOnIdle { width = 296.dp; recorded = 9_600_000L; fontScale = 1f }
+        compose.waitForIdle()
+        val title = compose.onNodeWithText("TMT steel, 6.2 tonnes", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val amount = compose.onNodeWithText("${Money.format(9_600_000L)} due", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(amount.left >= title.right)
+    }
+
     @Test fun dateChipsChangeTheDateAndKeepAPickedPastDateInView() {
         var date by mutableStateOf("2026-12-15")
         val changes = mutableListOf<String>()
@@ -90,7 +150,9 @@ class LedgerPartsUiTest {
         compose.onNodeWithText("Yesterday").performClick().assertIsSelected()
         compose.onNodeWithText("Today").assertIsNotSelected()
         compose.runOnIdle { assertEquals(listOf("2026-12-14"), changes); date = "2026-10-15" }
-        compose.onNodeWithText("15 Oct 2026").assertIsSelected()
+        compose.onNodeWithText("15 Oct 2026").assertIsSelected().assert(SemanticsMatcher("says it picks again") {
+            it.config.getOrNull(SemanticsActions.OnClick)?.run { label == "Choose another date" && action != null } == true
+        })
         compose.onNodeWithText("Other date").assertDoesNotExist()
         compose.onNodeWithText("Yesterday").assertIsNotSelected()
     }
