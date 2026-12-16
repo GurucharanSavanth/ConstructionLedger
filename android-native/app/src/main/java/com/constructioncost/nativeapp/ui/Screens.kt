@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,7 +62,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                 Text(month.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")),style=MaterialTheme.typography.titleLarge)
                 OutlinedButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
             }
-            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall)}}
+            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall,textAlign=androidx.compose.ui.text.style.TextAlign.Center)}}
             Column {
                 repeat(weeks) {week-> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     repeat(7) {weekday->
@@ -69,11 +71,11 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                             val date=month.atDay(number).toString()
                             Surface(onClick={selected=date},modifier=Modifier.weight(1f).heightIn(min=64.dp).fillMaxHeight().semantics(mergeDescendants=true){
                                 contentDescription="$date${counts[date]?.let { ", $it events" } ?: ", no events"}${if(selected==date) ", selected" else ""}"
-                            },color=if(selected==date) WebColors.blueSoft else androidx.compose.ui.graphics.Color.White,
-                                border=androidx.compose.foundation.BorderStroke(.5.dp,WebColors.line)) {
-                                Column(Modifier.padding(5.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+                            },shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),color=if(selected==date) WebColors.blue else androidx.compose.ui.graphics.Color.Transparent,
+                                contentColor=if(selected==date) androidx.compose.ui.graphics.Color.White else WebColors.ink) {
+                                Column(Modifier.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                                     Text(number.toString(),style=MaterialTheme.typography.titleMedium)
-                                    if(counts[date]!=null) Text("●",color=WebColors.teal,style=MaterialTheme.typography.labelSmall)
+                                    if(counts[date]!=null) Text("●",color=if(selected==date) WebColors.mint else WebColors.gaugeUnpaid,style=MaterialTheme.typography.labelSmall)
                                 }
                             }
                         } else Spacer(Modifier.weight(1f).height(64.dp))
@@ -226,30 +228,38 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
     var categoryFilter by rememberSaveable(project) { mutableStateOf("<all>") }
     val categories = (com.constructioncost.nativeapp.platform.files.DocumentPolicy.categories + documents.map { it.category }).distinct().sorted()
     var adding by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val store = remember(context, vm.repository) { AttachmentStore(context, vm.repository) }
     val matching = remember(documents, query, categoryFilter) { documents.filter { file ->
         (categoryFilter == "<all>" || file.category == categoryFilter) &&
             listOf(file.name, file.mimeType, file.category, file.status, file.revisionLabel, file.work, file.place, file.notes)
                 .any { it.contains(query.trim(), ignoreCase = true) }
     } }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { PageHeading("Project Files", "Drawings, CAD, bills, photos and agreements—all in one place.") }
+        item { PageHeading("Project Files", "Drawings, bills, photos and agreements.") }
         item { @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             backup?.let { OutlinedButton(it) { Text("Backup & Restore") } }
             Button({ adding = true }) { Text("+ Add files") }
             actions.manageCapturedPhotos?.let { review -> OutlinedButton({ review(project) }) { Text("Kept camera photos") } }
         } }
-        item { WebCard(color = WebColors.soft) { Text("Original documents are stored in your private project vault on this device. All file formats can be stored; previews depend on installed Android support. Export a verified encrypted backup periodically and store it separately.", color = WebColors.muted) } }
         item { Field("Find drawings, bills or suppliers...", query, { query = it },showLabel=false) }
         item { Choice("Document category", categoryFilter,
             listOf("<all>" to "All files") + categories.map { it to it.ifBlank { "Unclassified" } },
             { categoryFilter = it }, allowNone = false,modifier=Modifier.fillMaxWidth(.5f),showLabel=false) }
-        item { WebCard {
+        item { Column(Modifier.padding(horizontal = 8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Saved documents", style = MaterialTheme.typography.titleLarge); Text("${matching.size} of ${documents.size}", color = WebColors.muted) }
             if (matching.isEmpty()) EmptyPanel("No files found", "Add drawings, photos, receipts, CAD files or documents of any format.")
         } }
-        items(matching, key = { it.id }, contentType = { "file" }) { file -> WebListRow(file.name,
+        items(matching, key = { it.id }, contentType = { "file" }) { file -> Box(Modifier.background(androidx.compose.ui.graphics.Color.White, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(horizontal = 14.dp)) { WebListRow(file.name,
             (listOf(file.category, file.revisionLabel, file.status).filter { it.isNotBlank() } +
-                listOf(java.time.Instant.ofEpochMilli(file.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), "${android.text.format.Formatter.formatShortFileSize(LocalContext.current, file.size)}")).joinToString(" · "), "View →") { detail(file.id, "DOCUMENT") } }
+                listOf(java.time.Instant.ofEpochMilli(file.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), "${android.text.format.Formatter.formatShortFileSize(LocalContext.current, file.size)}")).joinToString(" · "), divider = false, leading = {
+                Box(Modifier.size(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(WebColors.blueSoft), contentAlignment = Alignment.Center) {
+                    val icon: @Composable () -> Unit = { WebIcon("documents", Modifier.size(26.dp)) }
+                    if (file.mimeType.startsWith("image/")) com.constructioncost.nativeapp.platform.files.AttachmentThumbnail(file, store, 56.dp, description = null, fallback = icon) else icon()
+                }
+            }) { detail(file.id, "DOCUMENT") } } }
+        item { Text("Originals stay private on this device, in any format. Export an encrypted backup regularly and keep it somewhere else.",
+            Modifier.padding(horizontal = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
     }
     if (adding) DocumentImportDialog(vm, actions, { adding = false })
 }

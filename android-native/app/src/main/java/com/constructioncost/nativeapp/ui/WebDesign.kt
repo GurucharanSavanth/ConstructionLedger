@@ -1,6 +1,10 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -13,21 +17,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import com.constructioncost.nativeapp.R
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 internal object WebColors {
-    val ink = Color(0xFF243630)
-    val muted = Color(0xFF5B6A64)
+    val ink = Color(0xFF0F241E)
+    val muted = Color(0xFF3F574F)
     val fieldBorder = Color(0xFF7F8F88)
-    val line = Color(0xFFE1E7E2)
-    val soft = Color(0xFFF4F7F4)
-    val background = Color(0xFFF6F7F5)
-    val header = Color(0xFFFCFDFB)
-    val blue = Color(0xFF17665A)
-    val blueSoft = Color(0xFFE9F1EC)
-    val teal = Color(0xFF17665A)
+    val line = Color(0xFFDCE9E3)
+    val soft = Color(0xFFF1F7F4)
+    val background = Color(0xFFEAF3EF)
+    val header = background
+    val blue = Color(0xFF0B5347)
+    val blueSoft = Color(0xFFD3ECE3)
+    val teal = blue
+    val mint = Color(0xFFBFE8DB)
+    val track = Color(0xFFD3E6DE)
+    // Something needs doing: peach ground with its own dark inks.
+    val alert = Color(0xFFFFD9C7)
+    val alertText = Color(0xFF7A2B0C)
+    val alertInk = Color(0xFF3A1406)
+    // Gauge parts on the dark card: 3:1 against it and told apart under colour-vision simulation; always labelled too.
+    val gaugePaid = Color(0xFF2FB79A)
+    val gaugeUnpaid = Color(0xFFF2814E)
+    val gaugeTrack = Color(0xFF2F7567)
     // Categorical slots pass colour-vision and contrast checks on white; the sixth is the neutral "Other".
     val chart = listOf(Color(0xFF00826E), Color(0xFFC96F12), Color(0xFF3566B0), Color(0xFFB0446F), Color(0xFF6E8B1F), Color(0xFF8C9691))
     val baseline = Color(0xFF7F8F88)
@@ -35,20 +54,34 @@ internal object WebColors {
 
 // Built once: ColorScheme has no equals, so recreating it per call invalidates the whole subtree.
 private val webColors = lightColorScheme(primary = WebColors.blue, onPrimary = Color.White,
-    secondary = WebColors.teal, background = WebColors.background, surface = Color.White,
-    surfaceContainer = Color.White, surfaceContainerLow = WebColors.soft,
+    primaryContainer = WebColors.mint, onPrimaryContainer = WebColors.ink,
+    secondary = WebColors.teal, secondaryContainer = WebColors.mint, onSecondaryContainer = WebColors.ink,
+    background = WebColors.background, surface = Color.White, surfaceVariant = WebColors.soft,
+    surfaceContainer = Color.White, surfaceContainerLow = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = WebColors.soft,
     onSurface = WebColors.ink, onBackground = WebColors.ink,
     onSurfaceVariant = WebColors.muted, outline = WebColors.line,
-    outlineVariant = WebColors.line, error = Color(0xFFC04C56))
-private val webTypography = Typography().let { base -> base.copy(
-    headlineSmall = base.headlineSmall.copy(fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.7).sp),
-    titleLarge = base.titleLarge.copy(fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-    titleMedium = base.titleMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = base.bodyLarge.copy(fontSize = 15.sp, lineHeight = 23.sp),
-    bodyMedium = base.bodyMedium.copy(fontSize = 13.sp, lineHeight = 20.sp),
-    labelLarge = base.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)) }
-private val webShapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(17.dp), large = RoundedCornerShape(17.dp), extraLarge = RoundedCornerShape(20.dp))
+    outlineVariant = WebColors.line, error = Color(0xFFB3261E))
+
+@OptIn(ExperimentalTextApi::class)
+private val figtree = FontFamily(listOf(400, 500, 600, 700, 800).map { weight ->
+    Font(R.font.figtree, FontWeight(weight), variationSettings = FontVariation.Settings(FontVariation.weight(weight))) })
+private val webTypography = Typography().let { base ->
+    // tnum: equal-width digits, so amounts line up down a list.
+    fun TextStyle.web(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Float = 0f) =
+        copy(fontFamily = figtree, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = spacing.sp, fontFeatureSettings = "tnum")
+    base.copy(
+        headlineSmall = base.headlineSmall.web(31, 35, FontWeight.Bold, -0.8f),
+        titleLarge = base.titleLarge.web(21, 27, FontWeight.Bold, -0.3f),
+        titleMedium = base.titleMedium.web(16, 21, FontWeight.SemiBold),
+        titleSmall = base.titleSmall.web(14, 19, FontWeight.SemiBold),
+        bodyLarge = base.bodyLarge.web(16, 23),
+        bodyMedium = base.bodyMedium.web(14, 20),
+        bodySmall = base.bodySmall.web(13, 18),
+        labelLarge = base.labelLarge.web(15, 20, FontWeight.SemiBold),
+        labelMedium = base.labelMedium.web(13, 17, FontWeight.SemiBold),
+        labelSmall = base.labelSmall.web(12, 16, FontWeight.Medium)) }
+private val webShapes = Shapes(extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp), large = RoundedCornerShape(28.dp), extraLarge = RoundedCornerShape(32.dp))
 
 @Composable
 internal fun WebTheme(content: @Composable () -> Unit) =
@@ -74,6 +107,9 @@ private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
     "back" -> R.drawable.ic_arrow_back
     "chevron" -> R.drawable.ic_chevron_right
     "close" -> R.drawable.ic_close
+    "search" -> R.drawable.ic_search
+    "add" -> R.drawable.ic_add
+    "filter", "sort" -> R.drawable.ic_filter_list
     "calendar" -> R.drawable.ic_calendar_month
     "money" -> R.drawable.ic_currency_rupee
     "contract" -> R.drawable.ic_contract
@@ -86,8 +122,7 @@ private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
 
 @Composable
 internal fun WebCard(modifier: Modifier = Modifier, color: Color = Color.White, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = color,
-        border = BorderStroke(1.dp, WebColors.line)) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = color) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
 }
@@ -112,25 +147,29 @@ internal fun EmptyPanel(title: String, description: String) {
     }
 }
 
+/** Segmented control: two to four short choices that swap the content below. */
 @Composable
-internal fun WebTabs(options: List<Pair<String,String>>, selected: String, select: (String) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+internal fun WebTabs(options: List<Pair<String,String>>, selected: String, modifier: Modifier = Modifier, describe: (String) -> String? = { null }, select: (String) -> Unit) {
+    Row(modifier.fillMaxWidth().background(WebColors.track, CircleShape).padding(4.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         options.forEach { (key,label) ->
-            Surface(selected = selected == key, onClick = { select(key) }, shape = RoundedCornerShape(10.dp),
-                color = if(selected == key) WebColors.blueSoft else Color.White,
-                border = BorderStroke(1.dp, if(selected == key) Color(0xFFBFD8CE) else WebColors.line)) {
-                Text(label, Modifier.padding(horizontal=14.dp,vertical=11.dp), color=if(selected==key) WebColors.blue else WebColors.muted,
-                    fontSize=13.sp, fontWeight=FontWeight.SemiBold)
+            val on = selected == key
+            Surface(selected = on, onClick = { select(key) }, shape = CircleShape, color = if(on) WebColors.blue else Color.Transparent,
+                contentColor = if(on) Color.White else WebColors.ink,
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp).semantics { describe(key)?.let { contentDescription = it } }) {
+                Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun WebListRow(title: String, subtitle: String, amount: String? = null, click: (() -> Unit)? = null) {
+internal fun WebListRow(title: String, subtitle: String, amount: String? = null, divider: Boolean = true, leading: (@Composable () -> Unit)? = null, click: (() -> Unit)? = null) {
     Column {
         Row(Modifier.fillMaxWidth().then(if(click != null) Modifier.clickable(onClick=click) else Modifier).padding(vertical=14.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp), verticalAlignment=Alignment.CenterVertically) {
+            leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Text(title, style=MaterialTheme.typography.titleMedium)
                 if(subtitle.isNotBlank()) Text(subtitle,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
@@ -138,23 +177,23 @@ internal fun WebListRow(title: String, subtitle: String, amount: String? = null,
             if(amount != null) Text(amount,style=MaterialTheme.typography.titleMedium)
             if(click != null) WebIcon("chevron",Modifier.size(16.dp),WebColors.muted)
         }
-        HorizontalDivider(color=WebColors.line)
+        if(divider) HorizontalDivider(color=WebColors.line)
     }
 }
 
 @Composable
 internal fun Button(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
-    androidx.compose.material3.Button(onClick, modifier.heightIn(min=42.dp), enabled=enabled,
-        shape=RoundedCornerShape(7.dp),contentPadding=PaddingValues(horizontal=16.dp,vertical=10.dp),content=content)
+    androidx.compose.material3.Button(onClick, modifier.heightIn(min=50.dp), enabled=enabled,
+        shape=CircleShape,contentPadding=PaddingValues(horizontal=22.dp,vertical=12.dp),content=content)
 }
 
 @Composable
 internal fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(7.dp),
-    border: BorderStroke = BorderStroke(1.dp, WebColors.line),
-    contentPadding: PaddingValues = PaddingValues(horizontal=16.dp,vertical=10.dp),
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor=WebColors.ink),
+    shape: androidx.compose.ui.graphics.Shape = CircleShape,
+    border: BorderStroke? = null,
+    contentPadding: PaddingValues = PaddingValues(horizontal=20.dp,vertical=12.dp),
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(containerColor=WebColors.mint,contentColor=WebColors.ink),
     content: @Composable RowScope.() -> Unit) {
-    androidx.compose.material3.OutlinedButton(onClick,modifier.heightIn(min=42.dp),enabled=enabled,shape=shape,
+    androidx.compose.material3.OutlinedButton(onClick,modifier.heightIn(min=50.dp),enabled=enabled,shape=shape,
         border=border,colors=colors,contentPadding=contentPadding,content=content)
 }

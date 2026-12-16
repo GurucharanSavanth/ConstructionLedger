@@ -1,0 +1,71 @@
+package com.constructioncost.nativeapp.ui
+
+import com.constructioncost.nativeapp.domain.ActivityRow
+import com.constructioncost.nativeapp.domain.ExpenseFilter
+import com.constructioncost.nativeapp.domain.InstalmentRow
+import com.constructioncost.nativeapp.domain.JournalRow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class HomeActivityTest {
+    private val today = LocalDate.of(2026, 3, 1)
+    private val zone = ZoneId.of("Asia/Kolkata")
+
+    @Test fun dueLabelsCountCalendarDaysAcrossMonthEnds() {
+        assertEquals("1 day overdue", dueLabel("2026-02-28", today))
+        assertEquals("29 days overdue", dueLabel("2026-01-31", today))
+        assertEquals("Due today", dueLabel("2026-03-01", today))
+        assertEquals("Due tomorrow", dueLabel("2026-03-02", today))
+        assertEquals("Due in 30 days", dueLabel("2026-03-31", today))
+        assertTrue(dueLabel("2026-04-01", today).startsWith("Due 1 "))
+        assertEquals("not a date", dueLabel("not a date", today))
+    }
+
+    @Test fun removingOneActiveFilterKeepsTheOthers() {
+        val filter = ExpenseFilter(query = "sand", fromDate = "2026-01-01", classificationId = "c", vendorId = "v", status = "OVERDUE", directClassification = true, postedOnly = true)
+        val active = activeFilters(filter, { "Masonry" }, { "Ramesh" })
+        assertEquals(listOf("Overdue planned payments", "Masonry (direct only)", "Ramesh"), active.take(3).map { it.first })
+        assertEquals(4, active.size)
+        assertEquals(filter.copy(classificationId = null, directClassification = false), active[1].second)
+        assertEquals(ExpenseFilter(query = "sand", postedOnly = true),
+            generateSequence(filter) { current -> activeFilters(current, { it }, { it }).firstOrNull()?.second }.last())
+        for (shownByTab in listOf("PAYMENT", "BILLS", "OUTSTANDING")) assertTrue(activeFilters(ExpenseFilter(query = "sand", status = shownByTab), { it }, { it }).isEmpty())
+    }
+
+    private fun plan(id: String, due: String, paise: Long, paid: Long = 0, cancelled: Boolean = false) =
+        InstalmentRow(id, "p", id, paise, due, paidPaise = paid, outstandingPaise = paise - paid, cancelled = cancelled)
+
+    @Test fun dueBucketsCoverOverdueAndFourWholeWeeksWithoutLosingOrCountingTwice() {
+        val plans = listOf(plan("late", "2026-02-28", 100), plan("today", "2026-03-01", 1_000), plan("sixth", "2026-03-07", 10_000), plan("seventh", "2026-03-08", 100_000),
+            plan("last", "2026-03-28", 1_000_000), plan("beyond", "2026-03-29", 10_000_000), plan("cancelled", "2026-03-02", 7, cancelled = true), plan("part", "2026-03-15", 500, paid = 200))
+        val buckets = dueBuckets(plans, today)
+        assertEquals(listOf(100L, 11_000L, 100_000L, 300L, 1_000_000L), buckets.map { it.amountPaise })
+        assertEquals(listOf(true, false, false, false, false), buckets.map { it.late })
+    }
+
+    @Test fun compactRupeesUseIndianUnits() {
+        assertEquals(listOf("₹0", "₹950", "₹75K", "₹1.3L", "₹25L", "₹2.4Cr", "-₹1.5K"),
+            listOf(0L, 95_000L, 7_500_000L, 12_780_050L, 250_000_000L, 2_400_000_000L, -150_000L).map(::compactRupees))
+    }
+
+    @Test fun plansGroupByDueDateWithSettledOnesLast() {
+        fun row(id: String, due: String, paise: Long) = JournalRow(ActivityRow(id, "INSTALMENT", id, due, paise))
+        val groups = planGroups(listOf(row("next", "2026-03-09", 5), row("closed", "2026-01-01", 0), row("late2", "2026-02-20", 5), row("late1", "2026-01-05", 5), row("today", "2026-03-01", 5)), today)
+        assertEquals(listOf("Overdue" to listOf("late1", "late2"), "Due next" to listOf("today", "next"), "Closed" to listOf("closed")),
+            groups.map { (label, rows) -> label to rows.map { it.event.id } })
+    }
+
+    @Test fun journalGroupsByEntryDayInLocalTimeNotByBillDate() {
+        fun row(id: String, billDate: String, day: Int, hour: Int, month: Int = 3) = JournalRow(ActivityRow(id, "EXPENSE", id, billDate,
+            recordedAt = ZonedDateTime.of(2026, month, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()))
+        // 01:00 in Kolkata is still the previous day in UTC.
+        val rows = listOf(row("backdated", "2025-06-01", 1, 9), row("early", "2026-03-01", 1, 1), row("late", "2026-03-01", 28, 23, 2))
+        val days = journalDays(rows, LedgerDate(today, zone))
+        assertEquals(listOf("Added today", "Added yesterday"), days.map { it.first })
+        assertEquals(listOf(listOf("backdated", "early"), listOf("late")), days.map { (_, entries) -> entries.map { it.event.id } })
+    }
+}

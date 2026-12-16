@@ -1,5 +1,17 @@
 # BuildLedger Android patch notes
 
+## New look and simpler screens (unreleased)
+
+- **Home** opens with the next thing to do. An overdue payment has a button that opens the payment form already filled in.
+- **Budget gauge** shows what is paid, what is still owed on bills and what is left.
+- **Coming up** charts planned payments by week for the next four weeks, plus anything late.
+- **Monthly chart** states the month's cost and how it compares with the month before. Tap a month to switch.
+- **Activity** has four tabs: All, Unpaid, Planned and Paid. Part-paid bills show how much is settled. Every active filter appears as a chip you can remove.
+- **Change log** entries moved out of the main Activity list to Filters > Show only > Changes, and now read in plain words.
+- **Add** is a button of its own, available on every screen, with choices grouped by what happened.
+- **Files and Activity** show photo thumbnails.
+- New typeface (Figtree), colours and shapes throughout, and a two-column Home on tablets.
+
 ## Visual refresh (unreleased, branch `release/ledger-patch`)
 
 ### Charts

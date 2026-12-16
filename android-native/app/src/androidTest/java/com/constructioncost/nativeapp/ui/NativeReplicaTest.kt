@@ -51,7 +51,7 @@ class NativeReplicaTest {
         compose.onNodeWithText("Explore").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()
-        compose.onNodeWithText(label, substring=false).performClick()
+        compose.onNodeWithText(label, substring=false).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unclassified", substring=false).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText("Unclassified", substring=false)[0].performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unclassified chart bill", substring=false).fetchSemanticsNodes().isNotEmpty() }
@@ -69,8 +69,8 @@ class NativeReplicaTest {
     @Test fun fiveWebTabsAndNineNativeEntryChoicesAreReachable() {
         start()
         screenshot("home")
-        listOf("Home","Add Entry","Activity","Files","Explore").forEach{compose.onNodeWithText(it).assertExists()}
-        compose.onNodeWithText("Add Entry").performClick()
+        listOf("Home","Activity","Files","Explore").forEach{compose.onNodeWithText(it).assertExists()}
+        compose.onNodeWithContentDescription("Add Entry").performClick()
         screenshot("add-entry")
         webEntryChoices.forEach { choice ->
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(choice.title))
@@ -97,12 +97,12 @@ class NativeReplicaTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Search this view").performTextInput("no matching category")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Clear search").performClick()
+        compose.onNodeWithContentDescription("Clear search").performClick()
         compose.onNodeWithContentDescription("Sort by: Highest cost").performClick()
         compose.onNodeWithText("Name A–Z").performClick()
         compose.onNodeWithContentDescription("Sort by: Name A–Z").assertExists()
         compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()
-        compose.onNodeWithText("Cost Nature").performClick()
+        compose.onNodeWithText("Cost Nature").performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Nature").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Search this view").assertExists()
         compose.onNodeWithContentDescription("Sort by: Name A–Z").assertExists()
@@ -180,7 +180,7 @@ class NativeReplicaTest {
 
     @Test fun purchaseFlowReviewsAndPostsOnceIntoUnifiedActivity() {
         start()
-        compose.onNodeWithText("Add Entry").performClick()
+        compose.onNodeWithContentDescription("Add Entry").performClick()
         compose.onNodeWithText("Bought materials").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Material / item").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Material / item").performTextInput("Replica cement invoice")
@@ -200,11 +200,11 @@ class NativeReplicaTest {
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(10_000){runBlocking{repository.expenses("default-project").first().size==1}}
         compose.waitUntil(10_000){compose.onAllNodesWithContentDescription("Search supplier, item, category, invoice or room...").fetchSemanticsNodes().isNotEmpty()}
-        val activityRows=runBlocking { repository.journal("default-project",ExpenseFilter(postedOnly=true)).first() }
+        val activityRows=runBlocking { repository.journal("default-project",ExpenseFilter(postedOnly=true),includeAudits=false).first() }
         val expenseIndex=activityRows.indexOfFirst { it.event.type=="EXPENSE" && it.event.title=="Replica cement invoice" }
         assertTrue("Posted expense must be present in the project journal",expenseIndex>=0)
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Showing ${activityRows.size} ${if (activityRows.size == 1) "record" else "records"}").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(7+expenseIndex)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Replica cement invoice"))
         compose.onNodeWithText("Replica cement invoice").assertIsDisplayed()
         assertEquals(1_850_000L,runBlocking{repository.summary("default-project").first().recordedPaise})
         assertEquals(400_000L,runBlocking{repository.summary("default-project").first().paidPaise})
@@ -222,8 +222,10 @@ class NativeReplicaTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Activity").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Filter activities: All activity").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Filter activities: All activity").performClick()
-        compose.onNode(hasText("Work log") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithContentDescription("Filters").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Filter activity").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Work log") and isSelectable()).performScrollTo().performClick()
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
         fun awaitCount(count: Int) = compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Showing $count ${if (count == 1) "record" else "records"}").fetchSemanticsNodes().isNotEmpty()
         }

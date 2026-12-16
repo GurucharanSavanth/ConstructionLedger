@@ -1,0 +1,248 @@
+package com.constructioncost.nativeapp.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.domain.*
+import com.constructioncost.nativeapp.platform.CatalogSeeder
+import com.constructioncost.nativeapp.platform.UiActions
+import com.constructioncost.nativeapp.platform.files.AttachmentStore
+import com.constructioncost.nativeapp.platform.files.DocumentPolicy
+import com.constructioncost.nativeapp.platform.files.previewImage
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import java.io.File
+import java.time.LocalDate
+
+@RunWith(AndroidJUnit4::class)
+class DashboardTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val project = "default-project"
+    private val originals = mutableListOf<File>()
+    private lateinit var repository: LedgerRepository
+    @get:Rule(order = 0) val preferences = TestPreferencesRule()
+    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
+        override fun after() { originals.forEach { it.delete() }; if (::repository.isInitialized) repository.close() }
+    }
+    @get:Rule(order = 2) val compose = createComposeRule()
+    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
+        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
+
+    private suspend fun photo(name: String, background: Int) {
+        val store = AttachmentStore(context, repository)
+        val file = DocumentPolicy.safeFile(store.root, "${newId()}.bin").also { originals += it }
+        val bitmap = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).apply { drawColor(background); drawRect(500f, 450f, 1100f, 1200f, Paint().apply { color = Color.DKGRAY }) }
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        bitmap.recycle()
+        repository.insertAttachment(AttachmentInfo(newId(), project, name, "image/jpeg", file.length(), DocumentPolicy.sha256(file), file.name, System.currentTimeMillis()))
+    }
+
+    private fun start(budgetPaise: Long = 250_000_000) {
+        repository = LedgerRepository.inMemory(context)
+        val today = LocalDate.now()
+        runBlocking {
+            repository.ensureDefaultProject()
+            CatalogSeeder(context, repository).seed(project)
+            repository.saveProject(repository.projects.first().single().copy(name = "Riverside house", budgetPaise = budgetPaise))
+            repository.saveVendor(VendorInfo("ramesh", project, "Ramesh Cement Traders"))
+            repository.saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
+            val heads = repository.classifications(project).first().filter { it.kind == "COST_HEAD" }
+            fun bill(id: String, text: String, paise: Long, monthsAgo: Long, vendor: String?, head: Int?, paid: Long = 0) = ExpenseInput(id = id, projectId = project,
+                description = text, amountPaise = paise, date = today.minusMonths(monthsAgo).toString(), vendorId = vendor, paidPaise = paid,
+                classifications = head?.let { listOf(ClassificationPart(heads[it].id, "COST", paise)) }.orEmpty())
+            listOf(bill("b1", "Soil testing and site survey", 4_500_000, 4, null, 0, 4_500_000), bill("b2", "Foundation cement, 320 bags", 13_440_000, 3, "ramesh", 2, 13_440_000),
+                bill("b3", "TMT steel, 6.2 tonnes", 42_780_050, 2, "steel", 3, 30_000_000), bill("b4", "Bricks and river sand", 18_250_000, 1, "ramesh", 4, 8_250_000),
+                bill("b5", "Slab shuttering labour", 9_600_000, 0, null, null)).forEach { repository.saveExpense(it) }
+            repository.savePayment(PaymentInput(id = "advance", projectId = project, amountPaise = 5_000_000, date = today.toString(), vendorId = "steel", reference = "Advance to steel supplier"))
+            listOf(Triple("late", "Contractor milestone 2", today.minusDays(4)), Triple("soon", "Electrician first instalment", today.plusDays(3)),
+                Triple("later", "Window frames balance", today.plusDays(21))).forEach { (id, title, due) ->
+                repository.saveInstalment(InstalmentInput(id = id, projectId = project, title = title, amountPaise = 7_500_000, dueDate = due.toString())) }
+            repository.saveNote(ActivityNote("note", project, "Slab curing started", today.toString(), "Water twice a day"))
+            photo("Slab reinforcement.jpg", Color.rgb(196, 140, 92))
+            photo("North wall brickwork.jpg", Color.rgb(120, 160, 190))
+        }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun list() = compose.onNode(hasScrollToNodeAction())
+    private fun awaitDescription(value: String) = compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(value).fetchSemanticsNodes().isNotEmpty() }
+    private fun awaitText(value: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(value).fetchSemanticsNodes().isNotEmpty() }
+    private fun screenshot(name: String) {
+        compose.waitForIdle()
+        val bitmap = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: error("Screenshot unavailable")
+        try { File(context.cacheDir, "dashboard-$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } } finally { bitmap.recycle() }
+    }
+
+    @Test fun homeLeadsWithTheNextStepAndShowsTheExactBudgetPosition() {
+        start()
+        compose.onNodeWithText("Two things need you today").assertIsDisplayed()
+        compose.onNodeWithText("${Money.format(9_600_000)} has no cost category").assertIsDisplayed()
+        screenshot("home-1")
+        // 88,570,050 of 250,000,000 paise, of which 56,190,000 is settled on bills.
+        compose.onNode(hasText("Recorded cost") and hasText(Money.format(88_570_050))).assertExists()
+        list().performScrollToNode(hasText("Edit budget"))
+        compose.onNodeWithText("35% used").assertExists()
+        compose.onNodeWithText(Money.format(161_429_950)).assertExists()
+        compose.onNodeWithText(Money.format(56_190_000)).assertExists()
+        compose.onAllNodesWithText(Money.format(32_380_050)).onFirst().assertExists()
+        screenshot("home-2")
+        list().performScrollToNode(hasText("Payment calendar"))
+        compose.onNodeWithText("${Money.format(15_000_000)} due in the next 4 weeks").assertExists()
+        compose.onNodeWithContentDescription("Late: ${Money.format(7_500_000)}").assertExists()
+        compose.onNodeWithText("Payment calendar").performScrollTo()
+        screenshot("home-3")
+        list().performScrollToNode(hasText("By month"))
+        compose.onNodeWithText("${Money.format(8_650_000)} less than", substring = true).performScrollTo()
+        list().performScrollToNode(hasText("Explore costs"))
+        screenshot("home-4")
+        list().performScrollToNode(hasText("Running total"))
+        compose.onNodeWithText("Running total").performScrollTo().performClick()
+        awaitText("Cost over time")
+        screenshot("home-5")
+        list().performScrollToNode(hasText("Latest photos"))
+        awaitDescription("North wall brickwork.jpg")
+        screenshot("home-6")
+    }
+
+    @Test fun recordThePaymentOpensAPaymentFilledInForTheOverduePlan() {
+        start()
+        compose.onNodeWithText("Record the payment").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Amount (₹)") and hasText("75000.00")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("Opening the form must not record money", 61_190_000L, runBlocking { repository.summary(project).first().paidPaise })
+        screenshot("payment-form")
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        awaitText("What happened?")
+        screenshot("add")
+    }
+
+    @Test fun overspentBudgetIsStatedInWords() {
+        start(budgetPaise = 80_000_000)
+        compose.onNodeWithText("Three things need you today").assertIsDisplayed()
+        list().performScrollToNode(hasText("Edit budget"))
+        compose.onNodeWithText("over your ${Money.format(80_000_000)} budget").assertExists()
+        compose.onNodeWithText("111% used").assertExists()
+        screenshot("home-over")
+    }
+
+    @Test fun activityShowsAndRemovesEveryActiveFilter() {
+        start()
+        compose.onNodeWithText("Activity").performClick()
+        awaitDescription("Filter activities: All activity")
+        awaitText("Added today")
+        compose.onNodeWithText("Added today").assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading))
+        compose.onNodeWithText("Saved bill").assertDoesNotExist()
+        screenshot("activity-all")
+
+        compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
+        awaitDescription("Filter activities: Unpaid bills")
+        awaitText("still to pay")
+        compose.onNodeWithText(Money.format(32_380_050)).assertIsDisplayed()
+        awaitText("${Money.format(12_780_050)} due")
+        screenshot("activity-unpaid")
+
+        compose.onNode(hasText("Planned") and isSelectable()).performClick()
+        awaitText("Due next")
+        compose.onNodeWithText("Overdue").assertIsDisplayed()
+        compose.onNodeWithText(Money.format(22_500_000)).assertIsDisplayed()
+        screenshot("activity-planned")
+
+        compose.onNodeWithContentDescription("Filters").performClick()
+        awaitText("Filter activity")
+        compose.onNodeWithText("Unclassified bills").performScrollTo().performClick()
+        compose.onNodeWithText("This year").performScrollTo().performClick()
+        compose.waitForIdle()
+        screenshot("activity-filters")
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        // Status, both dates, and the bill type that the status implies.
+        awaitDescription("Filters, 4 active")
+        compose.onNodeWithContentDescription("Remove filter: Unclassified bills").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Filter activities: Bills and purchases").assertIsDisplayed()
+        screenshot("activity-filtered")
+        // Payments carry no bill status, so the tab drops it and keeps the dates.
+        compose.onNode(hasText("Paid") and isSelectable()).performClick()
+        awaitDescription("Filter activities: Payments")
+        awaitDescription("Filters, 2 active")
+        compose.onNodeWithContentDescription("Remove filter: Unclassified bills").assertDoesNotExist()
+        compose.onNodeWithText("Clear filters").performClick()
+        awaitDescription("Filter activities: All activity")
+        compose.onNodeWithText("Files").performClick()
+        awaitText("Project Files")
+        screenshot("files")
+    }
+
+    @Test fun changeLogStaysReachableFromFilters() {
+        start()
+        compose.onNodeWithText("Activity").performClick()
+        awaitDescription("Filters")
+        compose.onNodeWithContentDescription("Filters").performClick()
+        awaitText("Filter activity")
+        compose.onNode(hasText("Changes") and isSelectable()).performScrollTo().performClick()
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        awaitDescription("Filter activities: Change logs")
+        list().performScrollToNode(hasText("Saved bill"))
+        compose.onAllNodesWithText("Saved bill").onFirst().performClick()
+        awaitText("Change log")
+    }
+
+    @Test fun sharedStyleKeepsSecondaryScreensReachable() {
+        start()
+        list().performScrollToNode(hasText("Payment calendar"))
+        compose.onNodeWithText("Payment calendar").performScrollTo().performClick()
+        awaitText("Cost explorer")
+        screenshot("calendar")
+        compose.onNodeWithContentDescription("Project settings").performClick()
+        awaitText("Project name")
+        screenshot("settings")
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.onNodeWithText("Activity").performClick()
+        awaitDescription("Filter activities: All activity")
+        compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
+        awaitText("TMT steel, 6.2 tonnes")
+        compose.onNodeWithText("TMT steel, 6.2 tonnes").performClick()
+        awaitText("Bill details")
+        screenshot("bill")
+    }
+
+    @Test fun exploreSearchGroupsResultsAndBreadcrumbReturnsToTheTop() {
+        start()
+        compose.onNodeWithText("Explore").performClick()
+        awaitDescription("Search this view")
+        screenshot("explore-1")
+        compose.onNodeWithContentDescription("Search this view").performTextInput("cement")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Bills · 2").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Bills · 2").performScrollTo().performClick()
+        awaitText("2 matches for “cement”")
+        list().performScrollToNode(hasText("Foundation cement, 320 bags"))
+        screenshot("explore-search")
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Sort by: Highest cost").fetchSemanticsNodes().isNotEmpty() }
+        list().performScrollToNode(hasText("Plumbing and Sanitary"))
+        compose.onNodeWithText("Plumbing and Sanitary").performScrollTo().performClick()
+        awaitText("‹ Back to previous level")
+        screenshot("explore-level")
+        compose.onNodeWithText("All cost heads").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("‹ Back to previous level").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun thumbnailsDecodeNearTheirDisplaySize() {
+        repository = LedgerRepository.inMemory(context)
+        runBlocking { repository.ensureDefaultProject(); photo("Large photo.jpg", Color.GRAY) }
+        val thumbnail = previewImage(originals.single(), 4L * 140 * 140)
+        assertTrue("${thumbnail.width}x${thumbnail.height}", thumbnail.width.toLong() * thumbnail.height <= 4L * 140 * 140)
+        assertTrue(minOf(thumbnail.width, thumbnail.height) >= 140)
+        assertEquals(listOf("Large photo.jpg"), runBlocking { repository.photos(project, 6).first() }.map { it.name })
+    }
+}

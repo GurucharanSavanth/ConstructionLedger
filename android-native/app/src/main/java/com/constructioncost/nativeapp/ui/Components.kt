@@ -4,6 +4,7 @@ import androidx.compose.ui.draw.rotate
 import android.app.DatePickerDialog
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -56,9 +57,9 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if(showLabel) Text(label, color = WebColors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 48.dp)
-                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(8.dp))
-                .padding(horizontal = 12.dp, vertical = 12.dp), contentAlignment = Alignment.TopStart) {
+            Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 52.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
+                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp))
+                .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
                 if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
                 input()
             }
@@ -136,9 +137,9 @@ internal fun Choice(label: String, selected: String?, options: List<Pair<String,
 internal fun ChoiceTrigger(label: String, current: String, modifier: Modifier = Modifier, showLabel: Boolean = true, open: () -> Unit) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (showLabel) Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        OutlinedButton(open, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $current" }, shape = RoundedCornerShape(8.dp),
+        OutlinedButton(open, Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics(mergeDescendants = true) { contentDescription = "$label: $current" }, shape = RoundedCornerShape(16.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, WebColors.fieldBorder),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = WebColors.ink)) {
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), colors = ButtonDefaults.outlinedButtonColors(containerColor = androidx.compose.ui.graphics.Color.White, contentColor = WebColors.ink)) {
             Text(current, Modifier.weight(1f), fontWeight = FontWeight.Normal, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis); WebIcon("chevron", Modifier.size(16.dp).rotate(90f), WebColors.muted)
         }
     }
@@ -165,8 +166,8 @@ internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) 
 
 @Composable
 internal fun RecordCard(title: String, subtitle: String, amount: String? = null, click: (() -> Unit)? = null) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth().then(if (click != null) Modifier.clickable(onClick = click) else Modifier)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = androidx.compose.ui.graphics.Color.White) {
+        Column(Modifier.then(if (click != null) Modifier.clickable(onClick = click) else Modifier).padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (amount != null) Text(amount, style = MaterialTheme.typography.titleLarge)
             Text(subtitle, style = MaterialTheme.typography.bodyMedium)

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import androidx.exifinterface.media.ExifInterface
 import android.graphics.Matrix
 import android.net.Uri
+import android.util.LruCache
 import android.widget.MediaController
 import android.widget.VideoView
 import androidx.activity.compose.BackHandler
@@ -17,8 +18,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -57,12 +63,12 @@ internal fun previewChunks(text: String): List<String> = text.lines().flatMap { 
     }
 }
 
-internal fun previewImage(file: File): Bitmap {
+internal fun previewImage(file: File, maxPixels: Long = 4_000_000L): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image." }
     var sample = 1
-    while ((bounds.outWidth.toLong() / sample) * (bounds.outHeight.toLong() / sample) > 4_000_000L) sample *= 2
+    while ((bounds.outWidth.toLong() / sample) * (bounds.outHeight.toLong() / sample) > maxPixels) sample *= 2
     val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
         ?: error("Image cannot be decoded.")
     val orientation = runCatching { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
@@ -81,6 +87,28 @@ internal fun previewImage(file: File): Bitmap {
     if (matrix.isIdentity) return bitmap
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
         if (it !== bitmap) bitmap.recycle()
+    }
+}
+
+// Originals are immutable, so the content hash and the decoded size identify a thumbnail.
+private val thumbnails = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+}
+private val thumbnailDecoding = Dispatchers.IO.limitedParallelism(2)
+
+/** Square crop decoded near its display size. Skips the full-file hash check that opening the original performs. */
+@Composable
+internal fun AttachmentThumbnail(info: AttachmentInfo, store: AttachmentStore, size: Dp, modifier: Modifier = Modifier,
+    description: String? = info.name, fallback: @Composable () -> Unit) {
+    val pixels = with(LocalDensity.current) { size.roundToPx() }
+    val id = "${info.sha256}@$pixels"
+    val image by key(id) { produceState(thumbnails[id]) {
+        if (value == null) value = withContext(thumbnailDecoding) {
+            runCatching { previewImage(store.fileFor(info), 4L * pixels * pixels).asImageBitmap() }.getOrNull()
+        }?.also { thumbnails.put(id, it) }
+    } }
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        image?.let { Image(it, description, Modifier.matchParentSize(), contentScale = ContentScale.Crop) } ?: fallback()
     }
 }
 

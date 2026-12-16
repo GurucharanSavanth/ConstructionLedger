@@ -144,7 +144,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                 if (expense == null) item { Text("Expense is unavailable in the selected project.") }
                 expense?.let { row ->
                     item { RecordCard(row.description, "${row.date} · ${if (row.revision == null) "" else "Revision ${row.revision}"}", Money.format(row.amountPaise)) }
-                    item { Text("${if (row.mode == "CALCULATED") "Calculated" else "Final amount"} · ${row.note}") }
+                    item { Text(listOf(if (row.mode == "CALCULATED") "Calculated from quantity and rate" else "Entered as a final amount", row.note).filter { it.isNotBlank() }.joinToString(" · ")) }
                     items(row.lines, key = { it.id }) { line -> RecordCard(line.description, line.mode, Money.format(line.amountPaise)) }
                     item { Text("Classifications: ${row.classifications.size} · linked documents: ${row.attachmentIds.size}") }
                     if (paymentExpense?.voided == true) item { Text("Voided expense") }
@@ -152,7 +152,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     paymentExpense?.takeIf { !it.voided && it.outstandingPaise > 0 }?.let { unpaid -> item {
                         OutlinedButton({ vm.preparePayment(expense = unpaid, then = edit) }) { Text("Record payment of ${Money.format(unpaid.outstandingPaise)}") }
                     } }
-                    if (row.revision != null && paymentExpense?.voided == false) item { OutlinedButton({ action = "delete bill" }) { Text("Delete bill") } }
+                    if (row.revision != null && paymentExpense?.voided == false) item { OutlinedButton({ action = "delete bill" }, colors = ButtonDefaults.outlinedButtonColors(containerColor = WebColors.alert, contentColor = WebColors.alertInk)) { Text("Delete bill") } }
                     items(row.attachmentIds, key = { it }) { attachmentId ->
                         files.firstOrNull { it.id == attachmentId && it.projectId == project }?.let { linked -> TextButton({ detail(linked.id, "DOCUMENT") }) { Text("Open ${linked.name}") } }
                     }
@@ -387,7 +387,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         state.actionError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
         item { Title("Change history") }
         items(audits, key = { it.id }) { row ->
-            Section("${row.action} · ${java.time.Instant.ofEpochMilli(row.createdAt)}") {
+            Section("${changeTitle(row.action, row.recordType)} · ${java.time.Instant.ofEpochMilli(row.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") {
                 AuditChanges(row)
             }
         }

@@ -234,7 +234,7 @@ class FinancialLoadingV7Test {
             compose.onNodeWithText(firstCost).assertIsDisplayed()
 
             compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...")
-                .performScrollTo().performTextReplacement("Second")
+                .performTextReplacement("Second")
             compose.waitForIdle()
             assertTrue("Search input did not update the activity filter: ${filter.value.query}", filter.value.query == "Second")
             compose.waitUntil(5_000) { secondSummaryBlocked.count == 0L }

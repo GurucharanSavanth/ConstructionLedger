@@ -50,7 +50,7 @@ class SupplierDrilldownV7Test {
         compose.onNodeWithText("Explore", substring = false).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()
-        compose.onNodeWithText("Supplier", substring = false).performClick()
+        compose.onNodeWithText("Supplier", substring = false).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unknown supplier").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Unknown supplier", substring = false))
         compose.onAllNodesWithText("Unknown supplier", substring = false).onFirst().performClick()

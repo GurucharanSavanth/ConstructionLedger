@@ -1,5 +1,16 @@
 # BuildLedger project memory
 
+## Android redesign, "Do next" direction (2026-12-15)
+
+- The owner rejected the first boxed-tile redesign and chose direction B of three mockups: one next step first, soft tonal surfaces, large shapes, Add as its own button. Keep new screens in this style; avoid grids of equal tiles.
+- Style lives in `WebDesign.kt` (colours, Figtree type with equal-width digits, pill buttons, `WebCard`, segmented `WebTabs`). Figtree is bundled under the OFL; see THIRD_PARTY_NOTICES.md.
+- Home order: the oldest overdue plan with a prefilled payment (`preparePayment`; nothing posts until the normal review), other nudges, the budget gauge (paid on bills + unpaid bills = recorded cost), cash figures, plans due by week, monthly trend, cost ranking, photos. Plans and unpaid bills are never added together.
+- Activity tabs are All, Unpaid, Planned and Paid. Change logs left the All list; they stay under Filters > Show only > Changes. No audit record changed. Planned sorts by due date only when every plan is loaded, so a partial list cannot hide an overdue one. Other lists group by entry day (`recordedAt`). Choosing a non-bill tab drops bill-only criteria; every other active criterion is a removable chip.
+- Search stays outside the scrolling list in Activity and Explore so it cannot cover a focused row.
+- `AttachmentThumbnail` decodes near display size with a 16 MB cache keyed by content hash. It skips the full-file hash check, so it is display-only; opening a file still uses `verifiedFile`. `LedgerRepository.photos` reads image metadata only.
+- No schema, migration, posting or allocation rule changed. No dependency added.
+- Evidence: full API-36 suite in the verification package, 287/290 (`.tools/device-runs/20261215-234107-ordinary-0e70519c`). The three failures were tests expecting replaced wording (Add screen heading, plain-language change history); both classes passed in full after the text was updated. `DashboardTest` also passed at 1.8x text and at 240 dpi (tablet rail, two columns). A physical device and dark theme were not checked; the app has no dark theme.
+
 ## Release-tag compatibility fix (2026-11-10)
 
 - Update detection now downloads/caches the stable release APK by SHA-256 and compares its verified numeric Android version code; GitHub labels such as `V23` no longer determine ordering or need to match the APK's version name. The prompt displays the embedded APK version. Package, checksum, signing and newer-version checks remain required before installer handoff. The first check downloads the APK; later checks reuse and rehash the cached bytes. Download access is serialized and digest-specific cache paths prevent concurrent checks from overwriting a prepared release.

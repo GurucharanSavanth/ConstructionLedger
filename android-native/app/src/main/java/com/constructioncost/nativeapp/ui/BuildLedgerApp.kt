@@ -14,7 +14,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -99,17 +101,18 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     LaunchedEffect(state.message) { state.message?.let { haptics.performHapticFeedback(HapticFeedbackType.Confirm); snackbar.showSnackbar(it); vm.dismissMessage() } }
     LaunchedEffect(state.actionError) { if (state.actionError != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
     WebTheme {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.White)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(WebColors.background)) {
             val wide = maxWidth >= 760.dp
             val railWidth = if(maxWidth<1100.dp) 190.dp else 222.dp
             Row(Modifier.fillMaxSize()) {
-                if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, border=BorderStroke(1.dp,WebColors.line)) {
+                if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, shape=RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)) {
                     BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
                         Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
                             Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp))
                             Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
                         }
-                        webDestinations.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } }
+                        Button({ navigate("entry", restore = true) }, Modifier.fillMaxWidth().padding(bottom=12.dp).semanticsLabel("Add Entry")) { WebIcon("add",tint=Color.White);Text("Add",Modifier.padding(start=8.dp)) }
+                        webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } }
                         Spacer(Modifier.weight(1f))
                         Text("●  Stored on this device",color=WebColors.teal,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                         Text("Private, offline-first\nBack up your project regularly.",Modifier.padding(top=9.dp),fontSize=12.sp,color=WebColors.muted)
@@ -120,28 +123,30 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     topBar={
                         Surface(color=WebColors.header) {
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
-                                Row(Modifier.fillMaxWidth().heightIn(min=76.dp).padding(horizontal=if(wide) 40.dp else 16.dp,vertical=14.dp),
-                                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                                    if(route in listOf("entry-form","allocate","payments","vendors","projects")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back")) }
+                                Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
+                                    verticalAlignment=Alignment.CenterVertically) {
+                                    if(route in listOf("entry-form","allocate","payments","vendors","projects")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
-                                    TextButton({ navigate("projects") }, Modifier.weight(1f).semantics { contentDescription = "Select project. Current project: $projectName" }) {
-                                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
-                                            Text("PROJECT",fontSize=10.sp,letterSpacing=1.3.sp,fontWeight=FontWeight.Bold,color=WebColors.muted)
-                                            Text(projectName,fontSize=14.sp,fontWeight=FontWeight.SemiBold)
+                                    Box(Modifier.weight(1f)) {
+                                        TextButton({ navigate("projects") }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
+                                            contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),colors=ButtonDefaults.textButtonColors(contentColor=WebColors.ink)) {
+                                            Text(projectName,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            WebIcon("chevron",Modifier.padding(start=6.dp).size(18.dp).rotate(90f),WebColors.muted)
                                         }
                                     }
                                     WebHeaderButton("backup","Backup and restore") { navigate("backup") }
                                     WebHeaderButton("settings","Project settings") { navigate("settings") }
                                 }
-                                HorizontalDivider(color=WebColors.line)
                             }
                         }
                     },
-                    bottomBar={ if(!wide) Surface(color=WebColors.header) {
-                        Column {
-                            HorizontalDivider(color=WebColors.line)
-                            Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal=3.dp,vertical=6.dp)) {
-                                webDestinations.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
+                    bottomBar={ if(!wide) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
+                        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                            webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
+                            // Adding is the app's main action, so it is a button of its own rather than a fifth equal tab.
+                            Surface(onClick={ navigate("entry", restore = true) },modifier=Modifier.padding(start=6.dp).size(width=68.dp,height=60.dp).semanticsLabel("Add Entry"),shape=RoundedCornerShape(22.dp),
+                                color=if(activeTab=="entry") WebColors.mint else WebColors.blue,contentColor=if(activeTab=="entry") WebColors.ink else Color.White) {
+                                Box(contentAlignment=Alignment.Center) { WebIcon("add",Modifier.size(30.dp),if(activeTab=="entry") WebColors.ink else Color.White) }
                             }
                         }
                     } }) { padding ->
@@ -199,7 +204,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
 
 @Composable
 private fun NativeModal(title:String,close:()->Unit,content:@Composable ()->Unit) {
-    Surface(Modifier.fillMaxWidth(.94f).widthIn(max=980.dp).fillMaxHeight(.91f).imePadding(),shape=RoundedCornerShape(14.dp),color=Color.White) {
+    Surface(Modifier.fillMaxWidth(.94f).widthIn(max=980.dp).fillMaxHeight(.91f).imePadding(),shape=RoundedCornerShape(28.dp),color=WebColors.background) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(title,Modifier.weight(1f).semantics { heading() },style=MaterialTheme.typography.titleLarge)
@@ -214,20 +219,21 @@ private fun Modifier.semanticsLabel(label: String) = this.then(Modifier.semantic
 
 @Composable
 private fun WebHeaderButton(icon: String,label: String,click: () -> Unit) {
-    Surface(onClick=click,modifier=Modifier.size(48.dp).semanticsLabel(label),shape=RoundedCornerShape(12.dp),color=Color.White,border=BorderStroke(1.dp,WebColors.line)) {
-        Box(contentAlignment=Alignment.Center) { WebIcon(icon,tint=WebColors.ink) }
-    }
+    IconButton(click,Modifier.size(48.dp).semanticsLabel(label)) { WebIcon(icon,tint=WebColors.ink) }
 }
 
 @Composable
 private fun WebNavItem(target: String,label: String,selected: Boolean,compact: Boolean,click: () -> Unit) {
-    Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(1.dp),shape=RoundedCornerShape(if(compact) 8.dp else 12.dp),
-        color=if(selected) WebColors.blueSoft else WebColors.header,contentColor=if(selected) WebColors.blue else WebColors.muted) {
-        if(compact) Column(Modifier.padding(vertical=9.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            WebIcon(target,Modifier.size(22.dp),if(selected) WebColors.blue else WebColors.muted,filled=selected)
-            Text(label,fontWeight=FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=10.sp,maxFontSize=12.sp))
-        } else Row(Modifier.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-            WebIcon(target,tint=if(selected) WebColors.blue else WebColors.muted,filled=selected);Text(label,fontWeight=FontWeight.SemiBold)
+    if(compact) Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),color=Color.Transparent,contentColor=if(selected) WebColors.ink else WebColors.muted) {
+        Column(Modifier.padding(vertical=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.size(width=58.dp,height=32.dp).background(if(selected) WebColors.mint else Color.Transparent,CircleShape),contentAlignment=Alignment.Center) {
+                WebIcon(target,Modifier.size(24.dp),if(selected) WebColors.ink else WebColors.muted,filled=selected)
+            }
+            Text(label,fontWeight=if(selected) FontWeight.Bold else FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=10.sp,maxFontSize=13.sp))
+        }
+    } else Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(vertical=2.dp),shape=CircleShape,color=if(selected) WebColors.mint else Color.Transparent,contentColor=if(selected) WebColors.ink else WebColors.muted) {
+        Row(Modifier.padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+            WebIcon(target,tint=if(selected) WebColors.ink else WebColors.muted,filled=selected);Text(label,fontWeight=FontWeight.SemiBold)
         }
     }
 }
@@ -244,20 +250,28 @@ internal val webEntryChoices = listOf(
     EntryChoice("Allocate advance","allocate","Apply an advance","Use existing advance on a bill"),
     EntryChoice("Work log","time","Work log / timer","Site visit, notes, clocked time"))
 
+private val entryGroups = listOf("A new cost" to listOf("Purchase","Labour","Other cost","Received bill"),"Money paid out" to listOf("Payment","Allocate advance"),
+    "Plan ahead" to listOf("Plan","Contract"),"On site" to listOf("Work log"))
+
 @Composable
 private fun EntryChoices(vm: LedgerViewModel,open: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),contentPadding=PaddingValues(vertical=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        item { PageHeading("Add Entry","Choose what happened. Only the relevant fields will appear.") }
-        items(webEntryChoices.chunked(2)) { pair -> Row(horizontalArrangement=Arrangement.spacedBy(10.dp),modifier=Modifier.height(IntrinsicSize.Max)) {
-            pair.forEach { choice -> Surface(onClick={ vm.openNewEntry(choice.kind) { open(choice.kind) } },modifier=Modifier.weight(1f).fillMaxHeight(),shape=RoundedCornerShape(12.dp),color=Color.White,border=BorderStroke(1.dp,WebColors.line)) {
-                Column(Modifier.padding(16.dp).heightIn(min=if(choice.description.length>35) 116.dp else 98.dp),verticalArrangement=Arrangement.spacedBy(9.dp)) {
-                    WebIcon(choice.icon,Modifier.size(18.dp))
-                    Text(choice.title,fontSize=14.sp,fontWeight=FontWeight.Bold)
-                    Text(choice.description,color=WebColors.muted,fontSize=13.sp,lineHeight=19.sp)
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),contentPadding=PaddingValues(top=8.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        item { Box(Modifier.padding(horizontal=8.dp)) { PageHeading("What happened?","") } }
+        entryGroups.forEach { (group,kinds) -> item { Surface(shape=RoundedCornerShape(28.dp),color=Color.White) { Column(Modifier.padding(vertical=10.dp)) {
+            Text(group,Modifier.padding(start=20.dp,end=20.dp,top=8.dp,bottom=4.dp).semantics { heading() },style=MaterialTheme.typography.titleSmall,color=WebColors.muted)
+            kinds.forEach { kind -> val choice=webEntryChoices.first { it.kind==kind }
+                Surface(onClick={ vm.openNewEntry(choice.kind) { open(choice.kind) } },modifier=Modifier.fillMaxWidth(),color=Color.Transparent) {
+                    Row(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                        Box(Modifier.size(48.dp).background(WebColors.blueSoft,RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center) { WebIcon(choice.icon,Modifier.size(24.dp)) }
+                        Column(Modifier.weight(1f)) {
+                            Text(choice.title,style=MaterialTheme.typography.titleMedium)
+                            Text(choice.description,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+                        }
+                        WebIcon("chevron",Modifier.size(18.dp),WebColors.muted)
+                    }
                 }
-            } }
-            if(pair.size==1) Spacer(Modifier.weight(1f))
-        } }
-        item { WebCard(color=WebColors.soft) { Text("Keeping figures correct:",fontWeight=FontWeight.Bold);Text("A new bill records a cost. A payment records money leaving. A planned instalment is not money paid. The application keeps them separate.",color=WebColors.muted) } }
+            }
+        } } } }
+        item { Text("A bill is a cost. A payment is money leaving. A plan is neither until you pay it.",Modifier.padding(horizontal=8.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium) }
     }
 }

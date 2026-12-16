@@ -164,7 +164,7 @@ class ReleaseScreenTest {
         runBlocking { repository.saveProject(repository.projects.first().single().copy(budgetPaise = 0)) }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("PROJECT BUDGET"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Set your budget"))
         compose.onNodeWithText("Set your budget").assertExists()
         compose.onNodeWithText("null%", substring = true).assertDoesNotExist()
     }
@@ -335,7 +335,7 @@ class ReleaseScreenTest {
         compose.setContent { MaterialTheme { DetailScreen(vm, "contract", "COMMITMENT", actions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Foundation contract").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Foundation contract").assertExists()
-        compose.onNodeWithText("Archived", substring = true).assertExists()
+        compose.onNodeWithText("2026-01-01 · Archived").assertExists()
         compose.onNodeWithText("Foundation instalment").performScrollTo().assertExists()
         compose.onNodeWithText("Edit commitment").assertDoesNotExist()
         compose.onNodeWithText("Archive commitment").assertDoesNotExist()

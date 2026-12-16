@@ -40,7 +40,7 @@ class EntryFlowTest {
 
     private fun chooseBoughtMaterials() {
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("Choose what happened. Only the relevant fields will appear.", substring = false).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("What happened?", substring = false).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Bought materials", substring = false))
         compose.onNodeWithText("Bought materials", substring = false).performClick()
@@ -57,7 +57,7 @@ class EntryFlowTest {
         )
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Add Entry").performClick()
+        compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
             compose.onAllNodes(hasText("Material / item") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
@@ -84,7 +84,7 @@ class EntryFlowTest {
         )
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Add Entry").performClick()
+        compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
             compose.onAllNodesWithContentDescription("Cost category: None").fetchSemanticsNodes().isNotEmpty()

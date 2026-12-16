@@ -76,7 +76,7 @@ class ZeroProjectNavigationTest {
         compose.onNodeWithText("Start your project").assertExists()
 
         for (tab in listOf("Add Entry", "Activity", "Files", "Explore", "Home")) {
-            compose.onNodeWithText(tab, substring = false).performClick()
+            (if (tab == "Add Entry") compose.onNodeWithContentDescription(tab) else compose.onNodeWithText(tab, substring = false)).performClick()
             compose.onNodeWithText(CREATE_PROJECT_MESSAGE).assertExists()
         }
         compose.onNodeWithContentDescription("Backup and restore").performClick()

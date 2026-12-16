@@ -269,7 +269,8 @@ class VendorNavigationTest {
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Recorded cost").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Payment calendar").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Payment calendar"))
+        compose.onNodeWithText("Payment calendar").performScrollTo().performClick()
         val dayDescription = "$today, 3 events, selected"
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(dayDescription)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasContentDescription(dayDescription)).assertExists()
@@ -294,6 +295,7 @@ class VendorNavigationTest {
             }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Project overview").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Payment calendar"))
         compose.onNodeWithText("Payment calendar").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Cost explorer").fetchSemanticsNodes().isNotEmpty() &&
