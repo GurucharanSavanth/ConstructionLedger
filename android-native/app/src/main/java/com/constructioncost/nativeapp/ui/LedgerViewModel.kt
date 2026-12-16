@@ -578,6 +578,31 @@ class LedgerViewModel(
                 }
             }
 
+        /** The draft fields that change when an invoice line is added or edited. */
+        internal fun keepInvoiceLine(draft: EntryDraft, line: ExpenseLineInput, editId: String?): Map<String, String> {
+            val lines = draft.get("invoiceLines").let { if (it.isBlank()) emptyList() else readLines(it) }
+            // The first line added beside a described bill keeps that bill as line 1.
+            val firstLine = if (lines.isEmpty() && editId == null && draft.get("description").isNotBlank()) expense(draft).lines else emptyList()
+            val updated = (lines + firstLine).toMutableList().also {
+                if (editId != null) {
+                    val index = it.indexOfFirst { existing -> existing.id == editId }
+                    require(index >= 0) { "This line changed. Reopen it before saving." }
+                    it[index] = line
+                } else it.add(line)
+            }
+            invoiceClassifications(updated, draft)
+            val before = lines.firstOrNull { it.id == editId }?.let { lineClasses(it) }.orEmpty()
+            return buildMap {
+                // Quantity-and-rate charges are already inside line 1; left here, invoice charges would apply them again.
+                if (lines.isEmpty()) listOf("discountAmount", "discountPercent", "taxAmount", "taxPercent", "transport", "adjustment")
+                    .forEach { put(it, "0") }
+                if (before != lineClasses(line)) put("classesChanged", "true")
+                put("invoiceLines", JSONArray(updated.map { lineJson(it) }).toString())
+                put("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
+                put("mode", "DIRECT_AMOUNT")
+            }
+        }
+
         internal fun finishTimer(draft: EntryDraft, nowMillis: Long): EntryDraft {
             val started = draft.get("timerStarted").toLongOrNull() ?: return draft
             val seconds = Math.addExact(draft.get("timerSeconds").toLongOrNull() ?: 0,

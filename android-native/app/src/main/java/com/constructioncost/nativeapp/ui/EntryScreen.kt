@@ -209,7 +209,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
                             })
                     }
                     if (cost || draft.kind == "Plan") Choice("Linked commitment", draft.get("commitment"), commitments.filter { !it.archived || it.id == draft.get("commitment") }.map { it.id to if (it.archived) "${it.title} · Archived" else it.title }, { change("commitment", it) })
-                    if (draft.kind in listOf("Plan", "Contract")) Toggle("Local reminder for this schedule", draft.get("remind") == "true", { change("remind", it.toString()) })
+                    if (draft.kind == "Plan" || draft.kind == "Contract" && !editing) Toggle("Local reminder for this schedule", draft.get("remind") == "true", { change("remind", it.toString()) })
                     if (draft.kind == "Plan" && draft.get("remind") == "true") {
                         Choice("Reminder lead time", draft.get("reminderDays", "3"), listOf("0" to "On due date", "1" to "1 day before", "3" to "3 days before", "7" to "7 days before") +
                             listOfNotNull(draft.get("reminderDays").takeIf { it.isNotBlank() && it !in setOf("0", "1", "3", "7") }?.let { it to "$it days before" }), { change("reminderDays", it) }, allowNone = false)
@@ -218,7 +218,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
             }
             if (cost || draft.kind == "Payment") item {
                 @Composable fun PaymentReferenceFields() {
-                Choice("Payment method", draft.get("method", "UPI"), listOf("UPI", "Bank transfer", "Cash", "Cheque").map { it to it }, { change("method", it) }, allowNone = false)
+                Choice("Payment method", draft.get("method"), listOf("UPI", "Bank transfer", "Cash", "Cheque").map { it to it }, { change("method", it) }, allowNone = false, emptyLabel = "Not chosen")
                 Field("Payment reference (optional)", draft.get("reference"), { change("reference", it) })
                 }
                 if (editing) Section("Payment reference") { PaymentReferenceFields() } else PaymentReferenceFields()
@@ -410,19 +410,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                         quantity.ifBlank { null }, rate.ifBlank { null }, multiplier, quantityUnit, rateUnit, nature = nature)
                 val selectedClasses = mapOf("WORK" to lineWork, "COST" to lineCost, "PLACE" to linePlace).filterValues { it.isNotBlank() }
                 val line = LedgerViewModel.withLineClasses(base, selectedClasses)
-                val firstLine = if (lines.isEmpty() && editId == null && draft.get("description").isNotBlank())
-                    LedgerViewModel.expense(draft).lines else emptyList()
-                val updated = (lines + firstLine).toMutableList().also {
-                    if (editId != null) {
-                        val index = it.indexOfFirst { existing -> existing.id == editId }
-                        require(index >= 0) { "This line changed. Reopen it before saving." }
-                        it[index] = line
-                    } else it.add(line)
-                }
-                LedgerViewModel.invoiceClassifications(updated, draft)
-                if (original?.let { LedgerViewModel.lineClasses(it) }.orEmpty() != selectedClasses) change("classesChanged", "true")
-                change("invoiceLines", JSONArray(updated.map { LedgerViewModel.lineJson(it) }).toString())
-                change("amount", Money.input(Money.sum(updated.map { it.amountPaise }))); change("mode", "DIRECT_AMOUNT")
+                LedgerViewModel.keepInvoiceLine(draft, line, editId).forEach { (key, value) -> change(key, value) }
                 editId = null; adding = false
             } catch (failure: Exception) { error = failure.message }
         }) { Text("Keep line") } }, dismissButton = { TextButton({ editId = null; adding = false }) { Text("Cancel") } })
