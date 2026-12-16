@@ -39,6 +39,9 @@ internal object WebColors {
     val teal = blue
     val mint = Color(0xFFBFE8DB)
     val track = Color(0xFFD3E6DE)
+    // Money already settled, and money paid that is not on a bill yet.
+    val settled = Color(0xFF0A7A66)
+    val free = Color(0xFF7CCBB4)
     // Something needs doing: peach ground with its own dark inks.
     val alert = Color(0xFFFFD9C7)
     val alertText = Color(0xFF7A2B0C)

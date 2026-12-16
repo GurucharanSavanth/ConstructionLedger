@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.compose.ui.draw.rotate
 import android.app.DatePickerDialog
+import android.content.Context
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -75,11 +76,7 @@ internal fun DateField(label: String, value: String, change: (String) -> Unit, c
             Text(label,fontSize=13.sp,color=WebColors.muted)
             Box {
                 Field("yyyy-MM-dd",value,change,showLabel=false)
-                IconButton(onClick = {
-                    val date = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
-                    DatePickerDialog(context, { _, year, month, day -> change(LocalDate.of(year, month + 1, day).toString()) },
-                        date.year, date.monthValue - 1, date.dayOfMonth).show()
-                },modifier=Modifier.align(Alignment.CenterEnd).size(42.dp)) { WebIcon("calendar",Modifier.size(18.dp).semantics { contentDescription="Choose $label" }) }
+                IconButton(onClick = { pickDate(context, value, change) },modifier=Modifier.align(Alignment.CenterEnd).size(42.dp)) { WebIcon("calendar",Modifier.size(18.dp).semantics { contentDescription="Choose $label" }) }
             }
         }
         return
@@ -87,13 +84,16 @@ internal fun DateField(label: String, value: String, change: (String) -> Unit, c
     Column {
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
     Box(Modifier.weight(1f)) { Field(label, value, change) }
-    IconButton(onClick = {
-        val date = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
-        DatePickerDialog(context, { _, year, month, day -> change(LocalDate.of(year, month + 1, day).toString()) },
-            date.year, date.monthValue - 1, date.dayOfMonth).show()
-    }, modifier = Modifier.heightIn(min = 48.dp)) { WebIcon("calendar", Modifier.semantics { contentDescription = "Choose $label" }) }
+    IconButton(onClick = { pickDate(context, value, change) }, modifier = Modifier.heightIn(min = 48.dp)) { WebIcon("calendar", Modifier.semantics { contentDescription = "Choose $label" }) }
     }
     }
+}
+
+/** The system date picker, opened on [value] or on today when that is not a date yet. */
+internal fun pickDate(context: Context, value: String, change: (String) -> Unit) {
+    val date = runCatching { LocalDate.parse(value) }.getOrDefault(LocalDate.now())
+    DatePickerDialog(context, { _, year, month, day -> change(LocalDate.of(year, month + 1, day).toString()) },
+        date.year, date.monthValue - 1, date.dayOfMonth).show()
 }
 
 @Composable
