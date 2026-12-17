@@ -9,6 +9,7 @@ import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.availablePrivateBytes
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
+import com.constructioncost.nativeapp.platform.files.privateSpaceGauge
 import com.constructioncost.nativeapp.platform.OperationProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -246,7 +247,7 @@ class BackupService(private val context: Context, private val repository: Ledger
             staged
         }
         progress.phase("Extracting backup")
-        val entries = ArchiveIO.extract(archive, directory) { availablePrivateBytes(context, directory) }
+        val entries = ArchiveIO.extract(archive, directory, availableBytes = privateSpaceGauge(context, directory))
         if (restoring) restoreCheckpoint("after-extraction")
         val manifest = ArchiveIO.jsonObject(entries["manifest.json"]?.readText() ?: error("Backup manifest is missing"))
         val schema = manifest.get("schema")
