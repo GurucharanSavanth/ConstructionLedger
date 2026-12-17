@@ -35,6 +35,22 @@ class LedgerScreenTest {
         assertEquals(emptyList<Pair<String, Long>>(), lines("v:nobody"))
     }
 
+    @Test fun aSameDayRefundSitsAboveItsPaymentSoTheTotalNeverDips() {
+        // The payment is listed first and the refund's id sorts after it, as a random id can.
+        val rows = listOf(cash("a-paid", 100_000), cash("z-refund", 40_000, "REFUND", original = "a-paid"))
+        val lines = cashLines(cashRows(rows, advanceBalances(rows), "ALL"))
+        assertEquals(listOf("z-refund", "a-paid"), lines.map { it.payment.id })
+        assertEquals(listOf(60_000L, 100_000L), lines.map { it.totalPaise })
+    }
+
+    @Test fun aWorkLogSaysItsTimedDurationOnceItIsAMinute() {
+        assertEquals("Work log, 2 h 40 min", workSays("Slab curing\nWork duration: 9600 seconds"))
+        assertEquals("Work log, 40 min", workSays("Work duration: 2459 seconds"))
+        assertEquals("Work log", workSays("Work duration: 59 seconds"))
+        assertEquals("Work log", workSays("Water twice a day"))
+        assertEquals("Work log", workSays(null))
+    }
+
     private val today = LocalDate.of(2026, 3, 1)
     private fun plan(id: String, due: String, paise: Long, paid: Long = 0, cancelled: Boolean = false, remind: Boolean = false) =
         InstalmentRow(id, "p", id, paise, due, paidPaise = paid, outstandingPaise = paise - paid, cancelled = cancelled, remind = remind)

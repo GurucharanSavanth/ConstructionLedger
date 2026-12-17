@@ -176,6 +176,12 @@ internal fun journalDays(rows:List<JournalRow>,date:LedgerDate):List<Pair<String
             else->"Entered ${day.format(DateTimeFormatter.ofPattern(if(day.year==date.today.year) "d MMMM" else "d MMMM yyyy"))}" }) to entries
     }
 
+/** "Work log, 2 h 40 min" when its note carries a timed duration of a minute or more. */
+internal fun workSays(note:String?):String {
+    val minutes=Regex("Work duration: (\\d+) seconds").findAll(note.orEmpty()).lastOrNull()?.groupValues?.get(1)?.toLongOrNull()?.div(60) ?: 0L
+    return when { minutes<1 -> "Work log"; minutes<60 -> "Work log, $minutes min"; else -> "Work log, ${minutes/60} h ${minutes%60} min" }
+}
+
 /** Everything recorded, in the order it was entered. */
 @Composable
 internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(ExpenseFilter)->Unit,detail:(String,String)->Unit,actions:UiActions,header:@Composable ()->Unit) {
@@ -184,7 +190,7 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
     var type by rememberSaveable(project) { mutableStateOf("ALL") }
     var showFilters by rememberSaveable(project) { mutableStateOf(false) }
     val eventStatuses=setOf("PAYMENT","BILLS","OVERDUE","SETTLED")
-    var query by remember(project) { mutableStateOf(filter.query) }
+    var query by remember(project) { mutableStateOf(filter.query.take(200)) }
     LaunchedEffect(filter.query) { if (filter.query.isNotEmpty()) delay(250); if (filter.query.length<=200) query=filter.query }
     val expenseFilter=filter.copy(query=query,status=if(filter.status=="SETTLED") "PAID" else if(filter.status in eventStatuses) "ALL" else filter.status,postedOnly=true)
     val error=filterError(filter)
@@ -218,7 +224,13 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
     val days = remember(journalRows, date, selectedType, complete) { if (selectedType == "INSTALMENT" && complete) planGroups(journalRows, date.today) else journalDays(journalRows, date) }
     // Only the bills listed are asked where they stand, so an old bill shows its due amount too.
     val billIds = journalRows.filter { it.event.type=="EXPENSE" }.map { it.event.id }
-    val bills = ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
+    // The last answers stay while the next ones load, so paging and saving do not blink every label away.
+    val held = remember(project) { arrayOfNulls<Map<String,ExpenseRow?>>(1) }
+    ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.let { held[0]=it.value }
+    val bills = held[0].orEmpty()
+    // A work log's timed duration is kept at the end of its note.
+    val notes = remember(project) { vm.repository.notes(project) }.readLedger(vm).orEmpty()
+    val notesById = remember(notes) { notes.associateBy { it.id } }
     fun choose(key:String) {
         type=key
         // Supplier, category and similar criteria only describe bills, so leaving bills has to drop them.
@@ -236,21 +248,31 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp)) {
         item(key="books") { header() }
         item(key="chips") { ChipStrip {
-            journalChips.forEach { (key,label) -> PickChip(label,selectedType==key) { choose(key) } }
             BadgedBox({ if(active>0) Badge(containerColor=WebColors.alertInk,contentColor=Color.White) { Text("$active") } }) {
                 Surface(onClick={ showFilters=true },modifier=Modifier.size(48.dp).semantics { contentDescription=if(active==0) "Filters" else "Filters, $active active" },
                     shape=CircleShape,color=if(active==0) Color.White else WebColors.mint) {
                     Box(contentAlignment=Alignment.Center) { WebIcon("filter") }
                 }
             }
+            journalChips.forEach { (key,label) -> PickChip(label,selectedType==key) { choose(key) } }
         } }
         if(active>0) item(key="active") { FlowRow(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             extraType?.let { (_,label,full) -> FilterPill(label,"Filter activities: $full") { choose("ALL") } }
             filters.forEach { (label,without) -> FilterPill(label,"Remove filter: $label") { setFilter(without) } }
             TextButton({ setFilter(ExpenseFilter());type="ALL" }) { Text("Clear filters") }
         } }
+        // Cash and Plans ignore dates and search, so filtered payments and plans are totalled here.
+        if(selectedType in setOf("INSTALMENT","PAYMENT") && complete && journalRows.isNotEmpty()) item(key="headline") {
+            FlowRow(Modifier.fillMaxWidth().padding(start=22.dp,end=22.dp,top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),itemVerticalAlignment=Alignment.Bottom) {
+                Headline(Money.sum(journalRows.mapNotNull { it.event.amountPaise }))
+                Text(if(selectedType=="PAYMENT") "paid, before refunds" else "planned and unpaid",Modifier.padding(bottom=4.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+            }
+        }
         error?.let { item(key="error") { Text(it,Modifier.padding(horizontal=22.dp,vertical=8.dp),color=MaterialTheme.colorScheme.error) } }
-        if(!loading && journalRows.isEmpty()) item(key="empty") { EmptyPanel("No matching activity","Try different dates or a different filter.") }
+        if(!loading && journalRows.isEmpty()) item(key="empty") {
+            if(active==0 && selectedType=="ALL") EmptyPanel("Nothing recorded yet","Add a bill or payment with the + button.")
+            else EmptyPanel("No matching activity","Try different dates or a different filter.")
+        }
         days.forEach { (label,entries) ->
             item(key="day-$label") { GroupLabel(label,warn=label=="Overdue") }
             itemsIndexed(entries,key={ _,entry -> "${entry.event.type}-${entry.event.id}" }) { index,entry ->
@@ -266,7 +288,7 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
                         if(photo!=null) Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp))) { AttachmentThumbnail(photo,files,44.dp,description=null) { FileLead() } } else FileLead()
                     } } else null
                     // Today's lines name only the payee; here the kind is said too.
-                    val says=if(row.type=="PAYMENT") "Payment, ${row.party.ifBlank { "no supplier" }}" else null
+                    val says=when(row.type) { "PAYMENT" -> "Payment, ${row.party.ifBlank { "no supplier" }}"; "NOTE" -> workSays(notesById[row.id]?.note); else -> null }
                     EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
                 }
             }
@@ -290,7 +312,7 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
     if(showFilters) FilterSheet("Filter activity",filter,classes,error,date.today,
         // A new status covers more than one record type, so it must not stay narrowed by an earlier type chip.
         { if(it.status!=filter.status) type="ALL";setFilter(it) },{ showFilters=false }) {
-        LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it)) })
+        LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it.take(200))) })
         Column {
             Text("Show only",style=MaterialTheme.typography.titleMedium)
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -353,7 +375,7 @@ private val searchScopes = listOf("ALL" to "All","EXPENSE" to "Bills","PAYMENT" 
 private fun scopeOf(type:String)=when(type){"EXPENSE"->"EXPENSE";"PAYMENT","REFUND","REVERSAL"->"PAYMENT";"INSTALMENT","COMMITMENT"->"PLAN";"ATTACHMENT"->"FILE";else->"OTHER"}
 
 @Composable
-private fun LedgerSearchBar(label:String,placeholder:String,query:String,change:(String)->Unit,submit:()->Unit={}) {
+internal fun LedgerSearchBar(label:String,placeholder:String,query:String,change:(String)->Unit,submit:()->Unit={}) {
     val focus=LocalFocusManager.current
     BasicTextField(query,change,Modifier.fillMaxWidth().semantics { contentDescription=label },
         singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=WebColors.ink),cursorBrush=SolidColor(WebColors.blue),
@@ -396,7 +418,10 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
     val monthly = remember(project) { vm.repository.monthly(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val comparison=insightComparison(rows.orEmpty())
-    val visibleRows=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null }
+    var everyHead by rememberSaveable(project,parent) { mutableStateOf(false) }
+    val (billed,unbilled)=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null }.partition { it.amountPaise>0 }
+    // A project starts with many cost heads; the empty ones wait behind a button so the month chart stays near.
+    val visibleRows=if(everyHead) exploreResults(billed+unbilled,"",sort,{it.name},{it.amountPaise}) else billed
     val visibleNature=exploreResults(nature,"",sort,{it.nature.ifBlank { "Unclassified / Legacy" }},{it.amountPaise})
     val byNature=tab=="nature"
     val natureTotal=Money.sum(nature.map{it.amountPaise})
@@ -445,6 +470,9 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                             if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) level(row.id)
                             else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
                         }
+                    }
+                    if(!everyHead && unbilled.isNotEmpty()) OutlinedButton({ everyHead=true },Modifier.fillMaxWidth()) {
+                        Text("Show ${unbilled.size} cost ${if(unbilled.size==1) "head" else "heads"} with no bills")
                     }
                 }
             }

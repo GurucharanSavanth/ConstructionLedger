@@ -284,6 +284,8 @@ class VendorNavigationTest {
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openPlans()
+        // The Plans switch arrives with the plans themselves.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasText("Month") and hasAnyAncestor(hasTestTag("plans"))).fetchSemanticsNodes().isNotEmpty() }
         part("plans", "Month").performClick()
         val dayDescription = "$today, 3 events, selected"
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(dayDescription)).fetchSemanticsNodes().isNotEmpty() }

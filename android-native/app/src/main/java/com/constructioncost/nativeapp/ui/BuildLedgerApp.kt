@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -90,8 +91,9 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         // Set on the way in: a destination doing this itself would do it again after recreation.
         if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
         if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
-        // Search sits on top of a tab, and would come straight back when that tab is restored.
-        if (restore && nav.currentDestination?.route == "search") nav.popBackStack()
+        if (destination == "payments") ledger = ledger.forProject(state.projectId).copy(view = "CASH")
+        // Search and settings sit on top of a tab; saved with it, they would come back in its place.
+        if (destination in webDestinations.map { it.first }) { nav.popBackStack("search", true); nav.popBackStack("settings", true) }
         nav.navigateIfGraphReady(destination) {
         // Home restores nothing: what Home opens sits on top of it, and would come straight back.
         if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore && destination!="home"}
@@ -174,12 +176,12 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             else -> NavHost(nav,startDestination="home") {
                                 composable("home") { ProjectContent { key(state.projectId) { WebHomeScreen(vm,::activity,::detail,::navigate) } } }
                                 composable("entry") { ProjectContent { EntryChoices(vm) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
-                                composable("allocate") { ProjectContent { PaymentsScreen(vm,{navigate("entry-form")},::detail,allocationOnly=true) } }
-                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("payments") }) } }
+                                composable("allocate") { ProjectContent { PaymentsScreen(vm) } }
+                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("allocate") }) } }
                                 composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }
                                 composable("explore") { Ledger(root = false) }
-                                composable("payments") { ProjectContent { PaymentsScreen(vm,{ navigate("entry-form") },::detail) } }
+                                composable("payments") { Ledger(root = false) }
                                 composable("calendar") { Ledger(root = false) }
                                 composable("search") { ProjectContent { key(state.projectId) {
                                     LedgerSearch(vm, ledger.forProject(state.projectId).recents, { ledger = ledger.forProject(state.projectId).copy(recents = it) }, ::activity, ::detail)
@@ -244,7 +246,7 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
             Box(Modifier.size(width=58.dp,height=32.dp).background(if(selected) WebColors.mint else Color.Transparent,CircleShape),contentAlignment=Alignment.Center) {
                 WebIcon(target,Modifier.size(24.dp),if(selected) WebColors.ink else WebColors.muted,filled=selected)
             }
-            Text(label,fontWeight=if(selected) FontWeight.Bold else FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=10.sp,maxFontSize=13.sp))
+            Text(label,Modifier.padding(horizontal=2.dp),fontWeight=if(selected) FontWeight.Bold else FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=with(LocalDensity.current) { 10.dp.toSp() },maxFontSize=13.sp))
         }
     } else Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(vertical=2.dp),shape=CircleShape,color=if(selected) WebColors.mint else Color.Transparent,contentColor=if(selected) WebColors.ink else WebColors.muted) {
         Row(Modifier.padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {

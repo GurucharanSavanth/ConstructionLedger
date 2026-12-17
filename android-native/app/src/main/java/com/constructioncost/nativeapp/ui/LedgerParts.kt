@@ -520,7 +520,7 @@ internal fun DateLead(iso: String) {
 @Composable
 internal fun LedgerLine(title: String, subtitle: String, paise: Long?, lead: @Composable () -> Unit, modifier: Modifier = Modifier,
     status: String = "", warn: Boolean = false, style: AmountStyle = AmountStyle.PLAIN, bar: Pair<Long, Long>? = null,
-    divider: Boolean = true, click: () -> Unit) {
+    divider: Boolean = true, statusDescription: String? = null, click: () -> Unit) {
     val large = largeText()
     val figures: @Composable () -> Unit = {
         if (paise != null) {
@@ -531,7 +531,8 @@ internal fun LedgerLine(title: String, subtitle: String, paise: Long?, lead: @Co
             Text(Money.format(paise), drawn, color = if (style == AmountStyle.CASH_OUT) WebColors.settled else Color.Unspecified,
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
-        if (status.isNotBlank()) Text(status, color = if (warn) WebColors.alertText else WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+        if (status.isNotBlank()) Text(status, if (statusDescription == null) Modifier else Modifier.semantics { contentDescription = statusDescription },
+            color = if (warn) WebColors.alertText else WebColors.muted, style = MaterialTheme.typography.bodyMedium)
     }
     Column(modifier) {
         if (divider) HorizontalDivider(color = WebColors.line)

@@ -21,12 +21,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import java.time.format.DateTimeFormatter
 import androidx.compose.ui.semantics.semantics
@@ -81,7 +83,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
         item { Surface(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=6.dp), shape=RoundedCornerShape(30.dp), color=Color.White) { Column(Modifier.padding(horizontal=12.dp, vertical=14.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
                 IconButton({displayMonth=month.minusMonths(1).toString()}) {WebIcon("chevron",Modifier.rotate(180f).semantics{contentDescription="Previous month"},WebColors.ink)}
-                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),style=MaterialTheme.typography.titleLarge)
+                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,textAlign=TextAlign.Center)
                 IconButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
             }
             Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}}
@@ -102,8 +104,9 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                                 contentColor=if(on) Color.White else if(late) WebColors.alertInk else WebColors.ink) {
                                 Column(Modifier.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                                     Text(number.toString(),style=MaterialTheme.typography.titleMedium)
-                                    if(due!=null) Text(compactRupees(due),Modifier.semantics { hideFromAccessibility() },fontWeight=FontWeight.Bold,maxLines=1,softWrap=false,
-                                        autoSize=TextAutoSize.StepBased(minFontSize=8.sp,maxFontSize=13.sp))
+                                    // The inherited line height is fixed in sp; left in, no size fits at larger text and the smallest is drawn.
+                                    if(due!=null) Text(compactRupees(due),Modifier.heightIn(min=with(LocalDensity.current) { 17.sp.toDp() }).semantics { hideFromAccessibility() },fontWeight=FontWeight.Bold,maxLines=1,softWrap=false,lineHeight=1.25.em,
+                                        autoSize=TextAutoSize.StepBased(minFontSize=with(LocalDensity.current) { 8.dp.toSp() },maxFontSize=13.sp))
                                     else if(counts[date]!=null) Box(Modifier.padding(top=2.dp).size(6.dp).background(if(on) WebColors.mint else WebColors.settled,CircleShape))
                                 }
                             }
@@ -185,13 +188,10 @@ internal fun advanceBalances(payments: List<PaymentRow>): Map<String, Long> {
 
 
 @Composable
-internal fun PaymentsScreen(vm: LedgerViewModel, add: () -> Unit, detail: (String, String) -> Unit, allocationOnly: Boolean = false) {
+internal fun PaymentsScreen(vm: LedgerViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
-    val date = rememberLedgerDate()
     val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val plans = remember(project) { vm.repository.instalments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val agreements = remember(project) { vm.repository.commitments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     var expenseQuery by rememberSaveable(project) { mutableStateOf("") }
     var expensePage by rememberSaveable(project) { mutableIntStateOf(0) }
     val loadedExpenses = remember(project, expenseQuery, expensePage) {
@@ -209,9 +209,8 @@ internal fun PaymentsScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
     val selected = payments.firstOrNull { it.id == source }
     val available = selected?.let(::available) ?: 0
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { PageHeading(if(allocationOnly) "Apply an advance" else "Payments",if(allocationOnly) "Use existing advance on a bill" else "Payments, schedules and supplier advances.") }
-        if(!allocationOnly) item { Button({ vm.openNewEntry("Payment", then = add) }) { Text("Record payment") } }
-        item { Section("Apply an advance", expandedInitially=allocationOnly) {
+        item { PageHeading("Apply an advance", "Use existing advance on a bill") }
+        item { Section("Apply an advance", expandedInitially=true) {
             Text("This applies existing cash to a cost. It does not post another payment.")
             Choice("Payment with available advance", source, payments.filter { it.kind == "PAYMENT" && available(it) > 0 }
                 .map { it.id to "${it.date} · ${it.vendorName} · ${Money.format(available(it))} available" }, { source = it; target = ""; targetLabel = ""; expensePage = 0 })
@@ -236,20 +235,6 @@ internal fun PaymentsScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                 }
             }, enabled = !state.saving && loadedExpenses != null) { Text("Apply advance") }
         } }
-        if(!allocationOnly) {
-        item { Title("Scheduled instalments") }
-        items(plans, key = { it.id }) { row -> RecordCard(row.title,
-            "${row.dueDate} · ${if (row.cancelled) "Cancelled" else if (row.outstandingPaise == 0L) "Paid" else if (row.dueDate < date.today.toString()) "Overdue" else "Upcoming"}",
-            Money.format(row.outstandingPaise)) { detail(row.id, "INSTALMENT") } }
-        item { TextButton({ vm.openNewEntry("Plan", then = add) }) { Text("Add one-off plan") } }
-        item { Title("Commitments") }
-        items(agreements, key = { it.id }) { row -> RecordCard(row.title, row.date, Money.format(row.amountPaise)) { detail(row.id, "COMMITMENT") } }
-        item { TextButton({ vm.openNewEntry("Contract", then = add) }) { Text("Add commitment and instalments") } }
-        item { Title("Cash transactions") }
-        items(payments, key = { it.id }) { row -> RecordCard(row.reference.ifBlank { row.kind },
-            "${row.date} · ${row.vendorName} · ${row.kind} · allocated ${Money.format(row.allocatedPaise)}",
-            Money.format(row.amountPaise)) { detail(row.id, row.kind) } }
-        }
     }
 }
 

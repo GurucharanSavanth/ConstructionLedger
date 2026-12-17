@@ -98,7 +98,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     }
     val others = buildList<Pair<String, () -> Unit>> {
         if (overdue.size > 1) add("${overdue.size} payments overdue, ${Money.format(Money.sum(overdue.map { it.outstandingPaise }))} in all" to
-            { activity(ExpenseFilter(status = "OVERDUE")) })
+            { sheet = "overdue" })
         needs.drop(1).forEach { add(it.line to it.open) }
     }
     fun enter(kind: String) = vm.openNewEntry(kind) { navigate("entry-form") }
@@ -162,7 +162,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
         val bills = if (sheet == "settled") remember(project) {
             vm.repository.expenses(project, ExpenseFilter(postedOnly = true), Int.MAX_VALUE) }.readLedger(vm) else null
         val bucket = sheet.removePrefix("bucket:").toIntOrNull()?.let(buckets::getOrNull)
-        val title = when (sheet) { "settled" -> "Settled"; "cash" -> "Cash out"; "free" -> "Paid, not on a bill"; "due" -> "Due in 30 days"
+        val title = when (sheet) { "settled" -> "Settled"; "cash" -> "Cash out"; "free" -> "Paid, not on a bill"; "due" -> "Due in 30 days"; "overdue" -> "Overdue"
             else -> bucket?.let(::bucketTitle).orEmpty() }
         val rows = when (sheet) {
             "settled" -> bills?.filter { it.settledPaise != 0L }?.map { FigureRow(it.id, "EXPENSE", it.date, it.description,
@@ -175,6 +175,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
             "free" -> payments?.mapNotNull { payment -> balances[payment.id]?.takeIf { it != 0L }?.let { free ->
                 FigureRow(payment.id, payment.kind, payment.date, payment.vendorName.ifBlank { "No supplier" }, payment.reference.ifBlank { "Payment" }, free, AmountStyle.CASH_OUT) } }
             "due" -> dueSoon.map { planRow(it, today) }
+            "overdue" -> overdue.map { planRow(it, today) }
             else -> bucket?.plans.orEmpty().map { planRow(it, today) }
         }
         FigureSheet(title, rows, { sheet = "" }, { sheet = ""; detail(it.id, it.type) },
@@ -256,6 +257,8 @@ private fun LineCard(title: String, lines: @Composable ColumnScope.() -> Unit) {
 internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, modifier: Modifier = Modifier, divider: Boolean = true,
     says: String? = null, lead: (@Composable () -> Unit)? = null, open: () -> Unit) {
     val amount = row.amountPaise
+    // Ids can repeat across tables, so only a bill's own line reads a bill's standing.
+    val standing = bill?.takeIf { row.type == "EXPENSE" }
     val late = row.type == "INSTALMENT" && (amount ?: 0L) > 0 && row.date < today.toString()
     val cash = row.type in setOf("PAYMENT", "REFUND", "REVERSAL")
     val kind = when {
@@ -274,7 +277,8 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
         else -> eventLabel(row.type)
     }
     val status = when {
-        bill != null -> billState(bill)
+        standing?.voided == true -> "Deleted"
+        standing != null -> billState(standing)
         row.type == "PAYMENT" && notOnBillPaise != null && notOnBillPaise > 0 ->
             if (notOnBillPaise == amount) "Not on a bill" else "${Money.format(notOnBillPaise)} not on a bill"
         row.type == "INSTALMENT" && amount == 0L -> "Closed"
@@ -284,7 +288,7 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
     // The words beside this mark do not say what the shape says, so TalkBack is told.
     val mark = if (kind == RecordKind.CASH && says == null) "Payment" else null
     LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = lead ?: { RecordMark(kind, description = mark) }, modifier = modifier, status = status,
-        warn = late || bill != null && bill.outstandingPaise > 0,
+        warn = late || standing != null && !standing.voided && standing.outstandingPaise > 0,
         style = when { late -> AmountStyle.LATE; row.type == "INSTALMENT" || row.type == "COMMITMENT" -> AmountStyle.PLANNED
             cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, divider = divider, click = open)
 }

@@ -284,9 +284,8 @@ class ReleaseScreenTest {
             }
             repository.savePayment(PaymentInput(id = "advance", projectId = "default-project", amountPaise = 10_000, date = "2026-01-02"))
         }
-        compose.setContent { MaterialTheme { PaymentsScreen(vm, {}, { _, _ -> }) } }
+        compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Apply an advance", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Apply an advance", substring = true).performScrollTo().performClick()
         compose.onNodeWithContentDescription("Payment with available advance: None").performClick()
         compose.onNode(hasText("2026-01-02", substring = true) and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Loading unpaid expenses").fetchSemanticsNodes().isEmpty() }
@@ -309,9 +308,8 @@ class ReleaseScreenTest {
                     description = "Unpaid bill %03d".format(index), amountPaise = 100, date = "2026-01-01"))
             }
         }
-        compose.setContent { MaterialTheme { PaymentsScreen(vm, {}, { _, _ -> }) } }
+        compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Apply an advance", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Apply an advance", substring = true).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Next expenses") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Next expenses").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Unpaid cost: None").performScrollTo().performClick()

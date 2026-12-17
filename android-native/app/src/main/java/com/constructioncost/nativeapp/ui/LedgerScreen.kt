@@ -96,7 +96,8 @@ internal data class CashLine(val payment: PaymentRow, val paise: Long, val total
 /** Adds the running total from the oldest up, so the newest line carries the total of the whole list. */
 internal fun cashLines(rows: List<Pair<PaymentRow, Long>>): List<CashLine> {
     var total = 0L
-    return rows.asReversed().map { (payment, paise) -> total = Math.addExact(total, paise); CashLine(payment, paise, total) }.asReversed()
+    // Money back goes above that day's payments, so a same-day refund cannot take the total below zero.
+    return rows.sortedWith(compareByDescending<Pair<PaymentRow, Long>> { it.first.date }.thenBy { it.first.kind == "PAYMENT" }).asReversed().map { (payment, paise) -> total = Math.addExact(total, paise); CashLine(payment, paise, total) }.asReversed()
 }
 
 /** Every plan once: what is open by how soon it is due, then what is paid or cancelled, newest first. */
@@ -250,8 +251,8 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
         }
         item(key = "chips") {
             ChipStrip {
-                billChips.forEach { (status, label) -> PickChip(label, asked.status == status) { setFilter(filter.copy(status = status)) } }
                 PickChip("Filters", false, icon = "filter") { sheet = true }
+                billChips.forEach { (status, label) -> PickChip(label, asked.status == status) { setFilter(filter.copy(status = status)) } }
             }
         }
         if (pills.isNotEmpty()) item(key = "pills") {
@@ -298,7 +299,10 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
             }
         }
     }
-    if (sheet) FilterSheet("Filter bills", filter, classes, error, today, setFilter, { sheet = false })
+    // The sheet's search keeps the supplier, material or cost head the list is narrowed to.
+    if (sheet) FilterSheet("Filter bills", filter, classes, error, today, setFilter, { sheet = false }) {
+        LedgerSearchBar("Search supplier, item, category, invoice or room...", "Search bills", filter.query, { setFilter(filter.copy(query = it.take(200))) })
+    }
 }
 
 @Composable
@@ -368,7 +372,8 @@ private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: 
             free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
     }
     LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(payment.reference, where).filter(String::isNotBlank).joinToString(", "), line.paise,
-        lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open)
+        lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open,
+        statusDescription = "Total so far ${Money.format(line.totalPaise)}")
 }
 
 private val planViews = listOf("SCHEDULES" to "Schedules", "CONTRACTS" to "Contracts", "MONTH" to "Month")

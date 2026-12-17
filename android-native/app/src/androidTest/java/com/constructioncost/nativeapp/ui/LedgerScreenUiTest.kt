@@ -117,6 +117,103 @@ class LedgerScreenUiTest {
         compose.onNode(hasText("Old part paid bill") and hasText("${Money.format(7_500)} due")).assertExists()
     }
 
+    @Test fun aTabTapAfterManageSuppliersDoesNotBringSettingsBack() {
+        seed {}
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        tab("Ledger")
+        view("All")
+        await("Nothing recorded yet")
+        tab("Files")
+        await("Project Files")
+        compose.onNodeWithContentDescription("Project settings").performClick()
+        val settings = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
+        compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(settings).performScrollToNode(hasText("Manage suppliers"))
+        compose.onNodeWithText("Manage suppliers").performClick()
+        await("Vendors")
+        tab("Files")
+        await("Project Files")
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    @Test fun aDeletedBillSaysSoOnItsDayInsteadOfUnpaid() {
+        seed {
+            saveExpense(ExpenseInput(id = "gone", projectId = project, description = "Returned tiles", amountPaise = 10_000, date = LocalDate.now().toString()))
+            deleteExpense("gone", expenseRow("gone")!!.revision)
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("Plans")
+        await("Month")
+        compose.onNode(hasText("Month") and hasAnyAncestor(hasTestTag("plans"))).performClick()
+        await("Plan on this day")
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("Returned tiles")) }.isSuccess }
+        compose.waitUntil(15_000) { runCatching { compose.onNode(hasText("Returned tiles") and hasText("Deleted")).assertExists() }.isSuccess }
+        compose.onAllNodesWithText("Unpaid").assertCountEquals(0)
+    }
+
+    @Test fun searchInsideASuppliersBillsKeepsTheSupplier() {
+        seed {
+            saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
+            saveExpense(ExpenseInput(id = "rods", projectId = project, description = "Steel rods", amountPaise = 20_000, date = "2026-01-02", vendorId = "steel"))
+            saveExpense(ExpenseInput(id = "wire", projectId = project, description = "Binding wire", amountPaise = 10_000, date = "2026-01-03", vendorId = "steel"))
+            saveExpense(ExpenseInput(id = "shed", projectId = project, description = "Shed rods", amountPaise = 5_000, date = "2026-01-04"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        val owed = hasText("Sri Balaji Steel") and hasText("2 unpaid bills")
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(owed) }.isSuccess }
+        compose.onNode(owed).performClick()
+        await("Binding wire")
+        compose.onNode(hasText("Filters") and hasClickAction()).performClick()
+        await("Filter bills")
+        compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...").performTextInput("rods")
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Binding wire").fetchSemanticsNodes().isEmpty() }
+        await("Steel rods")
+        compose.onNodeWithContentDescription("Remove filter: Search: rods").assertExists()
+        compose.onNodeWithContentDescription("Remove filter: Sri Balaji Steel").assertExists()
+        compose.onNodeWithText("Shed rods").assertDoesNotExist()
+    }
+
+    @Test fun theOverdueLineOnTodayOpensAListThatAddsUpToIt() {
+        val today = LocalDate.now()
+        seed {
+            saveInstalment(InstalmentInput(id = "first", projectId = project, title = "Mason first stage", amountPaise = 10_000, dueDate = today.minusDays(3).toString()))
+            saveInstalment(InstalmentInput(id = "second", projectId = project, title = "Mason second stage", amountPaise = 25_000, dueDate = today.minusDays(2).toString()))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        compose.onNodeWithText("Also: 2 payments overdue, ${Money.format(35_000)} in all").performClick()
+        val sheet = hasAnyAncestor(hasTestTag("figures"))
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Overdue") and hasText(Money.format(35_000)) and sheet).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Mason first stage") and sheet).assertExists()
+        compose.onNode(hasText("Mason second stage") and sheet).assertExists()
+    }
+
+    @Test fun sevenCostHeadsWithBillsAreAllListedAndEmptyOnesWaitBehindTheButton() {
+        seed {
+            (1..7).forEach {
+                val paise = (8 - it) * 10_000L
+                saveClassification(ClassificationInfo("head-$it", project, "Head $it", "COST_HEAD"))
+                saveExpense(ExpenseInput(id = "bill-$it", projectId = project, description = "Bill for head $it", amountPaise = paise, date = "2026-01-01",
+                    classifications = listOf(ClassificationPart("head-$it", "COST", paise))))
+            }
+            saveClassification(ClassificationInfo("empty", project, "Head without bills", "COST_HEAD"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNodeWithText("Group by").performClick()
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("7 groups")) }.isSuccess }
+        (1..7).forEach { compose.onNodeWithText("Head $it").assertExists() }
+        compose.onNodeWithText("Head without bills").assertDoesNotExist()
+        compose.onNodeWithText("Show 1 cost head with no bills").performScrollTo().performClick()
+        await("8 groups")
+        compose.onNodeWithText("Head without bills").assertExists()
+        compose.onNodeWithText("Head 7").performScrollTo().performClick()
+        await("Bill for head 7")
+        compose.onNodeWithContentDescription("Remove filter: Head 7").assertExists()
+        compose.onNodeWithText("Bill for head 6").assertDoesNotExist()
+    }
+
     @Test fun theCashBookKeepsARunningTotalAndSaysWhereEachPaymentWent() {
         seed {
             saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
@@ -141,6 +238,7 @@ class LedgerScreenUiTest {
         awaitLine("Sri Balaji Steel", "On Steel rods, ${Money.format(3_000_000)} not on a bill", Money.format(5_000_000), Money.format(19_140_000))
         awaitLine("No supplier", "Binding wire, Advance, not on a bill", Money.format(700_000), Money.format(14_140_000))
         awaitLine("Ramesh Cement", "On Foundation cement", Money.format(13_440_000))
+        compose.onNode(hasContentDescription("Total so far ${Money.format(18_140_000)}")).assertExists()
         // The headline is the newest line's total, so the figure is there twice.
         compose.onAllNodesWithText(Money.format(18_140_000)).assertCountEquals(2)
 
