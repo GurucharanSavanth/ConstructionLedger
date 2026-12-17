@@ -48,12 +48,13 @@ import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.InsightRow
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.MonthlyRow
+import com.constructioncost.nativeapp.domain.epochDay
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import kotlin.math.max
 import kotlin.math.min
 
-internal fun cashChartMonths(rows: List<MonthlyRow>): List<MonthlyRow> = rows.sortedBy { it.month }.takeLast(12)
+internal fun cashChartMonths(rows: List<MonthlyRow>): List<MonthlyRow> = rows.sortedBy { YearMonth.parse(it.month) }.takeLast(12)
 
 /** Running recorded cost per calendar month; months without bills stay flat so the slope is honest about time. */
 internal fun cumulativeCost(rows: List<MonthlyRow>): List<Pair<YearMonth, Long>> {
@@ -88,7 +89,7 @@ internal data class DueBucket(val label: String, val plans: List<InstalmentRow>,
 }
 
 /** Plans still waiting for money, soonest first. */
-internal fun openPlans(plans: List<InstalmentRow>): List<InstalmentRow> = plans.filter { !it.cancelled && it.outstandingPaise > 0 }.sortedBy { it.dueDate }
+internal fun openPlans(plans: List<InstalmentRow>): List<InstalmentRow> = plans.filter { !it.cancelled && it.outstandingPaise > 0 }.sortedBy { epochDay(it.dueDate) }
 
 private fun datedPlans(plans: List<InstalmentRow>, today: LocalDate): List<Pair<Long, InstalmentRow>> = openPlans(plans).mapNotNull { plan ->
     runCatching { ChronoUnit.DAYS.between(today, LocalDate.parse(plan.dueDate)) }.getOrNull()?.let { it to plan } }

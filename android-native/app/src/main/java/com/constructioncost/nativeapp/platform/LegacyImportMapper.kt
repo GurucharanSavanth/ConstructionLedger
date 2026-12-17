@@ -238,10 +238,11 @@ class LegacyImportMapper(private val context: Context) {
         return (value as Number).toLong().also { require(it in 0..9007199254740991L) { "Unsafe legacy $key" } }
     }
     private fun positive(row: JSONObject, key: String) = integer(row, key).also { require(it > 0) { "Invalid legacy $key" } }
+    private val yearOutOfRange = Regex("^([+-]|[0-9]{5,}-)")
     private fun date(row: JSONObject, vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
         val text = row.optString(key)
-        // A signed year is outside four digits; refuse it rather than fall through to another date.
-        require(!text.startsWith('+') && !text.startsWith('-')) { "Legacy record has a year outside 0000 to 9999" }
+        // A signed or longer year is outside four digits; refuse it rather than fall through to another date.
+        require(!yearOutOfRange.containsMatchIn(text)) { "Legacy record has a year outside 0000 to 9999" }
         text.takeIf { it.length >= 10 }?.take(10)?.let { runCatching { LocalDate.parse(it).toString() }.getOrNull() }
     } ?: error("Legacy record lacks a valid date")
     private fun timestamp(value: String): Long = runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(0L)

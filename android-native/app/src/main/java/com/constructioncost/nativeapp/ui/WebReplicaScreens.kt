@@ -165,8 +165,8 @@ internal fun activeFilters(filter:ExpenseFilter,className:(String)->String,vendo
 /** Plans read by due date, not entry date. Only for a fully loaded list: a partial one could hide an overdue plan. */
 internal fun planGroups(rows:List<JournalRow>,today:LocalDate):List<Pair<String,List<JournalRow>>> {
     val (open,closed)=rows.partition { (it.event.amountPaise ?: 0L)>0 }
-    val (late,next)=open.sortedBy { it.event.date }.partition { it.event.date<today.toString() }
-    return listOf("Overdue" to late,"Due next" to next,"Closed" to closed.sortedByDescending { it.event.date }).filter { it.second.isNotEmpty() }
+    val (late,next)=open.sortedBy { epochDay(it.event.date) }.partition { epochDay(it.event.date)<today.toEpochDay() }
+    return listOf("Overdue" to late,"Due next" to next,"Closed" to closed.sortedByDescending { epochDay(it.event.date) }).filter { it.second.isNotEmpty() }
 }
 
 /** Groups by the day a record was entered, the journal's own order; a backdated bill stays under the day it was added. */

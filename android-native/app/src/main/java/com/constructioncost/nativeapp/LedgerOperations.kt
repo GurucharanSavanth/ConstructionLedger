@@ -259,7 +259,7 @@ class LedgerOperations(private val app: ConstructionApplication) {
         DocumentPolicy.checkExportDestination(app, uri)
         val summary = repository.summary(project).first()
         val name = repository.projects.first().firstOrNull { it.id == project }?.name ?: "Local project"
-        LedgerExports.pdf(app.contentResolver, uri, summary, name, ::progress)
+        LedgerExports.pdf(app.contentResolver, uri, summary, project, name, ::progress)
         message("PDF report exported")
     }
     fun exportProject(uri: Uri, projectId: String) = run("Creating and verifying Excel project export") {

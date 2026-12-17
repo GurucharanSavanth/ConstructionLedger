@@ -29,4 +29,13 @@ class PreviewChunksTest {
         assertEquals(listOf("x".repeat(4095), "😀y"), chunks)
         assertTrue(chunks.none { it.isNotEmpty() && Character.isHighSurrogate(it.last()) })
     }
+
+    @Test fun theReaderCapNeverKeepsHalfASurrogatePair() {
+        val file = java.io.File.createTempFile("preview", ".txt")
+        try {
+            val kept = "x".repeat(1_048_575)
+            file.writeText(kept + "😀")
+            assertTrue(previewText(file).startsWith(kept + "\n\nPreview limited"))
+        } finally { file.delete() }
+    }
 }

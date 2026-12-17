@@ -49,12 +49,18 @@ class RecordBoundariesTest {
 
             // A row saved before the rule comes back from a restore exactly as it was.
             repository.savePayment(PaymentInput(id = "old", projectId = "house", amountPaise = 100, date = "2026-01-01"))
+            repository.saveInstalment(InstalmentInput(id = "far", projectId = "house", title = "Far plan", amountPaise = 100, dueDate = "2026-01-01"))
             val records = repository.exportRecords()
+            val plans = records.getJSONArray("instalments")
+            (0 until plans.length()).map(plans::getJSONObject).single { it.getString("id") == "far" }.put("dueDate", over)
             val payments = records.getJSONArray("payments")
             (0 until payments.length()).map(payments::getJSONObject).single { it.getString("id") == "old" }.put("date", over)
             repository.replaceRecords(records)
             repository.validateStorage()
             assertEquals(over, repository.payments("house").first().single { it.id == "old" }.date)
+            // The month keeps the whole year, and a plan that far ahead is not overdue.
+            assertEquals(setOf("9999-12", "+10000-01"), repository.monthly("house").first().map { it.month }.toSet())
+            assertEquals(emptyList<String>(), repository.activity("house", settlementStatus = "OVERDUE").first().map { it.id })
             // As text "2026" sorts after "+10000"; as dates it is earlier, so the money cannot come back before it left.
             assertEquals("A refund or reversal can't be dated before the payment",
                 runCatching { repository.reversePayment("old", "Wrong", "2026-12-17") }.exceptionOrNull()?.message)

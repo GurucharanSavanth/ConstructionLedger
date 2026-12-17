@@ -101,17 +101,18 @@ internal data class CashLine(val payment: PaymentRow, val paise: Long, val total
 internal fun cashLines(rows: List<Pair<PaymentRow, Long>>): List<CashLine> {
     var total = 0L
     // Money back goes above that day's payments, so a same-day refund cannot take the total below zero.
-    return rows.sortedWith(compareByDescending<Pair<PaymentRow, Long>> { it.first.date }.thenBy { it.first.kind == "PAYMENT" }).asReversed().map { (payment, paise) -> total = Math.addExact(total, paise); CashLine(payment, paise, total) }.asReversed()
+    val days = rows.associate { it.first.date to epochDay(it.first.date) }
+    return rows.sortedWith(compareByDescending<Pair<PaymentRow, Long>> { days.getValue(it.first.date) }.thenBy { it.first.kind == "PAYMENT" }).asReversed().map { (payment, paise) -> total = Math.addExact(total, paise); CashLine(payment, paise, total) }.asReversed()
 }
 
 /** Every plan once: what is open by how soon it is due, then what is paid or cancelled, newest first. */
 internal fun scheduleGroups(plans: List<InstalmentRow>, today: LocalDate): List<Pair<String, List<InstalmentRow>>> {
     val open = openPlans(plans)
-    val now = today.toString()
-    val soon = today.plusDays(30).toString()
-    return listOf("Overdue" to open.filter { it.dueDate < now }, "Due in 30 days" to open.filter { it.dueDate in now..soon },
-        "Later" to open.filter { it.dueDate > soon },
-        "Closed" to plans.filter { it.cancelled || it.outstandingPaise <= 0 }.sortedByDescending { it.dueDate }).filter { it.second.isNotEmpty() }
+    val now = today.toEpochDay()
+    val soon = today.plusDays(30).toEpochDay()
+    return listOf("Overdue" to open.filter { epochDay(it.dueDate) < now }, "Due in 30 days" to open.filter { epochDay(it.dueDate) in now..soon },
+        "Later" to open.filter { epochDay(it.dueDate) > soon },
+        "Closed" to plans.filter { it.cancelled || it.outstandingPaise <= 0 }.sortedByDescending { epochDay(it.dueDate) }).filter { it.second.isNotEmpty() }
 }
 
 internal fun scheduleNote(plan: InstalmentRow, today: LocalDate, remindersOn: Boolean): String {
@@ -432,7 +433,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                     val closed = plan.cancelled || plan.outstandingPaise <= 0
                     LedgerLine(plan.title, scheduleNote(plan, today, state.reminders), if (closed) plan.amountPaise else plan.outstandingPaise,
                         lead = { DateLead(plan.dueDate) }, modifier = Modifier.cardRow(index == 0, index == rows.lastIndex),
-                        style = when { closed -> AmountStyle.PLAIN; plan.dueDate < today.toString() -> AmountStyle.LATE; else -> AmountStyle.PLANNED },
+                        style = when { closed -> AmountStyle.PLAIN; epochDay(plan.dueDate) < today.toEpochDay() -> AmountStyle.LATE; else -> AmountStyle.PLANNED },
                         divider = index > 0) { detail(plan.id, "INSTALMENT") }
                 }
             }

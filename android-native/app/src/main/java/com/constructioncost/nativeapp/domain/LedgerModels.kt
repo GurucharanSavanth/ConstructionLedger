@@ -9,6 +9,8 @@ fun newId(): String = UUID.randomUUID().toString()
 
 /** A date as typed. Dates are stored and compared as text, which only keeps their order within four-digit years. */
 internal fun typedDate(value: String): LocalDate = LocalDate.parse(value).also { require(it.year in 0..9999) { "Use a year from 0000 to 9999." } }
+/** A stored date as a day number to order by. Text order is wrong outside the years 0000 to 9999, which restored records keep. */
+internal fun epochDay(date: String): Long = LocalDate.parse(date).toEpochDay()
 
 data class ProjectInfo(val id: String, val name: String, val budgetPaise: Long? = null, val revision: Long = 0, val archived: Boolean = false)
 data class ProjectDeletionSummary(val projectId: String, val projectName: String, val recordCount: Long, val attachmentCount: Long, val attachmentBytes: Long)

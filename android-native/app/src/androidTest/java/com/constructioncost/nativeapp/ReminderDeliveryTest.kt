@@ -370,6 +370,27 @@ class ReminderDeliveryTest {
         assertFalse("A promotion brought a dismissed reminder back", "due-06" in posted())
     }
 
+    @Test fun aDismissedReminderPushedIntoTheSummaryStaysAwayWhenItsSlotReturns() = dueSchedules(20) { context, repository, posted ->
+        val manager = context.getSystemService(NotificationManager::class.java)
+        suspend fun awaitPosted(expected: (Set<String>) -> Boolean) = withTimeout(10_000) { while (!expected(posted())) delay(50) }
+        val today = LocalDate.now().toString()
+        ReminderScheduler.notifyDue(context, repository)
+        awaitPosted { it.size == 20 }
+        manager.cancel("due-19", 0)
+        awaitPosted { "due-19" !in it }
+        // Two that sort early take the slots of due-18, which is still showing, and of the dismissed due-19.
+        val early = listOf("due-00a", "due-00b")
+        early.forEach { repository.saveInstalment(InstalmentInput(id = it, projectId = "due-project", title = "Early $it",
+            amountPaise = 5_000, dueDate = today, remind = true)) }
+        ReminderScheduler.notifyDue(context, repository)
+        awaitPosted { ReminderScheduler.OVERFLOW_TAG in it && "due-18" !in it && it.containsAll(early) }
+        early.forEach { repository.savePayment(PaymentInput(projectId = "due-project", amountPaise = 5_000, date = today, instalmentId = it)) }
+        ReminderScheduler.refreshPosted(context, repository)
+        awaitPosted { "due-18" in it }
+        delay(1_000)
+        assertFalse("A returning slot brought a dismissed reminder back", "due-19" in posted())
+    }
+
     @Test fun turningRemindersOffDuringABurstLeavesNothingPosted() = dueSchedules(51) { context, repository, posted ->
         val viewModels = ViewModelStore()
         lateinit var vm: LedgerViewModel

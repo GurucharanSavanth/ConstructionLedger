@@ -160,7 +160,8 @@ object ReminderScheduler {
         }
         val liveIds = notifications.map { it.id }.toSet()
         // Cancel old individual notifications before posting the bounded replacement set.
-        active.filter { it.tag !in liveIds }.forEach { manager.cancel(it.tag, it.id) }
+        // What the app withdraws here was not dismissed, so it may post again when its slot comes back.
+        active.filter { it.tag !in liveIds }.forEach { manager.cancel(it.tag, it.id); delivered.remove(it.tag) }
         for (reminder in notifications) {
             // An active digest already covers promoted members; keep that coverage when a slot opens.
             if (postedOnly && reminder.id !in postedIds && OVERFLOW_TAG !in postedIds) continue
@@ -195,7 +196,9 @@ object ReminderScheduler {
             delivered.put(reminder.id, fingerprint)
             persistDeliveries()
         }
-        delivered.keys().asSequence().toList().filter { it !in liveIds }.forEach(delivered::remove)
+        // A dismissed schedule keeps its history while it is still due, even inside the summary.
+        val keep = ordered.mapTo(HashSet()) { it.id } + liveIds
+        delivered.keys().asSequence().toList().filter { it !in keep }.forEach(delivered::remove)
         persistDeliveries()
     }
 }

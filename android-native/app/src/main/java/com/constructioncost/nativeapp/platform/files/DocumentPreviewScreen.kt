@@ -47,6 +47,8 @@ internal fun previewText(file: File): String = file.reader(Charsets.UTF_8).use {
         if (count < 0) return@use text.toString()
         text.append(buffer, 0, count)
     }
+    // The limit can fall inside a surrogate pair; the whole pair is left out. The read below still finds its second half.
+    if (text.last().isHighSurrogate()) text.setLength(text.length - 1)
     if (reader.read() >= 0) text.append("\n\nPreview limited to the first 1 MiB of text. Export the original to read the complete file.")
     text.toString()
 }

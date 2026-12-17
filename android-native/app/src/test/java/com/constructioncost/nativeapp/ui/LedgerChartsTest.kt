@@ -32,4 +32,10 @@ class LedgerChartsTest {
             cumulativeCost(rows).map { it.first.toString() to it.second })
         assertTrue(cumulativeCost(emptyList()).isEmpty())
     }
+
+    @Test fun fiveDigitYearMonthsComeAfterFourDigitOnes() {
+        val rows = listOf(MonthlyRow("+10000-01", 200, 20), MonthlyRow("9999-12", 100, 10))
+        assertEquals(listOf("9999-12", "+10000-01"), cashChartMonths(rows).map { it.month })
+        assertEquals(listOf("9999-12" to 100L, "+10000-01" to 300L), cumulativeCost(rows).map { it.first.toString() to it.second })
+    }
 }

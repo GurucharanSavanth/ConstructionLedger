@@ -183,7 +183,7 @@ internal fun FittedAmount(paise: Long, size: TextUnit, color: Color = Color.Unsp
 
 /** Whether a [FittedAmount] can stay whole in a width. Where it cannot, side-by-side figures become rows. */
 @Composable
-private fun amountFits(): (Long, Dp) -> Boolean {
+internal fun amountFits(): (Long, Dp) -> Boolean {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val style = LocalTextStyle.current.copy(fontSize = smallestAmount, fontWeight = FontWeight.Bold)

@@ -44,4 +44,14 @@ class SupplierBooksTest {
         val empty = supplierBooks(listOf(line("a", "bill", billed = 500), line("a", "cash", settled = 500), line(null, "cash")))
         assertNull(empty[null])
     }
+
+    @Test fun unnamedMoneyThatNetsToNothingKeepsItsRowAndItsHistory() {
+        val books = supplierBooks(listOf(line(null, "cash", free = 3_000), line(null, "refund", free = -3_000, type = "REFUND")))
+        val row = supplierRows(emptyList(), books).single()
+        assertNull(row.id)
+        assertEquals(0L, row.money.cashPaise)
+        assertEquals(listOf("cash", "refund"), books.getValue(null).lines.map { it.id })
+        // With nothing recorded under no supplier named there is no such row.
+        assertEquals(0, supplierRows(emptyList(), supplierBooks(emptyList())).size)
+    }
 }

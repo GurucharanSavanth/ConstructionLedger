@@ -275,7 +275,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             UNION ALL SELECT p.vendorId,p.kind,p.id,p.date,p.reference,0,0,
                 (CASE p.kind WHEN 'PAYMENT' THEN 1 ELSE -1 END)*(p.amountPaise-COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0)),p.instalmentId IS NOT NULL
                 FROM payments p WHERE p.projectId=?
-        ) GROUP BY vendorId,type,id,date,title,planned ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId))
+        ) GROUP BY vendorId,type,id,date,title,planned
+        HAVING vendorId IS NOT NULL OR SUM(billedPaise)<>0 OR SUM(settledPaise)<>0 OR SUM(freePaise)<>0
+        ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId))
     fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY date DESC,id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),
@@ -365,7 +367,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val prefix = matching?.let { "${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${it.tree}, matchingExpenses AS (SELECT e.id FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${it.clause}) " }.orEmpty()
         val expenseCondition = if(matching==null) "" else " AND (event.type<>'EXPENSE' OR event.id IN (SELECT id FROM matchingExpenses))"
         val statusCondition = when(settlementStatus) {
-            "OVERDUE" -> " AND event.type='INSTALMENT' AND event.date<date('now','localtime') AND event.amountPaise>0 AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND NOT i.cancelled)"
+            "OVERDUE" -> " AND event.type='INSTALMENT' AND event.date NOT LIKE '+%' AND event.date<date('now','localtime') AND event.amountPaise>0 AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND NOT i.cancelled)"
             "SETTLED" -> " AND (event.type='EXPENSE' OR (event.type='INSTALMENT' AND event.amountPaise=0 AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND NOT i.cancelled)))"
             else -> ""
         }
@@ -446,7 +448,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val target = when (type) { "COMMITMENT" -> "commitmentId"; "INSTALMENT" -> "instalmentId"; else -> error("Unknown planned record type") }
         rows("SELECT classificationId FROM planned_classifications WHERE $target=? ORDER BY classificationId", id).map { it.getString("classificationId") }
     }
-    fun monthly(projectId: String): Flow<List<MonthlyRow>> = dao.monthly(query("SELECT month,SUM(recordedPaise) recordedPaise,SUM(paidPaise) paidPaise FROM (SELECT substr(date,1,7) month,amountPaise recordedPaise,0 paidPaise FROM expenses WHERE projectId=? AND NOT voided UNION ALL SELECT substr(date,1,7),0,CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END FROM payments WHERE projectId=?) GROUP BY month ORDER BY month", projectId, projectId))
+    fun monthly(projectId: String): Flow<List<MonthlyRow>> = dao.monthly(query("SELECT month,SUM(recordedPaise) recordedPaise,SUM(paidPaise) paidPaise FROM (SELECT substr(date,1,length(date)-3) month,amountPaise recordedPaise,0 paidPaise FROM expenses WHERE projectId=? AND NOT voided UNION ALL SELECT substr(date,1,length(date)-3),0,CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END FROM payments WHERE projectId=?) GROUP BY month ORDER BY month", projectId, projectId))
     fun monthlyCash(projectId: String): Flow<List<MonthlyRow>> = dao.monthly(query("SELECT * FROM (SELECT substr(date,1,7) AS month,0 AS recordedPaise,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) AS paidPaise FROM payments WHERE projectId=? GROUP BY month ORDER BY month DESC LIMIT 12) ORDER BY month", projectId))
     fun audits(recordId: String, recordType: String, projectId: String): Flow<List<AuditInfo>> {
         require(recordType in setOf("expenses", "payments", "instalments", "commitments", "activity_entries", "attachments", "vendors", "classifications")) { "Unsupported audit owner" }

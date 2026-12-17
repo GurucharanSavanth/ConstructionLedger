@@ -49,6 +49,13 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 
+/** A day's records without cancelled plans. An ID is unique only within its own type, so a bill or payment can share one. */
+internal fun calendarEvents(events: List<ActivityRow>, plans: List<InstalmentRow>): List<ActivityRow> {
+    val cancelled = plans.filter { it.cancelled }.mapTo(HashSet()) { it.id }
+    return events.filter { it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE","COMMITMENT","ATTACHMENT") &&
+        !(it.type == "INSTALMENT" && it.id in cancelled) }
+}
+
 @Composable
 internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (String, String) -> Unit, header: @Composable () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -65,8 +72,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
     val plans = remember(project) {vm.repository.instalments(project)}.readLedger(vm)
     val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
     val events = loadedEvents.orEmpty()
-    val cancelled = plans.orEmpty().filter { it.cancelled }.mapTo(HashSet()) { it.id }
-    val shown = events.take(75).filter { it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE","COMMITMENT","ATTACHMENT") && it.id !in cancelled }
+    val shown = calendarEvents(events.take(75), plans.orEmpty())
     val billIds = shown.filter { it.type == "EXPENSE" }.map { it.id }
     val bills = ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
     if (dayCounts == null || plans == null) {

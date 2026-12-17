@@ -41,7 +41,7 @@ internal data class FigureRow(val id: String, val type: String, val date: String
     val paise: Long, val style: AmountStyle)
 
 internal fun planRow(plan: InstalmentRow, today: LocalDate) = FigureRow(plan.id, "INSTALMENT", plan.dueDate, plan.title, dueLabel(plan.dueDate, today),
-    plan.outstandingPaise, if (plan.dueDate < today.toString()) AmountStyle.LATE else AmountStyle.PLANNED)
+    plan.outstandingPaise, if (epochDay(plan.dueDate) < today.toEpochDay()) AmountStyle.LATE else AmountStyle.PLANNED)
 
 // "to 21 Dec" is one week's peg, and "Due to" would read as "because of".
 internal fun bucketTitle(bucket: DueBucket) = when { bucket.late -> bucket.label; bucket.label.startsWith("to ") -> "Due in the week ${bucket.label}"; else -> "Due ${bucket.label}" }
@@ -77,7 +77,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val unsorted = loadedUnsorted?.recordedPaise
     if (summary == null || plans == null || unsorted == null) return StartupScreen("Loading project finances")
 
-    val overdue = openPlans(plans).filter { it.dueDate < today.toString() }
+    val overdue = openPlans(plans).filter { epochDay(it.dueDate) < today.toEpochDay() }
     val dueSoon = dueWithin(plans, today)
     val buckets = dueBuckets(plans, today)
     val budget = summary.budgetPaise?.takeIf { it > 0 }
@@ -259,7 +259,7 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
     val amount = row.amountPaise
     // Ids can repeat across tables, so only a bill's own line reads a bill's standing.
     val standing = bill?.takeIf { row.type == "EXPENSE" }
-    val late = row.type == "INSTALMENT" && (amount ?: 0L) > 0 && row.date < today.toString()
+    val late = row.type == "INSTALMENT" && (amount ?: 0L) > 0 && epochDay(row.date) < today.toEpochDay()
     val cash = row.type in setOf("PAYMENT", "REFUND", "REVERSAL")
     val kind = when {
         row.type == "EXPENSE" -> RecordKind.BILL

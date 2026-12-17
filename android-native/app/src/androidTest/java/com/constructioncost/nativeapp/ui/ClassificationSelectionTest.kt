@@ -40,9 +40,11 @@ class ClassificationSelectionTest {
             val model = LedgerViewModel(context, repository, SavedStateHandle(mapOf("project" to "default-project", "draft" to draft.json())), preferences.store)
             models.put("model", model)
             var work by mutableStateOf("")
+            var loaded by mutableStateOf(emptyList<String>())
             compose.setContent {
                 val state by model.state.collectAsState()
                 val classes by repository.classifications("default-project").collectAsState(emptyList())
+                SideEffect { loaded = classes.map { it.id } }
                 val stages = classes.filter { it.kind == "STAGE" }
                 Column {
                     ClassificationChoice(model, "default-project", "Related work", stages.firstOrNull { it.name == work }?.id ?: work,
@@ -53,7 +55,7 @@ class ClassificationSelectionTest {
                         choose = { model.field("COST", it) })
                 }
             }
-            compose.waitUntil(10_000) { model.state.value.ready }
+            compose.waitUntil(10_000) { model.state.value.ready && loaded.containsAll(listOf("pool", "foundation")) }
             compose.onNodeWithContentDescription("Related work: None").performClick()
             compose.onNodeWithText("Foundation").performClick()
             compose.waitUntil(10_000) { work == "Foundation" }
@@ -62,7 +64,8 @@ class ClassificationSelectionTest {
             compose.onNodeWithText("Create category…").performClick()
             compose.onNodeWithText("Category name").performTextInput("Pumps")
             compose.onNodeWithText("Create and select").performClick()
-            compose.waitUntil(10_000) { !model.state.value.saving && model.state.value.draft.get("COST").isNotBlank() }
+            compose.waitUntil(10_000) { !model.state.value.saving && (model.state.value.draft.get("COST").isNotBlank() || model.state.value.actionError != null) }
+            assertEquals(null, model.state.value.actionError)
             val created = runBlocking { repository.classifications("default-project").first() }.single { it.id == model.state.value.draft.get("COST") }
             assertEquals("Pumps", created.name)
             assertEquals("COST_SUBHEAD", created.kind)
@@ -89,9 +92,11 @@ class ClassificationSelectionTest {
             val handle = SavedStateHandle(mapOf("project" to "default-project", "draft" to draft.json()))
             var model by mutableStateOf(LedgerViewModel(context, repository, handle, preferences.store))
             models.put("original", model)
+            var loaded by mutableStateOf(emptyList<String>())
             compose.setContent {
                 val state by model.state.collectAsState()
                 val classes by repository.classifications("default-project").collectAsState(emptyList())
+                SideEffect { loaded = classes.map { it.id } }
                 Column {
                     listOf("COST" to "COST_HEAD", "WORK" to "STAGE", "PLACE" to "PLACE").forEach { (dimension, categoryKind) ->
                         ClassificationChoice(model, "default-project", dimension, state.draft.get(dimension),
@@ -100,7 +105,7 @@ class ClassificationSelectionTest {
                     }
                 }
             }
-            compose.waitUntil(10_000) { model.state.value.ready }
+            compose.waitUntil(10_000) { model.state.value.ready && "existing-cost" in loaded }
             val selected = mutableMapOf<String, String>()
             listOf("COST", "WORK", "PLACE").forEach { dimension ->
                 compose.onNodeWithContentDescription("$dimension: None").performClick()
@@ -117,7 +122,8 @@ class ClassificationSelectionTest {
                 }
                 compose.onNodeWithText("Category name").performTextInput("New $dimension")
                 compose.onNodeWithText("Create and select").performClick()
-                compose.waitUntil(10_000) { !model.state.value.saving && model.state.value.draft.get(dimension).isNotBlank() }
+                compose.waitUntil(10_000) { !model.state.value.saving && (model.state.value.draft.get(dimension).isNotBlank() || model.state.value.actionError != null) }
+                assertEquals(null, model.state.value.actionError)
                 selected[dimension] = model.state.value.draft.get(dimension)
                 compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("$dimension: New $dimension").fetchSemanticsNodes().isNotEmpty() }
             }

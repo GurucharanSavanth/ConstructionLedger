@@ -140,4 +140,16 @@ class LedgerScreenTest {
         assertEquals("From date must be before to date.", filterError(ExpenseFilter(fromDate = "2026-02-01", toDate = "2026-01-01")))
         assertEquals("Search must be 200 characters or less.", filterError(ExpenseFilter(query = "x".repeat(201))))
     }
+
+    @Test fun restoredFiveDigitYearsAreOrderedAsDaysNotAsText() {
+        // As text "+10000" sorts before every four-digit year.
+        val plans = listOf(plan("far", "+10000-01-01", 100), plan("late", "2026-02-25", 200), plan("soon", "2026-03-05", 300),
+            plan("far-paid", "+10000-01-01", 400, paid = 400), plan("old-paid", "2026-02-01", 500, paid = 500))
+        assertEquals(listOf("late", "soon", "far"), openPlans(plans).map { it.id })
+        assertEquals(listOf("Overdue" to listOf("late"), "Due in 30 days" to listOf("soon"), "Later" to listOf("far"), "Closed" to listOf("far-paid", "old-paid")),
+            scheduleGroups(plans, today).map { (label, rows) -> label to rows.map { it.id } })
+        val lines = cashLines(listOf(PaymentRow("far", "p", 100, "+10000-01-01") to 100L, cash("now", 200) to 200L))
+        assertEquals(listOf("far", "now"), lines.map { it.payment.id })
+        assertEquals(listOf(300L, 200L), lines.map { it.totalPaise })
+    }
 }

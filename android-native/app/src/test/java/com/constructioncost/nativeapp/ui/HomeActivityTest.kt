@@ -81,4 +81,19 @@ class HomeActivityTest {
         assertEquals(listOf("Entered today", "Entered yesterday"), days.map { it.first })
         assertEquals(listOf(listOf("backdated", "early"), listOf("late")), days.map { (_, entries) -> entries.map { it.event.id } })
     }
+
+    @Test fun aRestoredFiveDigitYearIsNotOverdueInThePlanList() {
+        fun row(id: String, due: String) = JournalRow(ActivityRow(id, "INSTALMENT", id, due, 5))
+        val groups = planGroups(listOf(row("far", "+10000-01-01"), row("next", "2026-03-09"), row("late", "2026-01-05")), today)
+        assertEquals(listOf("Overdue" to listOf("late"), "Due next" to listOf("next", "far")),
+            groups.map { (label, rows) -> label to rows.map { it.event.id } })
+    }
+
+    @Test fun theCalendarHidesACancelledPlanButNotARecordThatSharesItsId() {
+        fun event(id: String, type: String) = ActivityRow(id, type, id, "2026-03-01", 100)
+        val events = listOf(event("shared", "EXPENSE"), event("shared", "PAYMENT"), event("shared", "INSTALMENT"), event("open", "INSTALMENT"))
+        val plans = listOf(plan("shared", "2026-03-01", 100, cancelled = true), plan("open", "2026-03-01", 100))
+        assertEquals(listOf("EXPENSE" to "shared", "PAYMENT" to "shared", "INSTALMENT" to "open"),
+            calendarEvents(events, plans).map { it.type to it.id })
+    }
 }

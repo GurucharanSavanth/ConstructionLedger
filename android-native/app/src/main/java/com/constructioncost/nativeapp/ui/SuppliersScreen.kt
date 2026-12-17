@@ -45,7 +45,12 @@ internal fun supplierBooks(lines: List<SupplierLine>): Map<String?, SupplierBook
         SupplierBook(moneySplit(billed, Math.subtractExact(billed, settled), Math.addExact(settled, Money.sum(own.map { it.freePaise }))), own)
     }
 
-private class SupplierRow(val id: String?, val name: String, val money: MoneySplit)
+internal class SupplierRow(val id: String?, val name: String, val money: MoneySplit)
+
+/** Every supplier, and no supplier named whenever it has records, even ones that net to nothing. */
+internal fun supplierRows(vendors: List<VendorInfo>, books: Map<String?, SupplierBook>): List<SupplierRow> =
+    vendors.map { SupplierRow(it.id, it.name, (books[it.id] ?: emptyBook).money) } +
+        listOfNotNull(books[null]?.let { SupplierRow(null, NO_SUPPLIER, it.money) })
 
 private val supplierSorts = listOf("OWE" to "Owe most", "AHEAD" to "Paid ahead", "NAME" to "Name")
 
@@ -67,13 +72,16 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
     // Kept when the dialog is cancelled, and cleared only once the supplier is saved.
     var name by rememberSaveable(project) { mutableStateOf("") }
     var note by rememberSaveable(project) { mutableStateOf("") }
+    // Chosen before saving, so saving twice is still one supplier.
+    var newSupplier by rememberSaveable(project) { mutableStateOf(newId()) }
     if (vendors == null || lines == null) return StartupScreen("Loading saved records")
+    // The supplier arriving in the list ends the dialog: a save callback is lost when the screen is rebuilt by a rotation.
+    val added = vendors.any { it.id == newSupplier }
+    LaunchedEffect(added) { if (added) { adding = false; name = ""; note = ""; newSupplier = newId() } }
 
     // Every figure comes from the statement lines; the supplier list only says who there is and what they are called.
     val books = remember(lines) { supplierBooks(lines) }
-    val unnamed = books[null]?.money?.takeIf { it.recordedPaise != 0L || it.cashPaise != 0L }
-    val rows = sorted(vendors.map { SupplierRow(it.id, it.name, (books[it.id] ?: emptyBook).money) } +
-        listOfNotNull(unnamed?.let { SupplierRow(null, NO_SUPPLIER, it) }), sort)
+    val rows = sorted(supplierRows(vendors, books), sort)
     val largest = rows.maxOfOrNull { maxOf(it.money.recordedPaise, it.money.cashPaise) } ?: 0L
 
     LazyColumn(Modifier.fillMaxSize().testTag("suppliers"), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -108,9 +116,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
         item(key = "add") { OutlinedButton({ adding = true }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 18.dp)) { Text("Add a supplier") } }
     }
     if (adding) SupplierDialog("New supplier", name, note, { name = it }, { note = it }, state.saving, { adding = false }) {
-        vm.command("Supplier saved", { adding = false; name = ""; note = "" }) {
-            vm.repository.saveVendor(VendorInfo(newId(), project, name.trim(), note))
-        }
+        vm.command("Supplier saved") { vm.repository.saveVendor(VendorInfo(newSupplier, project, name.trim(), note)) }
     }
 }
 
@@ -154,8 +160,8 @@ private fun SupplierDialog(title: String, name: String, note: String, setName: (
     AlertDialog(onDismissRequest = close, title = { Text(title) },
         // Scrolls, so Save stays on screen at large text.
         text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Field("Supplier name", name, setName)
-            Field("Notes", note, setNote, multiline = true)
+            Field("Supplier name", name, setName, enabled = !saving)
+            Field("Notes", note, setNote, multiline = true, enabled = !saving)
         } },
         confirmButton = { TextButton(save, enabled = !saving) { Text("Save supplier") } },
         dismissButton = { TextButton(close) { Text("Cancel") } })
@@ -183,7 +189,11 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
     var name by rememberSaveable(project, supplier) { mutableStateOf("") }
     var note by rememberSaveable(project, supplier) { mutableStateOf("") }
     var paying by rememberSaveable(project, supplier) { mutableStateOf(false) }
+    // Set by Save and cleared by typing. The saved supplier reading like the fields then ends the dialog, rotation or not.
+    var sent by rememberSaveable(project, supplier) { mutableStateOf(false) }
     val vendor = vendors?.firstOrNull { it.id == supplier }
+    val stored = sent && vendor != null && vendor.name == name.trim() && vendor.note == note
+    LaunchedEffect(stored) { if (stored) { editing = false; sent = false } }
     // A restored screen can name a supplier this project does not have.
     val unknown = supplier != null && vendors != null && vendor == null
     LaunchedEffect(unknown) { if (unknown) back() }
@@ -202,7 +212,7 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back) { WebIcon("back", Modifier.semantics { contentDescription = "Back" }, WebColors.ink) }
             Text(vendor?.name ?: NO_SUPPLIER, Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            if (vendor != null) IconButton({ name = vendor.name; note = vendor.note; editing = true }) {
+            if (vendor != null) IconButton({ name = vendor.name; note = vendor.note; sent = false; editing = true }) {
                 WebIcon("edit", Modifier.semantics { contentDescription = "Edit supplier" }, WebColors.ink)
             }
         }
@@ -259,8 +269,10 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
         }
     }
 
-    if (editing && vendor != null) SupplierDialog("Edit supplier", name, note, { name = it }, { note = it }, state.saving, { editing = false }) {
-        vm.command("Supplier saved", { editing = false }) { vm.repository.saveVendor(vendor.copy(name = name.trim(), note = note)) }
+    if (editing && vendor != null) SupplierDialog("Edit supplier", name, note, { name = it; sent = false }, { note = it; sent = false },
+        state.saving, { editing = false }) {
+        sent = true
+        vm.command("Supplier saved") { vm.repository.saveVendor(vendor.copy(name = name.trim(), note = note)) }
     }
     if (paying) {
         val open = remember(project, supplier) {
@@ -284,19 +296,24 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
 private fun StatementRow(title: String, under: String, billedPaise: Long?, paidPaise: Long?, strong: Boolean = false, open: (() -> Unit)? = null) {
     val said = listOfNotNull(title, under.ifBlank { null }, billedPaise?.let { "billed ${Money.format(it)}" },
         paidPaise?.let { "paid ${Money.format(it)}" }).joinToString(", ")
+    val fits = amountFits()
     val modifier = Modifier.fillMaxWidth().then(if (open == null) Modifier else Modifier.clickable(onClick = open))
         .semantics(mergeDescendants = true) { contentDescription = said }.heightIn(min = 48.dp).padding(vertical = 10.dp)
     val words: @Composable () -> Unit = {
         Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = if (strong) FontWeight.Bold else FontWeight.SemiBold)
         if (under.isNotBlank()) Text(under, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
     }
-    if (largeText()) Column(modifier) {
-        words()
-        billedPaise?.let { Text("Billed ${Money.format(it)}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold) }
-        paidPaise?.let { Text("Paid ${Money.format(it)}", color = WebColors.settled, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold) }
-    } else Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.weight(.36f)) { words() }
-        Box(Modifier.weight(.34f), contentAlignment = Alignment.CenterEnd) { billedPaise?.let { FittedAmount(it, 15.sp) } }
-        Box(Modifier.weight(.30f), contentAlignment = Alignment.CenterEnd) { paidPaise?.let { FittedAmount(it, 15.sp, WebColors.settled) } }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val shared = maxWidth - 12.dp // Less the two gaps between the columns.
+        val stacked = largeText() || billedPaise != null && !fits(billedPaise, shared * .34f) || paidPaise != null && !fits(paidPaise, shared * .30f)
+        if (stacked) Column(Modifier.fillMaxWidth()) {
+            words()
+            billedPaise?.let { Text("Billed ${Money.format(it)}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold) }
+            paidPaise?.let { Text("Paid ${Money.format(it)}", color = WebColors.settled, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold) }
+        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.weight(.36f)) { words() }
+            Box(Modifier.weight(.34f), contentAlignment = Alignment.CenterEnd) { billedPaise?.let { FittedAmount(it, 15.sp) } }
+            Box(Modifier.weight(.30f), contentAlignment = Alignment.CenterEnd) { paidPaise?.let { FittedAmount(it, 15.sp, WebColors.settled) } }
+        }
     }
 }

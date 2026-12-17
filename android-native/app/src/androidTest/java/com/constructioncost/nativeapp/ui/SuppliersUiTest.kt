@@ -1,8 +1,10 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -10,7 +12,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,6 +23,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class SuppliersUiTest {
@@ -32,7 +39,7 @@ class SuppliersUiTest {
         newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     /** The bills and cash drawn on the Suppliers and Statement boards. [widthScale] below 1 makes the window wide enough for the rail. */
-    private fun start(fontScale: Float? = null, widthScale: Float = 1f) {
+    private fun start(fontScale: Float? = null, widthScale: Float = 1f, restoring: StateRestorationTester? = null) {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
@@ -45,12 +52,13 @@ class SuppliersUiTest {
                 bill("b5", "Slab shuttering labour", 9_600_000, null)).forEach { repository.saveExpense(it) }
             repository.savePayment(PaymentInput(id = "advance", projectId = project, amountPaise = 5_000_000, date = "2026-12-15", vendorId = "steel", reference = "Method: bank"))
         }
-        compose.setContent {
+        val app: @Composable () -> Unit = {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density * widthScale, fontScale ?: density.fontScale)) {
                 BuildLedgerApp(repository, actions, preferences.preferences.store)
             }
         }
+        if (restoring == null) compose.setContent(app) else restoring.setContent(app)
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -244,5 +252,62 @@ class SuppliersUiTest {
         // A wide window keeps the rail beside the statement.
         compose.onNode(hasText("Suppliers") and hasAnyAncestor(hasTestTag("nav"))).assertIsSelected().performClick()
         await(hasTestTag("suppliers"))
+    }
+
+    /**
+     * Taps Save while another transaction holds the database, rebuilds the screen as a rotation does, then lets the save
+     * finish. [loaded] is something only the reloaded screen shows.
+     */
+    private fun saveAcrossRotation(restoration: StateRestorationTester, loaded: SemanticsMatcher) {
+        val holding = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val export = CoroutineScope(Dispatchers.IO).launch {
+            var first = true
+            repository.forEachExportRow(project) { _, _ -> if (first) { first = false; holding.countDown(); release.await(30, TimeUnit.SECONDS) } }
+        }
+        try {
+            assertTrue(holding.await(10, TimeUnit.SECONDS))
+            compose.onNodeWithText("Save supplier").performClick()
+            compose.onNodeWithText("Supplier name").assertIsNotEnabled()
+            compose.onNodeWithText("Notes").assertIsNotEnabled()
+            restoration.emulateSavedInstanceStateRestore()
+        } finally { release.countDown() }
+        runBlocking { export.join() }
+        await(loaded)
+        compose.waitUntil(15_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun aSaveThatOutlivesARotationClosesItsDialogAndIsNotRepeated() {
+        val restoration = StateRestorationTester(compose)
+        start(restoring = restoration)
+        openSuppliers()
+        addSupplier()
+        compose.onNodeWithText("Supplier name").performTextInput("Zed Tiles")
+        saveAcrossRotation(restoration, hasTestTag("suppliers"))
+        assertEquals(1, runBlocking { repository.vendors(project).first().count { it.name == "Zed Tiles" } })
+        addSupplier()
+        compose.onNodeWithText("Supplier name").assertTextEquals("Supplier name", "")
+        compose.onNodeWithText("Cancel").performClick()
+
+        openStatement("Sri Balaji Steel")
+        compose.onNode(edit).performClick()
+        compose.onNodeWithText("Supplier name").performTextReplacement("Balaji Steels")
+        saveAcrossRotation(restoration, edit)
+        assertEquals("Balaji Steels", runBlocking { repository.vendors(project).first().single { it.id == "steel" }.name })
+    }
+
+    @Test fun anAmountTooWideForItsColumnStacksInsteadOfClipping() {
+        start(widthScale = 1.4f)
+        runBlocking {
+            repository.saveExpense(ExpenseInput(id = "land", projectId = project, description = "Land purchase",
+                amountPaise = 9_000_000_000_000_000, date = "2026-10-16", vendorId = "steel"))
+        }
+        openSuppliers()
+        openStatement("Sri Balaji Steel")
+        scrollTo(hasText("Land purchase"))
+        compose.onNode(hasText("Land purchase") and hasText("Billed ${Money.format(9_000_000_000_000_000)}")).assertExists()
+        // A line whose figure fits keeps its columns.
+        scrollTo(hasText("TMT steel, 6.2 tonnes"))
+        compose.onNode(hasText("TMT steel, 6.2 tonnes") and hasText(Money.format(42_780_050))).assertExists()
     }
 }
