@@ -98,6 +98,7 @@ class SuppliersUiTest {
         compose.onNodeWithContentDescription("Sri Balaji Steel, unpaid ${Money.format(12_780_050)}, billed ${Money.format(42_780_050)}, " +
             "paid ${Money.format(35_000_000)}, ${Money.format(5_000_000)} paid, not on a bill").assertExists()
 
+        scrollTo(hasText("Owe most"))
         compose.onNode(hasText("Owe most") and isSelectable()).assertIsSelected()
         assertTrue(top(row("Sri Balaji Steel")) < top(row("Ramesh Cement Traders")))
         assertTrue(top(row("Ramesh Cement Traders")) < top(row("No supplier named")))
