@@ -292,7 +292,7 @@ internal fun EmptyMoneyPicture() {
         BookEdge("Bills", 0, null)
         if (largeText()) Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             listOf("Bills you have paid", "Still unpaid", "Paid ahead").forEach { slot(it, Modifier.fillMaxWidth().heightIn(min = 48.dp)) }
-        } else Row(Modifier.fillMaxWidth().height(108.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        } else Row(Modifier.fillMaxWidth().heightIn(min = 108.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             slot("Bills you have paid", Modifier.weight(.63f).fillMaxHeight())
             Column(Modifier.weight(.37f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 slot("Still unpaid", Modifier.fillMaxWidth().weight(1f))

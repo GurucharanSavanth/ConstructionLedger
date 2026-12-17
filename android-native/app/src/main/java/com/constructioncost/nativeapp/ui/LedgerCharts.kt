@@ -41,6 +41,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,12 +199,14 @@ internal fun DuePegs(buckets: List<DueBucket>, open: (Int) -> Unit) {
                     .semantics(mergeDescendants = true) { contentDescription = words }, horizontalAlignment = Alignment.CenterHorizontally) {
                     // Heights are proportional to the amount; an empty week keeps a hairline so the timeline stays readable.
                     if (amount > 0) {
-                        Text(compactRupees(amount), Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text(compactRupees(amount), Modifier.semantics { hideFromAccessibility() }, style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, MaterialTheme.typography.labelMedium.fontSize))
                         Box(Modifier.padding(top = 5.dp).width(40.dp).height((72 * (amount.toDouble() / maximum).toFloat()).dp.coerceAtLeast(8.dp)).peg(bucket.late))
                     } else Box(Modifier.width(40.dp).height(3.dp).background(WebColors.track))
                     HorizontalDivider(thickness = 2.dp, color = WebColors.ink)
                     // Always two lines: pegs are bottom-aligned, so an uneven label height would shift their shared baseline.
-                    Text(bucket.label.replaceFirst(" ", "\n"), Modifier.padding(top = 6.dp).clearAndSetSemantics {}, color = ink, minLines = 2, maxLines = 2,
+                    Text(bucket.label.replaceFirst(" ", "\n"), Modifier.padding(top = 6.dp).semantics { hideFromAccessibility() }, color = ink, minLines = 2, maxLines = 2,
+                        softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, MaterialTheme.typography.labelSmall.fontSize),
                         fontWeight = if (bucket.late) FontWeight.Bold else null, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
                 }
             }

@@ -188,7 +188,15 @@ class DashboardTest {
         compose.onNodeWithText(Money.format(31_380_050)).assertIsDisplayed()
         home()
         scrollTo("Cash out")
+        // Settled lists the paid part of each bill: 1,000,000 of the 9,600,000 labour bill is left after the refund.
         compose.onNode(hasText("Settled") and hasText(Money.format(57_190_000))).performClick()
+        awaitFigures("Settled", 57_190_000)
+        compose.onNodeWithTag("figures").performScrollToNode(hasText("Slab shuttering labour"))
+        compose.onNode(hasText("Slab shuttering labour") and hasText("of a ${Money.format(9_600_000)} bill") and
+            hasText(Money.format(1_000_000)) and inFigures).assertExists()
+        screenshot("figure-settled")
+        closeFigures()
+        compose.onNode(hasText("Bills") and hasText(Money.format(88_570_050))).performClick()
         awaitText("Bill settled ${Money.format(57_190_000)}")
         compose.onNodeWithText("Bill cost ${Money.format(88_570_050)}").assertExists()
         home()
@@ -207,8 +215,10 @@ class DashboardTest {
             repository.savePayment(PaymentInput(id = "late-advance", projectId = project, amountPaise = 700_000, date = today, vendorId = "steel", reference = "Advance for binding wire"))
             repository.saveExpense(ExpenseInput(id = "late-bill", projectId = project, description = "Sand, one load", amountPaise = 800_000, date = today))
         }
+        // A batch of site photos after them must not push the entries off the card.
+        runBlocking { repeat(21) { photo("Site $it.jpg", Color.GRAY) } }
         scrollTo("Last entered")
-        awaitNode(hasText("Advance for binding wire") and hasText("Sri Balaji Steel") and hasText("Not on a bill"))
+        awaitNode(hasText("Advance for binding wire") and hasText("Sri Balaji Steel") and hasText("Not on a bill") and hasContentDescription("Payment"))
         awaitNode(hasText("Sand, one load") and hasText("Bill, no supplier") and hasText("Unpaid"))
         compose.onNode(hasText("Sand, one load") and hasText("Unpaid")).assertIsDisplayed()
         screenshot("home-entered")
@@ -250,6 +260,24 @@ class DashboardTest {
         home()
         compose.onNodeWithText("Start with your first bill").assertIsDisplayed()
         assertEquals(0, runBlocking { repository.summary(project).first().billCount })
+    }
+
+    @Test fun aReversedFirstPaymentStillHasItsCashList() {
+        repository = LedgerRepository.inMemory(context)
+        val today = LocalDate.now().toString()
+        runBlocking {
+            repository.ensureDefaultProject()
+            repository.savePayment(PaymentInput(id = "wrong", projectId = project, amountPaise = 100_000, date = today))
+            repository.reversePayment("wrong", "Entered twice", today)
+        }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        awaitNode(hasText("Cash out") and hasText(Money.format(0)) and hasClickAction())
+        compose.onNodeWithText("Start with your first bill").assertDoesNotExist()
+        scrollTo("Cash out")
+        compose.onNode(hasText("Cash out") and hasText(Money.format(0))).performClick()
+        awaitFigures("Cash out", 0)
+        compose.onNode(hasText("Reversal, Entered twice") and hasText(Money.format(-100_000)) and inFigures).assertExists()
     }
 
     @Test fun recordThePaymentOpensAPaymentFilledInForTheOverduePlan() {

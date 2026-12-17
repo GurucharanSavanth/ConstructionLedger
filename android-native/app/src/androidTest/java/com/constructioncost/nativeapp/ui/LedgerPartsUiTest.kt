@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.constructioncost.nativeapp.domain.InstalmentRow
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -94,7 +95,8 @@ class LedgerPartsUiTest {
                 val text = layout.layoutInput.text.text
                 // hasVisualOverflow is also true for a short text in a wide box, so the lines themselves are checked.
                 assertFalse("cut short $at: $text", layout.didOverflowHeight)
-                repeat(layout.lineCount) { assertTrue("cut off $at: $text", layout.getLineRight(it) <= layout.size.width + 1f) }
+                // Width, not right edge: centred lines are placed inside a paragraph wider than the box.
+                repeat(layout.lineCount) { assertTrue("cut off $at: $text", layout.getLineRight(it) - layout.getLineLeft(it) <= layout.size.width + 1f) }
                 Regex("₹[\\d,.]+").findAll(text).forEach {
                     assertEquals("amount broken $at: $text", layout.getLineForOffset(it.range.first), layout.getLineForOffset(it.range.last))
                 }
@@ -138,6 +140,26 @@ class LedgerPartsUiTest {
         val title = compose.onNodeWithText("TMT steel, 6.2 tonnes", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val amount = compose.onNodeWithText("${Money.format(9_600_000L)} due", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue(amount.left >= title.right)
+    }
+
+    @Test fun plannedPegsAndTheEmptyPictureStayWholeOnNarrowPhones() {
+        // Widths left to the pegs on 360dp and 336dp phones, and inside a card on 360dp and 320dp phones.
+        var pegs by mutableStateOf(316.dp)
+        var card by mutableStateOf(296.dp)
+        fun plan(id: String, due: String, paise: Long) = InstalmentRow(id, "p", id, paise, due)
+        // Lakh and crore figures are the longest peg labels, and "21 May" the widest date.
+        val plans = listOf(plan("late", "2026-05-01", 999_000_000L), plan("week", "2026-05-16", 12_500_000_000L), plan("later", "2026-07-01", 1_250_000_000L))
+        show {
+            Column(Modifier.width(pegs)) { DuePegs(dueBuckets(plans, LocalDate.of(2026, 5, 15))) {} }
+            Column(Modifier.width(card)) { EmptyMoneyPicture() }
+        }
+        listOf(316.dp to 296.dp, 292.dp to 256.dp).forEach { (wide, inner) ->
+            listOf(1f, 1.3f).forEach { scale ->
+                compose.runOnIdle { pegs = wide; card = inner; fontScale = scale }
+                compose.waitForIdle()
+                assertNoTextIsCutOrBroken("at $wide and $inner, $scale")
+            }
+        }
     }
 
     @Test fun dateChipsChangeTheDateAndKeepAPickedPastDateInView() {

@@ -583,7 +583,8 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
                 if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
                 if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("payments") },cardPad.fillMaxWidth()) { Text("Planned payments and agreements") } }
                 if(tab !in listOf("cost","hierarchy")) item { WebCard(cardPad) { MonthlyCashChart(monthly) } }
-                else item { WebCard(cardPad) {
+                // Whole-project figures, so they stay off a drilled-in level whose total is smaller.
+                else if(parent==null) item { WebCard(cardPad) {
                     WebTabs(listOf("month" to "By month","total" to "Running total"),trend) { trend=it }
                     if(trend=="month") MonthlyCashChart(monthly)
                     else if(cumulativeCost(monthly).size<2) EmptyPanel("No trend yet","Record bills in two different months to see the running total.")

@@ -56,7 +56,8 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val loadedUnsorted = remember(project) { vm.repository.filteredExpenseSummary(project, ExpenseFilter(status = "UNCLASSIFIED", postedOnly = true)) }.readLedger(vm)
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm).orEmpty()
     val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
-    val journal = remember(project) { vm.repository.journal(project, ExpenseFilter(postedOnly = true), includeAudits = false, limit = 20) }.readLedger(vm)
+    // Files are dropped below, so read far enough back that a batch of photos cannot push out every entry.
+    val journal = remember(project) { vm.repository.journal(project, ExpenseFilter(postedOnly = true), includeAudits = false, limit = 500) }.readLedger(vm)
     // ponytail: loads every payment, as the advance and payment screens do; add a per-payment balance query if it shows in traces.
     val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm)
     val owed = vendors.filter { it.outstandingPaise > 0 }.sortedByDescending { it.outstandingPaise }.take(3)
@@ -79,7 +80,8 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val budget = summary.budgetPaise?.takeIf { it > 0 }
     val over = budget?.let { Math.subtractExact(summary.recordedPaise, it) }?.coerceAtLeast(0) ?: 0L
     val balances = remember(payments) { advanceBalances(payments.orEmpty()) }
-    val untouched = summary.billCount == 0 && summary.paidPaise == 0L && plans.isEmpty()
+    // A reversed payment leaves no net cash, but Cash out must still open its two records.
+    val untouched = summary.billCount == 0 && summary.paidPaise == 0L && plans.isEmpty() && payments.orEmpty().isEmpty()
     val needs = buildList {
         overdue.firstOrNull()?.let { plan ->
             add(Need(dueLabel(plan.dueDate, today), plan.title, plan.outstandingPaise, "Record the payment",
@@ -113,7 +115,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(if (untouched) "Where the money will stand" else "Where the money stands", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
                     if (untouched) EmptyMoneyPicture() else MoneyPicture(moneySplit(summary.recordedPaise, summary.outstandingPaise, summary.paidPaise),
-                        onBills = { activity(ExpenseFilter(status = "BILLS")) }, onSettled = { activity(ExpenseFilter(status = "BILLS")) },
+                        onBills = { activity(ExpenseFilter(status = "BILLS")) }, onSettled = { sheet = "settled" },
                         onUnpaid = { activity(ExpenseFilter(status = "OUTSTANDING")) }, onNotOnBill = { sheet = "free" }, onCash = { sheet = "cash" })
                     if (budget != null) {
                         HorizontalDivider(color = WebColors.line)
@@ -153,10 +155,17 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     }
 
     if (sheet.isNotEmpty()) {
+        // The bill list shows whole bills, so Settled needs its own list of the paid part of each.
+        val bills = if (sheet == "settled") remember(project) {
+            vm.repository.expenses(project, ExpenseFilter(postedOnly = true), Int.MAX_VALUE) }.readLedger(vm) else null
         val bucket = sheet.removePrefix("bucket:").toIntOrNull()?.let(buckets::getOrNull)
-        val title = when (sheet) { "cash" -> "Cash out"; "free" -> "Paid, not on a bill"; "due" -> "Due in 30 days"
-            else -> bucket?.let { if (it.late) it.label else "Due ${it.label}" }.orEmpty() }
+        val title = when (sheet) { "settled" -> "Settled"; "cash" -> "Cash out"; "free" -> "Paid, not on a bill"; "due" -> "Due in 30 days"
+            // "to 21 Dec" is one week's peg, and "Due to" would read as "because of".
+            else -> bucket?.label?.let { when { bucket.late -> it; it.startsWith("to ") -> "Due in the week $it"; else -> "Due $it" } }.orEmpty() }
         val rows = when (sheet) {
+            "settled" -> bills?.filter { it.settledPaise != 0L }?.map { FigureRow(it.id, "EXPENSE", it.date, it.description,
+                listOf(it.vendorName, if (it.outstandingPaise <= 0L) "Paid in full" else "of a ${Money.format(it.amountPaise)} bill")
+                    .filter(String::isNotBlank).joinToString(", "), it.settledPaise, AmountStyle.PLAIN) }
             // Refunds and reversals count against cash, so the list adds up to cash out.
             "cash" -> payments?.map { FigureRow(it.id, it.kind, it.date, it.vendorName.ifBlank { "No supplier" },
                 listOf(eventLabel(it.kind), it.reference).filter(String::isNotBlank).joinToString(", "),
@@ -268,7 +277,9 @@ private fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lon
         row.type == "INSTALMENT" && amount == 0L -> "Closed"
         else -> ""
     }
-    LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = { RecordMark(kind) }, status = status,
+    // The words beside these two marks do not say what the shape says, so TalkBack is told.
+    val says = when (kind) { RecordKind.CASH -> "Payment"; RecordKind.LATE -> "Overdue"; else -> null }
+    LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = { RecordMark(kind, description = says) }, status = status,
         warn = bill != null && bill.outstandingPaise > 0,
         style = when { late -> AmountStyle.LATE; row.type == "INSTALMENT" || row.type == "COMMITMENT" -> AmountStyle.PLANNED
             cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, click = open)
