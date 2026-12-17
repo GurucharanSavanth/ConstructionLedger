@@ -16,9 +16,12 @@ import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.domain.ExpenseFilter
 import com.constructioncost.nativeapp.domain.ExpenseInput
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -123,6 +126,20 @@ class LedgerPerformanceTest {
                 assertEquals(count.toLong(), expenseAuditCount())
                 originals.forEach { (name, hash) -> assertEquals(name, hash, DocumentPolicy.sha256(File(store.root, name))) }
                 measure("save one expense") { repo.saveExpense(ExpenseInput(id = "extra", projectId = "stress", description = "Extra", amountPaise = 100, date = "2026-01-01")) }
+                // Diagnostics, last so they cannot skew the phases above: the database part of the CSV time,
+                // and how long a save waits while a slow destination holds the export's transaction open.
+                measure("export rows only") { repo.forEachExportRow("stress") { _, _ -> } }
+                if (count == 10000) {
+                    val reading = CompletableDeferred<Unit>()
+                    var first = true
+                    // The consumer runs on Room's transaction thread: signal and sleep, never call back into Room.
+                    val slowExport = async { repo.forEachExportRow("stress") { _, _ -> if (first) { first = false; reading.complete(Unit); Thread.sleep(3000) } } }
+                    withTimeout(60_000) {
+                        reading.await()
+                        measure("save during an export stalled for 3 s") { repo.saveExpense(ExpenseInput(projectId = "stress", description = "Saved during export", amountPaise = 100, date = "2026-01-01")) }
+                        slowExport.await()
+                    }
+                }
             }
         } finally { repo.close(); sandbox.deleteRecursively() }
     }
