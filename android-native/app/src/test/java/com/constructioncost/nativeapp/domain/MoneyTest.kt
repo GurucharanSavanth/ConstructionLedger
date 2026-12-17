@@ -33,7 +33,10 @@ class MoneyTest {
         assertEquals(600000L, Settlement.available(1000000, listOf(400000)))
     }
     @Test fun allocationsNeverDrift() {
-        assertEquals(listOf(33L, 33L, 35L), Money.proportional(101, listOf(1, 1, 1)))
+        assertEquals(listOf(33L, 34L, 34L), Money.proportional(101, listOf(1, 1, 1)))
+        assertEquals(listOf(14L, 29L, 57L), Money.proportional(100, listOf(1, 2, 4)))
+        // A one-paise discount on 100 lines of 100 paise used to leave the last line at 199.
+        assertEquals(listOf(99L) + List(99) { 100L }, Money.proportional(9_999, List(100) { 100L }))
         assertEquals(listOf(0L, 101L, 0L), Money.proportional(101, listOf(0, 1, 0)))
         assertEquals(listOf(34L, 34L, 33L), Money.divide(101, 3))
         repeat(50) { assertEquals(31350L, Money.calculate("2.5", Money.input(12540)).totalPaise) }

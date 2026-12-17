@@ -11,8 +11,10 @@ export function proportional(total,weights) {
     if (!weights.length) return [];
     assert(Number.isSafeInteger(total)&&total>=0&&weights.every(w=>Number.isSafeInteger(w)&&w>=0),'Invalid allocation weights');
     const weight=sum(weights); if (!weight) return [total,...weights.slice(1).map(()=>0)];
-    const last=weights.findLastIndex(w=>w>0); let used=0;
-    return weights.map((w,i)=> { if (!w) return 0; if (i===last) return total-used; const amount=Number(BigInt(total)*BigInt(w)/BigInt(weight)); used=add(used,amount); return amount; });
+    // Same split as the apps: round down, then one leftover paisa each to the largest dropped fractions, the later line first on a tie.
+    const whole=BigInt(weight), exact=weights.map(w=>BigInt(total)*BigInt(w)), shares=exact.map(x=>Number(x/whole));
+    exact.map((x,i)=>[x%whole,i]).sort(([a,i],[b,j])=>a===b?j-i:a<b?1:-1).slice(0,total-sum(shares)).forEach(([,i])=>shares[i]++);
+    return shares;
 }
 export function emptyState() { return {schema:1,project:{name:'My House Construction',budget:0,currency:'INR'},bills:[],payments:[],allocations:[],plans:[],contracts:[],entries:[],files:[],audit:[],settings:{lastBackupAt:null,costCatalog:structuredClone(defaultCatalog)},rev:0}; }
 function scaled(value,digits,maxDigits) { const s=String(value??'').trim(); assert(new RegExp(`^\\d{1,${maxDigits}}(\\.\\d{1,${digits}})?$`).test(s),'Invalid calculation input'); const [whole,fraction='']=s.split('.'); return BigInt(whole)*10n**BigInt(digits)+BigInt((fraction+'0'.repeat(digits)).slice(0,digits)); }

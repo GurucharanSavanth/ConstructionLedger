@@ -83,17 +83,15 @@ object Money {
         if (weights.isEmpty()) return emptyList()
         val weight = sum(weights)
         if (weight == 0L) return listOf(total) + List(weights.size - 1) { 0L }
-        var used = 0L
-        val last = weights.indexOfLast { it > 0 }
-        return weights.mapIndexed { index, part ->
-            val value = when {
-                part == 0L -> 0L
-                index == last -> Math.subtractExact(total, used)
-                else -> BigInteger.valueOf(total).multiply(BigInteger.valueOf(part)).divide(BigInteger.valueOf(weight)).longValueExact()
-            }
-            used = Math.addExact(used, value)
-            value
-        }
+        // Every share is rounded down, then the leftover paise go one each to the largest dropped fractions,
+        // the later line first on a tie, so no line is ever a whole paisa from its exact share.
+        val whole = BigInteger.valueOf(weight)
+        val parts = weights.map { BigInteger.valueOf(total).multiply(BigInteger.valueOf(it)).divideAndRemainder(whole) }
+        val shares = parts.mapTo(mutableListOf()) { it[0].longValueExact() }
+        val leftover = Math.subtractExact(total, sum(shares)).toInt()
+        shares.indices.sortedWith(compareByDescending<Int> { parts[it][1] }.thenByDescending { it })
+            .take(leftover).forEach { shares[it] += 1L }
+        return shares
     }
 
     fun divide(total: Long, count: Int): List<Long> {
