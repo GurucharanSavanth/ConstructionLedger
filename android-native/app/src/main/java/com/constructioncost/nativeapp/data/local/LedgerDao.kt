@@ -12,6 +12,7 @@ internal interface LedgerDao {
     @RawQuery(observedEntities = [ClassificationEntity::class]) fun classifications(query: SupportSQLiteQuery): Flow<List<ClassificationInfo>>
     @RawQuery(observedEntities = [ClassificationEntity::class, ClassificationAllocationEntity::class, ExpenseEntity::class]) fun recentClassifications(query: SupportSQLiteQuery): Flow<List<ClassificationInfo>>
     @RawQuery(observedEntities = [VendorEntity::class, ExpenseEntity::class, PaymentAllocationEntity::class, PaymentEntity::class]) fun vendors(query: SupportSQLiteQuery): Flow<List<VendorInfo>>
+    @RawQuery(observedEntities = [ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class]) fun supplierLines(query: SupportSQLiteQuery): Flow<List<SupplierLine>>
     @RawQuery(observedEntities = [CommitmentEntity::class]) fun commitments(query: SupportSQLiteQuery): Flow<List<CommitmentInfo>>
     @RawQuery(observedEntities = [ProjectEntity::class, BudgetEntity::class, ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class, InstalmentEntity::class, CommitmentEntity::class]) fun summary(query: SupportSQLiteQuery): Flow<LedgerSummary>
     @RawQuery(observedEntities = [ExpenseEntity::class, VendorEntity::class, PaymentAllocationEntity::class, PaymentEntity::class, ClassificationAllocationEntity::class, ClassificationEntity::class]) fun expenses(query: SupportSQLiteQuery): Flow<List<ExpenseRow>>

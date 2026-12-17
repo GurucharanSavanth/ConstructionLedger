@@ -159,14 +159,14 @@ internal fun Modifier.dashed(color: Color, corner: Dp, fill: Color = Color.Trans
         Stroke(stroke, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
 }
 
-/** Thin settled/unpaid bar. It only repeats figures written beside it, so it has no words of its own. */
+/** Thin bar of the settled part and the [rest]. It only repeats figures written beside it, so it has no words of its own. */
 @Composable
-internal fun SplitBar(settledPaise: Long, totalPaise: Long, modifier: Modifier = Modifier, height: Dp = 6.dp) {
+internal fun SplitBar(settledPaise: Long, totalPaise: Long, modifier: Modifier = Modifier, height: Dp = 6.dp, rest: Color = WebColors.gaugeUnpaid) {
     if (totalPaise <= 0) return
     val settled = fraction(settledPaise, totalPaise).toFloat()
     Row(modifier.fillMaxWidth().height(height).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         if (settled > 0f) Box(Modifier.weight(settled).fillMaxHeight().background(WebColors.settled))
-        if (settled < 1f) Box(Modifier.weight(1f - settled).fillMaxHeight().background(WebColors.gaugeUnpaid))
+        if (settled < 1f) Box(Modifier.weight(1f - settled).fillMaxHeight().background(rest))
     }
 }
 
@@ -176,7 +176,7 @@ private val smallestAmount = 9.sp
 
 /** An amount that shrinks to stay on one line, so figures never wrap or run together. */
 @Composable
-private fun FittedAmount(paise: Long, size: TextUnit, color: Color = Color.Unspecified) {
+internal fun FittedAmount(paise: Long, size: TextUnit, color: Color = Color.Unspecified) {
     Text(Money.format(paise), color = color, maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
         autoSize = TextAutoSize.StepBased(minFontSize = smallestAmount, maxFontSize = size))
 }
@@ -218,7 +218,8 @@ private fun BookEdge(label: String, paise: Long, click: (() -> Unit)?) {
  */
 @Composable
 internal fun MoneyPicture(split: MoneySplit, modifier: Modifier = Modifier, onBills: (() -> Unit)? = null, onSettled: (() -> Unit)? = null,
-    onUnpaid: (() -> Unit)? = null, onNotOnBill: (() -> Unit)? = null, onCash: (() -> Unit)? = null) {
+    onUnpaid: (() -> Unit)? = null, onNotOnBill: (() -> Unit)? = null, onCash: (() -> Unit)? = null,
+    topLabel: String = "Bills", bottomLabel: String = "Cash out") {
     val settled = split.settledPaise != 0L
     val unpaid = split.unpaidPaise != 0L
     val free = split.notOnBillPaise != 0L
@@ -245,7 +246,7 @@ internal fun MoneyPicture(split: MoneySplit, modifier: Modifier = Modifier, onBi
             (!unpaid || fits(split.unpaidPaise, rightWidth - 20.dp)) && (!free || noteFits())
         fun Modifier.figure(click: (() -> Unit)?) = if (words) opens(click) else this
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            BookEdge("Bills", split.recordedPaise, onBills)
+            BookEdge(topLabel, split.recordedPaise, onBills)
             if (settled || unpaid || free) Row(Modifier.fillMaxWidth().height(if (words) height else 108.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 if (settled) Column(Modifier.weight(if (both) left else 1f).fillMaxHeight()
                     .clip(RoundedCornerShape(16.dp, 4.dp, 4.dp, 16.dp)).background(WebColors.settled).figure(onSettled).padding(horizontal = 14.dp),
@@ -277,7 +278,7 @@ internal fun MoneyPicture(split: MoneySplit, modifier: Modifier = Modifier, onBi
                 if (unpaid) FigureLine(MoneyKind.UNPAID, "Unpaid", split.unpaidPaise, onUnpaid)
                 if (free) FigureLine(MoneyKind.FREE, "Paid, not on a bill", split.notOnBillPaise, onNotOnBill)
             }
-            BookEdge("Cash out", split.cashPaise, onCash)
+            BookEdge(bottomLabel, split.cashPaise, onCash)
         }
     }
 }

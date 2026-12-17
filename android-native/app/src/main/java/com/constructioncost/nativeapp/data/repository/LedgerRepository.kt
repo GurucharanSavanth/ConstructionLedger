@@ -260,6 +260,22 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         "SELECT c.* FROM classifications c JOIN (SELECT a.classificationId id,MAX(e.date) d,COUNT(*) n FROM classification_allocations a JOIN expenses e ON e.id=a.expenseId " +
         "WHERE e.projectId=? AND a.dimension=? AND NOT e.voided GROUP BY a.classificationId) r ON r.id=c.id WHERE NOT c.archived ORDER BY r.d DESC,r.n DESC LIMIT 5", projectId, dimension))
     fun vendors(projectId: String): Flow<List<VendorInfo>> = dao.vendors(query("$PROJECT_SETTLEMENT SELECT v.*,COALESCE((SELECT SUM(e.amountPaise-COALESCE(s.amount,0)) FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE e.vendorId=v.id AND NOT e.voided),0) outstandingPaise FROM vendors v WHERE v.projectId=? ORDER BY v.name", projectId, projectId))
+    /**
+     * Every supplier's statement in one read. A bill goes under its own supplier, and so does the money settled on it,
+     * whoever the payment names. What a payment leaves off bills stays under the payment's supplier.
+     * Refunds and reversals take both away again, so nothing is counted twice and the totals match [summary].
+     * ponytail: loads every line, as Today and Cash load every payment; total in SQL if it shows in traces.
+     */
+    fun supplierLines(projectId: String): Flow<List<SupplierLine>> = dao.supplierLines(query("""
+        SELECT vendorId,type,id,date,title,SUM(billedPaise) billedPaise,SUM(settledPaise) settledPaise,SUM(freePaise) freePaise,planned FROM (
+            SELECT e.vendorId vendorId,'EXPENSE' type,e.id id,e.date date,e.description title,e.amountPaise billedPaise,0 settledPaise,0 freePaise,0 planned
+                FROM expenses e WHERE e.projectId=? AND NOT e.voided
+            UNION ALL SELECT e.vendorId,p.kind,p.id,p.date,p.reference,0,CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END,0,p.instalmentId IS NOT NULL
+                FROM expenses e JOIN payment_allocations a ON a.expenseId=e.id JOIN payments p ON p.id=a.paymentId WHERE e.projectId=?
+            UNION ALL SELECT p.vendorId,p.kind,p.id,p.date,p.reference,0,0,
+                (CASE p.kind WHEN 'PAYMENT' THEN 1 ELSE -1 END)*(p.amountPaise-COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0)),p.instalmentId IS NOT NULL
+                FROM payments p WHERE p.projectId=?
+        ) GROUP BY vendorId,type,id,date,title,planned ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId))
     fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY date DESC,id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),

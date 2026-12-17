@@ -41,15 +41,19 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.FloatingWindow
 import androidx.navigation.NavController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.*
+import androidx.navigation.navArgument
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 
 internal val webDestinations = listOf("home" to "Today", "entry" to "Add Entry", "activity" to "Ledger", "vendors" to "Suppliers", "documents" to "Files")
+/** One supplier's account, opened from Suppliers. Without the argument it is "No supplier named". */
+private const val STATEMENT = "statement?supplier={supplier}"
 
 internal fun NavController.navigateIfGraphReady(route: String, optionsBuilder: NavOptionsBuilder.() -> Unit): Boolean {
     if (currentDestination == null) return false
@@ -76,10 +80,15 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     }
     val projects = state.projects
     val nav = rememberNavController()
-    val route = nav.currentBackStackEntryAsState().value?.destination?.route ?: "home"
+    val current = nav.currentBackStackEntryAsState().value
+    val route = current?.destination?.route ?: "home"
+    // The screen under any dialog. Worked out while composing, so the bars never flash on the way to or from a statement.
+    var screen by rememberSaveable { mutableStateOf("home") }
+    val page = if (current?.destination is FloatingWindow) screen else route
+    if (current != null) SideEffect { screen = page }
     var lastTab by rememberSaveable { mutableStateOf("home") }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
-    val activeTab = when { route in listOf("entry-form","allocate") -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route in webDestinations.map { it.first } -> route; else -> lastTab }
+    val activeTab = when { route in listOf("entry-form","allocate") -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
     var ledger by rememberSaveable(stateSaver = ledgerNavSaver) { mutableStateOf(LedgerNav()) }
     // Not keyed on the project: after process death the project is blank until the ledger loads, and the saved filter has to wait for it.
@@ -88,6 +97,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     fun navigate(target: String, restore: Boolean = false) {
         if (!state.ready || state.recoveryRequired) return
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
+        // On a wide screen the rail stays beside a statement; saving and restoring the tab would only bring it back.
+        if (destination == "vendors" && nav.currentDestination?.route == STATEMENT) { nav.popBackStack(); return }
         // Set on the way in: a destination doing this itself would do it again after recreation.
         if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
         if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
@@ -116,6 +127,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     WebTheme {
         BoxWithConstraints(Modifier.fillMaxSize().background(WebColors.background)) {
             val wide = maxWidth >= 760.dp
+            // A statement draws its own header and has no tab bar.
+            val statement = page == STATEMENT && state.ready && !state.recoveryRequired
             val railWidth = if(maxWidth<1100.dp) 190.dp else 222.dp
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, shape=RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)) {
@@ -134,7 +147,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                 Scaffold(Modifier.weight(1f),containerColor=WebColors.background,
                     snackbarHost={ SnackbarHost(snackbar) },
                     topBar={
-                        Surface(color=WebColors.header) {
+                        if (!statement) Surface(color=WebColors.header) {
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
@@ -153,7 +166,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             }
                         }
                     },
-                    bottomBar={ if(!wide) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
+                    bottomBar={ if(!wide && !statement) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
                         Row(Modifier.fillMaxWidth().testTag("nav").windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                             webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
                             // Adding is the app's main action, so it is a button of its own rather than a fifth equal tab.
@@ -187,7 +200,12 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     LedgerSearch(vm, ledger.forProject(state.projectId).recents, { ledger = ledger.forProject(state.projectId).copy(recents = it) }, ::activity, ::detail)
                                 } } }
                                 dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()}) { ProjectContent { CategoriesScreen(vm) } } }
-                                composable("vendors") { ProjectContent { key(state.projectId) { VendorsScreen(vm,::activity,::detail) } } }
+                                composable("vendors") { ProjectContent { key(state.projectId) {
+                                    SuppliersScreen(vm) { id -> navigate(if (id == null) "statement" else "statement?supplier=${Uri.encode(id)}") }
+                                } } }
+                                composable(STATEMENT, arguments = listOf(navArgument("supplier") { defaultValue = "" })) { entry -> ProjectContent { key(state.projectId) {
+                                    SupplierStatement(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, { nav.navigateUp() }, ::activity, ::detail, ::navigate)
+                                } } }
                                 composable("projects") { ProjectsScreen(vm,actions) }
                                 dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup & Restore",{nav.navigateUp()}) {
                                     BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))

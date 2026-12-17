@@ -97,7 +97,7 @@ class NativeReplicaTest {
         compose.onNodeWithText("Project Files").assertExists()
         screenshot("files")
         tab("Suppliers")
-        await("Vendors")
+        await("Add a supplier")
         openGroups()
         chip("Cost head").assertIsSelected()
         screenshot("groups")

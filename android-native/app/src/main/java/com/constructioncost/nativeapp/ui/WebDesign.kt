@@ -108,6 +108,7 @@ private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
     "chevron" -> R.drawable.ic_chevron_right
     "close" -> R.drawable.ic_close
     "search" -> R.drawable.ic_search
+    "edit" -> R.drawable.ic_edit
     "add" -> R.drawable.ic_add
     "filter", "sort" -> R.drawable.ic_filter_list
     "calendar" -> R.drawable.ic_calendar_month

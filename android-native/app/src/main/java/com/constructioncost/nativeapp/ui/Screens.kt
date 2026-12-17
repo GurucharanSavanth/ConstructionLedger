@@ -284,51 +284,6 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
 }
 
 @Composable
-internal fun VendorsScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Unit, detail: (String, String) -> Unit) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val project = state.projectId
-    val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    var name by rememberSaveable(project) { mutableStateOf("") }
-    var note by rememberSaveable(project) { mutableStateOf("") }
-    var editing by rememberSaveable(project) { mutableStateOf("") }
-    var paymentsFor by rememberSaveable(project) { mutableStateOf("") }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Title("Vendors") }
-        item { Section(if (editing.isBlank()) "Add vendor" else "Edit vendor") {
-            Field("Vendor name", name, { name = it })
-            Field("Notes", note, { note = it }, multiline = true)
-            Button({ vm.command("Vendor saved") {
-                vm.repository.saveVendor(VendorInfo(editing.ifBlank { newId() }, project, name.trim(), note))
-                editing = ""; name = ""; note = ""
-            } }, enabled = !state.saving) { Text("Save vendor") }
-        } }
-        items(vendors, key = { it.id }) { vendor -> RecordCard(vendor.name,
-            "Outstanding ${Money.format(vendor.outstandingPaise)} · ${vendor.note}") { activity(ExpenseFilter(vendorId = vendor.id)) }
-            TextButton({ editing = vendor.id; name = vendor.name; note = vendor.note }) { Text("Edit ${vendor.name}") }
-            val linkedCount = payments.count { it.vendorId == vendor.id }
-            TextButton({ paymentsFor = vendor.id }) { Text("View $linkedCount payments for ${vendor.name}") }
-        }
-    }
-    vendors.firstOrNull { it.id == paymentsFor }?.let { vendor ->
-        AlertDialog(onDismissRequest = { paymentsFor = "" }, title = { Text("Payments for ${vendor.name}") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val linked = payments.filter { it.vendorId == vendor.id }
-                    if (linked.isEmpty()) item { Text("No linked payments.") }
-                    items(linked, key = { it.id }) { payment ->
-                        RecordCard(payment.reference.ifBlank { payment.kind },
-                            "${payment.date} · ${payment.kind}", Money.format(payment.amountPaise)) {
-                            paymentsFor = ""
-                            detail(payment.id, payment.kind)
-                        }
-                    }
-                }
-            }, confirmButton = { TextButton({ paymentsFor = "" }) { Text("Close") } })
-    }
-}
-
-@Composable
 internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
     val context = LocalContext.current.applicationContext
     val state by vm.state.collectAsStateWithLifecycle()

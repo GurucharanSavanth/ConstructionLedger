@@ -21,6 +21,12 @@ data class AuditInfo(val id: String, val recordType: String, val recordId: Strin
 data class ActivityNote(val id: String, val projectId: String, val title: String, val date: String, val note: String, val revision: Long = 0)
 
 data class LedgerSummary(val recordedPaise: Long = 0, val paidPaise: Long = 0, val outstandingPaise: Long = 0, val advancePaise: Long = 0, val upcomingPaise: Long = 0, val budgetPaise: Long? = null, val commitmentPaise: Long = 0, val billCount: Int = 0, val openBillCount: Int = 0)
+/**
+ * One record on a supplier's statement: a bill, or the part of a payment that falls under [vendorId] (null for no supplier named).
+ * [planned] marks money paid against a schedule.
+ */
+data class SupplierLine(val vendorId: String?, val type: String, val id: String, val date: String, val title: String,
+    val billedPaise: Long, val settledPaise: Long, val freePaise: Long, val planned: Boolean)
 data class ExpenseSummary(val count: Int = 0, val recordedPaise: Long = 0, val settledPaise: Long = 0, val outstandingPaise: Long = 0)
 data class ExpenseRow(val id: String, val projectId: String, val description: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val vendorName: String = "", val settledPaise: Long = 0, val outstandingPaise: Long = amountPaise, val note: String = "", val mode: String = "DIRECT_AMOUNT", val revision: Long = 0, val voided: Boolean = false, val invoiceNumber: String = "")
 data class PaymentRow(val id: String, val projectId: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val vendorName: String = "", val reference: String = "", val kind: String = "PAYMENT", val originalPaymentId: String? = null, val allocatedPaise: Long = 0, val instalmentId: String? = null, val note: String = "")

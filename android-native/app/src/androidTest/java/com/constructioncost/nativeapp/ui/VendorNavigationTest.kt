@@ -65,7 +65,7 @@ class VendorNavigationTest {
         compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Manage suppliers"))
         compose.onNodeWithText("Manage suppliers").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Vendors", substring = false).fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodesWithTag("suppliers").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
         }
     }
@@ -156,6 +156,10 @@ class VendorNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSuppliers()
         compose.onNodeWithText("Original supplier", substring = false).performScrollTo().performClick()
+        // The supplier's statement comes first; its Billed edge opens those bills in Ledger.
+        val billed = hasText("Billed") and hasClickAction()
+        compose.waitUntil(5_000) { compose.onAllNodes(billed).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(billed).performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("1 bill").fetchSemanticsNodes().isNotEmpty() ||
                 compose.onAllNodesWithText("No matching bills").fetchSemanticsNodes().isNotEmpty()
@@ -214,21 +218,27 @@ class VendorNavigationTest {
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSuppliers()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Edit Original supplier"))
-        compose.onNodeWithText("Edit Original supplier").performClick()
-        compose.onNodeWithText("▸ Edit vendor").performScrollTo().performClick()
-        compose.onNodeWithText("Vendor name").performTextReplacement("Unsaved supplier")
+        fun addSupplier() {
+            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Add a supplier"))
+            compose.onNodeWithText("Add a supplier").performClick()
+        }
+        // The dialog is modal, so what was typed is left behind by cancelling and moving on.
+        addSupplier()
+        compose.onNodeWithText("Supplier name").performTextInput("Unsaved supplier")
+        compose.onNodeWithText("Notes").performTextInput("Unsaved note")
+        compose.onNodeWithText("Cancel").performClick()
         openProjects()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Other house", substring = false))
         compose.onNodeWithText("Other house", substring = false).performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Other house").fetchSemanticsNodes().size == 2 }
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("▸ Add vendor").assertExists()
-        compose.onNodeWithText("▸ Add vendor").performClick()
-        compose.onNodeWithText("Vendor name").assertTextEquals("Vendor name", "")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Add a supplier").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Original supplier").assertDoesNotExist()
+        addSupplier()
+        compose.onNodeWithText("Supplier name").assertTextEquals("Supplier name", "")
         compose.onNodeWithText("Notes").assertTextEquals("Notes", "")
-        compose.onNodeWithText("Vendor name").performTextReplacement("Other supplier")
-        compose.onNodeWithText("Save vendor").performScrollTo().performClick()
+        compose.onNodeWithText("Supplier name").performTextReplacement("Other supplier")
+        compose.onNodeWithText("Save supplier").performClick()
         compose.waitUntil(5_000) { runBlocking { repository.vendors("other-house").first().size == 1 } }
         assertEquals("Other supplier", runBlocking { repository.vendors("other-house").first().single().name })
         assertEquals("Original supplier", runBlocking { repository.vendors("default-project").first().single().name })

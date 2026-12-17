@@ -130,7 +130,7 @@ class LedgerScreenUiTest {
         compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(settings).performScrollToNode(hasText("Manage suppliers"))
         compose.onNodeWithText("Manage suppliers").performClick()
-        await("Vendors")
+        await("Add a supplier")
         tab("Files")
         await("Project Files")
         compose.onAllNodes(isDialog()).assertCountEquals(0)

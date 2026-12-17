@@ -1,0 +1,8 @@
+<!-- The pencil of the work mark, drawn as a line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:translateX="-10.4" android:translateY="-9.6">
+        <path android:strokeColor="#FF000000" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M14 30l1.2-5L27 13.2l3.8 3.8L19 28.8z" />
+    </group>
+</vector>
