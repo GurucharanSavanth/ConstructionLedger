@@ -47,20 +47,16 @@ class SupplierDrilldownV7Test {
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Explore", substring = false).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Explore by: Cost Heads").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Explore by: Cost Heads").performClick()
-        compose.onNodeWithText("Supplier", substring = false).performScrollTo().performClick()
+        compose.onNode(hasText("Ledger") and hasAnyAncestor(hasTestTag("nav"))).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Group by").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Kind of cost").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Supplier") and isSelectable()).performScrollTo().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unknown supplier").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Unknown supplier", substring = false))
         compose.onAllNodesWithText("Unknown supplier", substring = false).onFirst().performClick()
-        compose.waitUntil(10_000) {
-            compose.onAllNodesWithContentDescription("Search supplier, item, category, invoice or room...")
-                .fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithContentDescription("Filter activities: Bills and purchases").assertExists()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Loading activity") or hasText("Showing", substring = true))
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Showing 1 record").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("1 bill").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Remove filter: No supplier").assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("No supplier invoice", substring = false))
         compose.onNodeWithText("No supplier invoice", substring = false).assertExists()
         compose.onNodeWithText("Known supplier invoice", substring = false).assertDoesNotExist()

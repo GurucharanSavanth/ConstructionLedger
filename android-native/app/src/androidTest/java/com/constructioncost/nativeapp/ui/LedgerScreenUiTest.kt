@@ -1,0 +1,166 @@
+package com.constructioncost.nativeapp.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.domain.*
+import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+import java.time.LocalDate
+
+@RunWith(AndroidJUnit4::class)
+class LedgerScreenUiTest {
+    private val project = "default-project"
+    private lateinit var repository: LedgerRepository
+    @get:Rule(order = 0) val preferences = TestPreferencesRule()
+    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
+        override fun after() { if (::repository.isInitialized) repository.close() }
+    }
+    @get:Rule(order = 2) val compose = createAndroidComposeRule<ComponentActivity>()
+    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
+        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
+
+    private fun seed(records: suspend LedgerRepository.() -> Unit) {
+        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        runBlocking { repository.ensureDefaultProject(); repository.records() }
+    }
+
+    private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
+    private fun view(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).performClick()
+    private fun list() = compose.onNode(hasScrollToNodeAction())
+    private fun start(content: () -> Unit) {
+        content()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+    }
+    private fun openLedger() {
+        tab("Ledger")
+        await("Group by")
+    }
+
+    @Test fun theBillFilterSurvivesARestoreThatStartsBeforeTheProjectIsKnown() {
+        seed {
+            saveExpense(ExpenseInput(id = "paid", projectId = project, description = "Paid cement", amountPaise = 10_000, paidPaise = 10_000, date = "2026-01-02"))
+            saveExpense(ExpenseInput(id = "owed", projectId = project, description = "Owed steel", amountPaise = 20_000, date = "2026-01-03"))
+        }
+        val restoration = StateRestorationTester(compose)
+        start { restoration.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
+        await("still to pay")
+        compose.onNodeWithText("Paid cement").assertDoesNotExist()
+
+        // A kept ViewModel already knows the project, which hides the fault; process death starts a new one.
+        compose.runOnIdle { compose.activity.viewModelStore.clear() }
+        restoration.emulateSavedInstanceStateRestore()
+
+        await("Owed steel")
+        await("still to pay")
+        compose.onNode(hasText("Unpaid") and isSelectable()).assertIsSelected()
+        compose.onNodeWithText("Paid cement").assertDoesNotExist()
+    }
+
+    @Test fun atDoubleTextTheSwitchStacksAndEveryLineKeepsItsTitleAndAmount() {
+        val today = LocalDate.now()
+        seed {
+            saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
+            saveExpense(ExpenseInput(id = "steel-bill", projectId = project, description = "TMT steel, 6.2 tonnes", amountPaise = 42_780_050,
+                date = today.toString(), vendorId = "steel", paidPaise = 30_000_000))
+            saveInstalment(InstalmentInput(id = "plan", projectId = project, title = "Electrician first instalment", amountPaise = 7_500_000, dueDate = today.plusDays(3).toString()))
+        }
+        start {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+            }
+        }
+        tab("Ledger")
+        await("Bills")
+        fun segment(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).getUnclippedBoundsInRoot()
+        assertTrue("The switch did not stack", segment("Cash").top >= segment("Bills").bottom)
+        assertTrue("The switch did not stack", segment("All").top >= segment("Plans").bottom)
+        fun whole(title: String, paise: Long) {
+            compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText(title)) }.isSuccess }
+            compose.onNode(hasText(title) and hasText(Money.format(paise))).assertIsDisplayed()
+            list().performScrollToIndex(0)
+        }
+        whole("TMT steel, 6.2 tonnes", 42_780_050)
+        view("Cash")
+        whole("Sri Balaji Steel", 30_000_000)
+        view("Plans")
+        whole("Electrician first instalment", 7_500_000)
+    }
+
+    @Test fun anOldBillOutsideTheNewest500StillShowsWhatIsDue() {
+        seed {
+            repeat(501) { saveExpense(ExpenseInput(id = "recent-$it", projectId = project, description = "Paid bill $it", amountPaise = 100, paidPaise = 100, date = "2026-01-01")) }
+            // Dated before all of them but entered last, so it heads the list of everything.
+            saveExpense(ExpenseInput(id = "old", projectId = project, description = "Old part paid bill", amountPaise = 10_000, paidPaise = 2_500, date = "2020-01-01"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("All")
+        await("Old part paid bill")
+        await("${Money.format(7_500)} due")
+        compose.onNode(hasText("Old part paid bill") and hasText("${Money.format(7_500)} due")).assertExists()
+    }
+
+    @Test fun theCashBookKeepsARunningTotalAndSaysWhereEachPaymentWent() {
+        seed {
+            saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
+            saveVendor(VendorInfo("ramesh", project, "Ramesh Cement"))
+            saveExpense(ExpenseInput(id = "cement", projectId = project, description = "Foundation cement", amountPaise = 13_440_000, date = "2026-09-15", vendorId = "ramesh"))
+            saveExpense(ExpenseInput(id = "rods", projectId = project, description = "Steel rods", amountPaise = 9_000_000, date = "2026-12-01", vendorId = "steel"))
+            savePayment(PaymentInput(id = "paid", projectId = project, amountPaise = 13_440_000, date = "2026-09-15", vendorId = "ramesh",
+                allocations = listOf(PaymentAllocationInput("cement", 13_440_000))))
+            savePayment(PaymentInput(id = "binding", projectId = project, amountPaise = 700_000, date = "2026-12-10", reference = "Binding wire"))
+            savePayment(PaymentInput(id = "advance", projectId = project, amountPaise = 5_000_000, date = "2026-12-15", vendorId = "steel",
+                allocations = listOf(PaymentAllocationInput("rods", 2_000_000))))
+            refundPayment("advance", 1_000_000, "Returned by Balaji", "2026-12-16")
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("Cash")
+        await("Money paid out, less refunds")
+        fun line(vararg words: String) = compose.onNode(words.drop(1).fold(hasText(words[0])) { found, word -> found and hasText(word) })
+        fun awaitLine(vararg words: String) = compose.waitUntil(15_000) { runCatching { line(*words).assertExists() }.isSuccess }
+        // 13,440,000, then 14,140,000, then 19,140,000, then 18,140,000 after the refund.
+        awaitLine("Sri Balaji Steel", "Returned by Balaji, Refund", Money.format(-1_000_000), Money.format(18_140_000))
+        awaitLine("Sri Balaji Steel", "On Steel rods, ${Money.format(3_000_000)} not on a bill", Money.format(5_000_000), Money.format(19_140_000))
+        awaitLine("No supplier", "Binding wire, Advance, not on a bill", Money.format(700_000), Money.format(14_140_000))
+        awaitLine("Ramesh Cement", "On Foundation cement", Money.format(13_440_000))
+        // The headline is the newest line's total, so the figure is there twice.
+        compose.onAllNodesWithText(Money.format(18_140_000)).assertCountEquals(2)
+
+        compose.onNode(hasText("Not on a bill") and isSelectable()).performClick()
+        await("Paid, not on a bill")
+        compose.onAllNodesWithText(Money.format(3_700_000)).assertCountEquals(2)
+        line("Sri Balaji Steel", Money.format(3_000_000)).assertExists()
+        compose.onAllNodesWithText("Ramesh Cement", substring = true).assertCountEquals(0)
+
+        compose.onNode(hasText("Refunds") and isSelectable()).performClick()
+        await("Refunds and reversals")
+        compose.onAllNodesWithText("Binding wire", substring = true).assertCountEquals(0)
+
+        compose.onNode(hasText("Supplier") and isSelectable()).performScrollTo().performClick()
+        compose.onAllNodesWithText("Ramesh Cement").onLast().performClick()
+        awaitLine("Ramesh Cement", "On Foundation cement", Money.format(13_440_000))
+        compose.onAllNodesWithText("Returned by Balaji", substring = true).assertCountEquals(0)
+
+        list().performScrollToNode(hasText("Apply an advance to a bill"))
+        compose.onNodeWithText("Apply an advance to a bill").performClick()
+        await("Use existing advance on a bill")
+    }
+}

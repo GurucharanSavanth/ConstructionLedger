@@ -104,7 +104,7 @@ class DocumentNavigationTest {
             }
             showSavedDocuments()
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Home", substring = false).performClick()
+            compose.onNode(hasText("Today") and hasAnyAncestor(hasTestTag("nav"))).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Files", substring = false).performClick()
             showSavedDocuments()

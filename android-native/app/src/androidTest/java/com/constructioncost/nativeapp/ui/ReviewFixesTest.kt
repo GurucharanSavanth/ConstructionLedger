@@ -1,16 +1,11 @@
 package com.constructioncost.nativeapp.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.AttachmentInfo
-import com.constructioncost.nativeapp.domain.InsightRow
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -23,20 +18,6 @@ import java.time.ZoneId
 
 class ReviewFixesTest {
     @get:Rule val compose = createComposeRule()
-
-    @Test fun otherGroupsExpandAndOpenTheSelectedGroup() {
-        val rows = (1..7).map { InsightRow("group-$it", "Group $it", "SUPPLIER", (8-it)*100L, 1) }
-        var selected: InsightRow? = null
-        compose.setContent { WebTheme {
-            Column(Modifier.verticalScroll(rememberScrollState())) { InsightDonut(insightComparison(rows)) { selected = it } }
-        } }
-        compose.onNodeWithText("Group 6").assertDoesNotExist()
-        compose.onNodeWithText("Show 2 groups outside the top five").performScrollTo().performClick()
-        compose.onNodeWithText("Group 6").performScrollTo().performClick()
-        compose.runOnIdle { assertEquals("group-6", selected?.id) }
-        compose.onNodeWithText("Hide 2 groups outside the top five").performScrollTo().performClick()
-        compose.onNodeWithText("Group 6").assertDoesNotExist()
-    }
 
     @Test fun compactDateHintMatchesAcceptedTypedFormat() {
         val value = mutableStateOf("")

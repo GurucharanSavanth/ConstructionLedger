@@ -156,7 +156,8 @@ class RecoveryV7UiTest {
 
         compose.setContent { BuildLedgerApp(ledger, actions, preferences) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Backup and restore").performClick()
+        compose.onNodeWithContentDescription("Project settings").performClick()
+        compose.onNodeWithText("Backup and restore").performClick()
         compose.onNodeWithText("Backup & Restore").assertIsDisplayed()
         compose.onNodeWithText("Select backup to restore").performScrollTo().performClick()
         compose.waitUntil(5_000) {

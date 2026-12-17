@@ -8,9 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -24,9 +23,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -36,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +47,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.text.style.TextAlign
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.AttachmentThumbnail
 import kotlinx.coroutines.launch
@@ -71,13 +70,12 @@ internal fun dueLabel(due:String,today:LocalDate):String {
 internal fun shortDate(iso:String):String = runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(iso)
 
 @Composable
-private fun DateTile(iso:String,late:Boolean=false) {
+private fun DateTile(iso:String) {
     val day=runCatching { LocalDate.parse(iso) }.getOrNull()
-    val ink=if(late) WebColors.alertText else WebColors.ink
-    Column(Modifier.sizeIn(minWidth=50.dp,minHeight=52.dp).background(if(late) WebColors.alert else WebColors.blueSoft,RoundedCornerShape(18.dp)).padding(6.dp),
+    Column(Modifier.sizeIn(minWidth=50.dp,minHeight=52.dp).background(WebColors.blueSoft,RoundedCornerShape(18.dp)).padding(6.dp),
         verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
-        Text(day?.dayOfMonth?.toString() ?: "–",color=ink,fontSize=18.sp,lineHeight=20.sp,fontWeight=FontWeight.Bold)
-        Text(day?.format(DateTimeFormatter.ofPattern("MMM")).orEmpty(),color=ink,fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.SemiBold)
+        Text(day?.dayOfMonth?.toString() ?: "–",fontSize=18.sp,lineHeight=20.sp,fontWeight=FontWeight.Bold)
+        Text(day?.format(DateTimeFormatter.ofPattern("MMM")).orEmpty(),fontSize=12.sp,lineHeight=15.sp,fontWeight=FontWeight.SemiBold)
     }
 }
 
@@ -88,22 +86,17 @@ internal fun Eyebrow(label:String) { Text(label,color=WebColors.muted,style=Mate
 @Composable
 internal fun CostBar(label:String,amount:Long,total:Long,click:()->Unit) {
     val fraction=if(total>0) (amount.toDouble()/total).toFloat().coerceIn(0f,1f) else 0f
+    val share:@Composable ()->Unit={ if(total>0) Text("${insightSharePercent(amount,total)}%",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium) }
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(WebColors.soft).clickable(onClick=click)) {
         Box(Modifier.matchParentSize()) { Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(WebColors.mint,RoundedCornerShape(18.dp))) }
-        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+        if(largeText()) Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            Text(label,style=MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(10.dp),itemVerticalAlignment=Alignment.CenterVertically) { Text(Money.format(amount),style=MaterialTheme.typography.titleMedium); share() }
+        } else Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
             Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-            if(total>0) Text("${insightSharePercent(amount,total)}%",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            share()
             Text(Money.format(amount),style=MaterialTheme.typography.titleMedium)
         }
-    }
-}
-
-@Composable
-private fun ShareBar(amount:Long,total:Long,height:androidx.compose.ui.unit.Dp) {
-    val fraction=if(total>0) (amount.toDouble()/total).toFloat().coerceIn(0f,1f) else 0f
-    Row(Modifier.fillMaxWidth().height(height).clip(CircleShape).background(Color.White),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
-        if(fraction>0f) Box(Modifier.weight(fraction).fillMaxHeight().background(WebColors.chart[0]))
-        if(fraction<1f) Box(Modifier.weight(1f-fraction).fillMaxHeight().background(WebColors.chart[1]))
     }
 }
 
@@ -124,8 +117,9 @@ private fun highlighted(text:String,query:String):AnnotatedString = buildAnnotat
 /** Where a bill stands, from its own settlement: paid, part paid or untouched. */
 internal fun billState(bill:ExpenseRow)=when { bill.outstandingPaise<=0L -> "Paid"; bill.settledPaise>0 -> "${Money.format(bill.outstandingPaise)} due"; else -> "Unpaid" }
 
+/** A search result or a change-log line. */
 @Composable
-private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String="",photo:AttachmentInfo?=null,files:AttachmentStore?=null,bill:ExpenseRow?=null,today:LocalDate?=null,click:()->Unit) {
+private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String="",click:()->Unit) {
     if(row.type=="AUDIT") {
         Row(modifier.fillMaxWidth().clickable(onClick=click).heightIn(min=52.dp).padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
             WebIcon("time",Modifier.size(20.dp),WebColors.muted)
@@ -134,40 +128,29 @@ private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String
         }
         return
     }
-    val late=today!=null && row.type=="INSTALMENT" && (row.amountPaise ?: 0L)>0 && row.date<today.toString()
     Row(modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-        when {
-            // Decorative here: the row title already reads out the file name.
-            photo!=null && files!=null -> Box(Modifier.size(52.dp).clip(RoundedCornerShape(18.dp)).background(WebColors.blueSoft),contentAlignment=Alignment.Center) {
-                AttachmentThumbnail(photo,files,52.dp,description=null) { WebIcon("documents") } }
-            row.type in setOf("ATTACHMENT","NOTE") -> Box(Modifier.size(52.dp).background(WebColors.blueSoft,RoundedCornerShape(18.dp)),contentAlignment=Alignment.Center) { WebIcon(if(row.type=="NOTE") "labour" else "documents",Modifier.size(24.dp)) }
-            else -> DateTile(row.date,late)
-        }
+        if(row.type in setOf("ATTACHMENT","NOTE")) Box(Modifier.size(52.dp).background(WebColors.blueSoft,RoundedCornerShape(18.dp)),contentAlignment=Alignment.Center) { WebIcon(if(row.type=="NOTE") "labour" else "documents",Modifier.size(24.dp)) }
+        else DateTile(row.date)
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Text(highlighted(if(row.title==row.type) eventLabel(row.type) else row.title,highlight),style=MaterialTheme.typography.titleMedium)
             Text(highlighted(listOf(eventLabel(row.type),row.party).filter { it.isNotBlank() }.joinToString(" · "),highlight),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-            // Only a part-paid bill gets a bar: it shows how far along the settlement is.
-            if(bill!=null && bill.settledPaise>0 && bill.outstandingPaise>0) Box(Modifier.padding(top=4.dp,end=8.dp)) { ShareBar(bill.settledPaise,bill.amountPaise,6.dp) }
         }
-        Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(2.dp)) {
-            row.amountPaise?.let { Text(Money.format(it),style=MaterialTheme.typography.titleMedium) }
-            val note=when { bill!=null -> billState(bill); row.type=="INSTALMENT" && row.amountPaise==0L -> "Closed"; row.type=="INSTALMENT" && today!=null -> dueLabel(row.date,today); else -> null }
-            note?.let { Text(it,color=if(late || bill!=null && bill.outstandingPaise>0) WebColors.alertText else WebColors.muted,style=MaterialTheme.typography.bodyMedium) }
-        }
+        row.amountPaise?.let { Text(Money.format(it),style=MaterialTheme.typography.titleMedium) }
     }
 }
 
 internal fun eventLabel(type:String)=when(type){"EXPENSE"->"Bill";"PAYMENT"->"Payment";"INSTALMENT"->"Planned";"COMMITMENT"->"Contract";"NOTE"->"Work log";"ATTACHMENT"->"File added";"AUDIT"->"Change log";else->type.lowercase().replaceFirstChar { it.uppercase() }}
 
 // Key, chip text, full name read out by TalkBack.
-private val activityTabs = listOf("ALL" to "All","UNPAID" to "Unpaid","INSTALMENT" to "Planned","PAYMENT" to "Paid")
-private val activityTypes = listOf(Triple("ALL","All","All activity"),Triple("UNPAID","Unpaid","Unpaid bills"),Triple("EXPENSE","Bills","Bills and purchases"),Triple("PAYMENT","Payments","Payments"),Triple("INSTALMENT","Plans","Planned payments"),
-    Triple("COMMITMENT","Contracts","Contracts"),Triple("NOTE","Work log","Work log"),Triple("ATTACHMENT","Documents","Files"),Triple("AUDIT","Changes","Change logs"))
+private val activityTypes = listOf(Triple("ALL","All","All activity"),Triple("EXPENSE","Bills","Bills and purchases"),Triple("PAYMENT","Payments","Payments"),Triple("INSTALMENT","Plans","Planned payments"),
+    Triple("COMMITMENT","Contracts","Contracts"),Triple("NOTE","Work log","Work log"),Triple("ATTACHMENT","Files","Files"),Triple("AUDIT","Changes","Change logs"))
+// The types the chips above the list stand for; any other one is shown as a removable filter.
+private val journalChips = listOf("ALL" to "Everything","NOTE" to "Work log","ATTACHMENT" to "Files","AUDIT" to "Changes")
 private val activityStatuses = listOf("ALL" to "Any status","OUTSTANDING" to "Unpaid bills","UNCLASSIFIED" to "Unclassified bills","OVERDUE" to "Overdue planned payments","SETTLED" to "Settled bills / plans")
 
 /** Every criterion narrowing the list, paired with the filter that remains once it is removed. */
 internal fun activeFilters(filter:ExpenseFilter,className:(String)->String,vendorName:(String)->String):List<Pair<String,ExpenseFilter>> = buildList {
-    // These three are already shown by the selected tab or type.
+    // These three are already shown by the selected view, chip or type.
     if(filter.status !in setOf("ALL","PAYMENT","BILLS","OUTSTANDING")) add((activityStatuses.toMap()[filter.status] ?: when(filter.status) {
         "UNCLASSIFIED_WORK"->"No work stage"; "UNCLASSIFIED_PLACE"->"No location"; else->filter.status.lowercase().replace('_',' ').replaceFirstChar { it.uppercase() } }) to filter.copy(status="ALL"))
     filter.classificationId?.let { add(className(it)+(if(filter.directClassification) " (direct only)" else "") to filter.copy(classificationId=null,directClassification=false)) }
@@ -189,11 +172,13 @@ internal fun planGroups(rows:List<JournalRow>,today:LocalDate):List<Pair<String,
 /** Groups by the day a record was entered, the journal's own order; a backdated bill stays under the day it was added. */
 internal fun journalDays(rows:List<JournalRow>,date:LedgerDate):List<Pair<String,List<JournalRow>>> =
     rows.groupBy { Instant.ofEpochMilli(it.event.recordedAt).atZone(date.zone).toLocalDate() }.map { (day,entries) ->
-        (when(day) { date.today->"Added today"; date.today.minusDays(1)->"Added yesterday"; else->"Added ${shortDate(day.toString())}" }) to entries
+        (when(day) { date.today->"Entered today"; date.today.minusDays(1)->"Entered yesterday"
+            else->"Entered ${day.format(DateTimeFormatter.ofPattern(if(day.year==date.today.year) "d MMMM" else "d MMMM yyyy"))}" }) to entries
     }
 
+/** Everything recorded, in the order it was entered. */
 @Composable
-internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(ExpenseFilter)->Unit,detail:(String,String)->Unit,actions:UiActions) {
+internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(ExpenseFilter)->Unit,detail:(String,String)->Unit,actions:UiActions,header:@Composable ()->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project=state.projectId
     var type by rememberSaveable(project) { mutableStateOf("ALL") }
@@ -202,14 +187,9 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
     var query by remember(project) { mutableStateOf(filter.query) }
     LaunchedEffect(filter.query) { if (filter.query.isNotEmpty()) delay(250); if (filter.query.length<=200) query=filter.query }
     val expenseFilter=filter.copy(query=query,status=if(filter.status=="SETTLED") "PAID" else if(filter.status in eventStatuses) "ALL" else filter.status,postedOnly=true)
-    val error=when {
-        filter.query.length>200 -> "Search must be 200 characters or less."
-        filter.fromDate.isNotBlank() && runCatching { LocalDate.parse(filter.fromDate) }.isFailure -> "Enter a valid from date."
-        filter.toDate.isNotBlank() && runCatching { LocalDate.parse(filter.toDate) }.isFailure -> "Enter a valid to date."
-        filter.fromDate.isNotBlank() && filter.toDate.isNotBlank() && filter.fromDate>filter.toDate -> "From date must be before to date."
-        else -> null
-    }
-    val classes = remember(project) { vm.repository.classifications(project).catch { vm.storageFailure(it) } }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val error=filterError(filter)
+    val classes = remember(project) { vm.repository.classifications(project).catch { vm.storageFailure(it) } }.readLedger(vm)
+        ?: return LedgerLoading(header)
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm).orEmpty()
     val photos = remember(project) { vm.repository.photos(project) }.readLedger(vm).orEmpty()
     val photosById = remember(photos) { photos.associateBy { it.id } }
@@ -217,10 +197,6 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
     val files = remember(context, vm.repository) { AttachmentStore(context, vm.repository) }
     val billOnly=filter.status !in setOf("ALL","PAYMENT","OVERDUE","SETTLED") || filter.classificationId!=null || filter.vendorId!=null || filter.missingVendor || filter.materialName!=null || filter.costNature!=null
     val selectedType=if(filter.status=="PAYMENT") "PAYMENT" else if(filter.status=="OVERDUE") "INSTALMENT" else if(billOnly) "EXPENSE" else type
-    val showTotals=selectedType in setOf("ALL","EXPENSE")
-    val totals by key(project,expenseFilter,error,showTotals) {
-        remember(project,expenseFilter,error,showTotals) { if(error==null && showTotals) vm.repository.filteredExpenseSummary(project,expenseFilter).catch { vm.storageFailure(it) } else flowOf(null) }.collectAsStateWithLifecycle<ExpenseSummary?>(null)
-    }
     val date = rememberLedgerDate()
     val firstPage = remember(project, expenseFilter, filter.status, error, selectedType, date) {
         if (error == null) vm.repository.journal(project, expenseFilter, selectedType,
@@ -240,122 +216,123 @@ internal fun WebActivityScreen(vm:LedgerViewModel,filter:ExpenseFilter,setFilter
     val journalRows = (previousPages + page.orEmpty().take(75)).distinctBy { it.event.type to it.event.id }
     val complete = page != null && page.size <= 75
     val days = remember(journalRows, date, selectedType, complete) { if (selectedType == "INSTALMENT" && complete) planGroups(journalRows, date.today) else journalDays(journalRows, date) }
-    // ponytail: settlement for the 500 newest matching bills; older rows simply show their amount without a state.
-    val bills = remember(project, expenseFilter, error, showTotals) { if (error == null && showTotals) vm.repository.expenses(project, expenseFilter, 500) else flowOf(emptyList()) }.readLedger(vm).orEmpty()
-    val billsById = remember(bills) { bills.associateBy { it.id } }
-    val tab = if(filter.status=="OUTSTANDING") "UNPAID" else selectedType.takeIf { it in setOf("ALL","INSTALMENT","PAYMENT") }.orEmpty()
+    // Only the bills listed are asked where they stand, so an old bill shows its due amount too.
+    val billIds = journalRows.filter { it.event.type=="EXPENSE" }.map { it.event.id }
+    val bills = ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
     fun choose(key:String) {
-        type=if(key=="UNPAID") "EXPENSE" else key
+        type=key
         // Supplier, category and similar criteria only describe bills, so leaving bills has to drop them.
-        setFilter(when(key) { "UNPAID" -> filter.copy(status="OUTSTANDING"); "EXPENSE" -> filter.copy(status="ALL"); else -> ExpenseFilter(query=filter.query,fromDate=filter.fromDate,toDate=filter.toDate,sort=filter.sort) })
+        setFilter(if(key=="EXPENSE") filter.copy(status="ALL") else ExpenseFilter(query=filter.query,fromDate=filter.fromDate,toDate=filter.toDate,sort=filter.sort))
     }
     var selectedAudit by remember { mutableStateOf<AuditInfo?>(null) }
-    val filters=activeFilters(filter,{ id -> classes.firstOrNull { it.id==id }?.name ?: "Cost head" },{ id -> vendors.firstOrNull { it.id==id }?.name ?: "Supplier" })
-    val active=filters.size+if(tab.isEmpty()) 1 else 0
-    Column(Modifier.fillMaxSize()) {
-        // Outside the list: a sticky header would cover the row that focus or a screen reader scrolls to.
-        Row(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,top=6.dp,bottom=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it)) }) }
+    val filters=buildList {
+        if(filter.query.isNotBlank()) add("Search: ${filter.query}" to filter.copy(query=""))
+        // Bills shows Unpaid with a chip; here it needs a filter of its own.
+        if(filter.status=="OUTSTANDING") add("Unpaid bills" to filter.copy(status="ALL"))
+        addAll(activeFilters(filter,{ id -> classes.firstOrNull { it.id==id }?.name ?: "Cost head" },{ id -> vendors.firstOrNull { it.id==id }?.name ?: "Supplier" }))
+    }
+    val extraType=activityTypes.firstOrNull { it.first==selectedType }?.takeIf { shown -> journalChips.none { it.first==shown.first } }
+    val active=filters.size+if(extraType!=null) 1 else 0
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp)) {
+        item(key="books") { header() }
+        item(key="chips") { ChipStrip {
+            journalChips.forEach { (key,label) -> PickChip(label,selectedType==key) { choose(key) } }
             BadgedBox({ if(active>0) Badge(containerColor=WebColors.alertInk,contentColor=Color.White) { Text("$active") } }) {
-                Surface(onClick={ showFilters=true },modifier=Modifier.size(56.dp).semantics { contentDescription=if(active==0) "Filters" else "Filters, $active active" },
+                Surface(onClick={ showFilters=true },modifier=Modifier.size(48.dp).semantics { contentDescription=if(active==0) "Filters" else "Filters, $active active" },
                     shape=CircleShape,color=if(active==0) Color.White else WebColors.mint) {
                     Box(contentAlignment=Alignment.Center) { WebIcon("filter") }
                 }
             }
-        }
-        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=24.dp)) {
-            item(key="types") { WebTabs(activityTabs,tab,Modifier.padding(horizontal=14.dp),{ key -> if(key==tab) "Filter activities: ${activityTypes.first { it.first==key }.third}" else null }) { choose(it) } }
-            if(active>0) item(key="active") { FlowRow(Modifier.fillMaxWidth().padding(start=14.dp,end=14.dp,top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                if(tab.isEmpty()) activityTypes.first { it.first==selectedType }.let { (_,label,full) -> FilterPill(label,"Filter activities: $full") { choose("ALL") } }
-                filters.forEach { (label,without) -> FilterPill(label,"Remove filter: $label") { setFilter(without) } }
-                TextButton({ setFilter(ExpenseFilter());type="ALL" }) { Text("Clear filters") }
-            } }
-            error?.let { item(key="error") { Text(it,Modifier.padding(horizontal=16.dp,vertical=8.dp),color=MaterialTheme.colorScheme.error) } }
-            item(key="summary") { Column(Modifier.fillMaxWidth().padding(start=24.dp,end=12.dp,top=16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                val verifiedTotals = totals.takeIf { error==null && showTotals }
-                val headline = when {
-                    tab=="UNPAID" -> verifiedTotals?.let { it.outstandingPaise to "still to pay" }
-                    tab in setOf("INSTALMENT","PAYMENT") && complete && journalRows.isNotEmpty() -> Money.sum(journalRows.mapNotNull { it.event.amountPaise }) to if(tab=="PAYMENT") "paid, before refunds" else "planned and unpaid"
-                    else -> null
-                }
-                headline?.let { (amount,note) -> FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),itemVerticalAlignment=Alignment.Bottom) {
-                    Text(Money.format(amount),style=MaterialTheme.typography.headlineSmall)
-                    Text(note,Modifier.padding(bottom=4.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
-                } }
-                if(verifiedTotals!=null && verifiedTotals.recordedPaise>0) Box(Modifier.padding(end=12.dp)) { ShareBar(verifiedTotals.settledPaise,verifiedTotals.recordedPaise,12.dp) }
-                if(showTotals) {
-                    if (verifiedTotals != null) FlowRow(horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                        Text("Bill cost ${Money.format(verifiedTotals.recordedPaise)}",style=MaterialTheme.typography.titleSmall)
-                        Text("Bill settled ${Money.format(verifiedTotals.settledPaise)}",style=MaterialTheme.typography.titleSmall)
-                        Text("Bill unpaid ${Money.format(verifiedTotals.outstandingPaise)}",color=WebColors.alertText,style=MaterialTheme.typography.titleSmall)
-                    } else if (error == null) Text("Loading bill totals", color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-                }
-                Row(verticalAlignment=Alignment.CenterVertically) {
-                    Text(if (loading) "Loading activity" else "Showing ${journalRows.size} ${if (journalRows.size == 1) "record" else "records"}",Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-                    TextButton({ actions.exportCsv(project) }) { Text("Export all CSV") }
-                }
-            } }
-            if(!loading && journalRows.isEmpty()) item(key="empty") { EmptyPanel("No matching activity","Try different dates or a different filter.") }
-            days.forEach { (label,entries) ->
-                item(key="day-$label") { Text(label,Modifier.padding(start=24.dp,end=24.dp,top=12.dp,bottom=8.dp).semantics { heading() },color=if(label=="Overdue") WebColors.alertText else WebColors.muted,style=MaterialTheme.typography.titleSmall) }
-                items(entries,key={ "${it.event.type}-${it.event.id}" }) { entry ->
-                    val row=entry.event
-                    val top=if(entry===entries.first()) 28.dp else 0.dp
-                    val bottom=if(entry===entries.last()) 28.dp else 0.dp
-                    EventRow(row,Modifier.padding(horizontal=14.dp).clip(RoundedCornerShape(top,top,bottom,bottom)).background(Color.White).padding(start=14.dp,end=18.dp,top=if(entry===entries.first()) 6.dp else 0.dp,bottom=if(entry===entries.last()) 6.dp else 0.dp),query,photosById[row.id],files,billsById[row.id]?.takeIf { row.type=="EXPENSE" },date.today) {
-                        if(row.type=="AUDIT") selectedAudit=entry.audit else detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type)
-                    }
+        } }
+        if(active>0) item(key="active") { FlowRow(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            extraType?.let { (_,label,full) -> FilterPill(label,"Filter activities: $full") { choose("ALL") } }
+            filters.forEach { (label,without) -> FilterPill(label,"Remove filter: $label") { setFilter(without) } }
+            TextButton({ setFilter(ExpenseFilter());type="ALL" }) { Text("Clear filters") }
+        } }
+        error?.let { item(key="error") { Text(it,Modifier.padding(horizontal=22.dp,vertical=8.dp),color=MaterialTheme.colorScheme.error) } }
+        if(!loading && journalRows.isEmpty()) item(key="empty") { EmptyPanel("No matching activity","Try different dates or a different filter.") }
+        days.forEach { (label,entries) ->
+            item(key="day-$label") { GroupLabel(label,warn=label=="Overdue") }
+            itemsIndexed(entries,key={ _,entry -> "${entry.event.type}-${entry.event.id}" }) { index,entry ->
+                val row=entry.event
+                val place=Modifier.cardRow(index==0,index==entries.lastIndex)
+                if(row.type=="AUDIT") Column(place) {
+                    if(index>0) HorizontalDivider(color=WebColors.line)
+                    EventRow(row) { selectedAudit=entry.audit }
+                } else {
+                    val photo=photosById[row.id]
+                    // Decorative here: the row title already reads out the file name.
+                    val file:(@Composable ()->Unit)?=if(row.type=="ATTACHMENT") { {
+                        if(photo!=null) Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp))) { AttachmentThumbnail(photo,files,44.dp,description=null) { FileLead() } } else FileLead()
+                    } } else null
+                    // Today's lines name only the payee; here the kind is said too.
+                    val says=if(row.type=="PAYMENT") "Payment, ${row.party.ifBlank { "no supplier" }}" else null
+                    EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
                 }
             }
-            if (loading && previousPages.isNotEmpty()) item(key="more-loading") { Text("Loading more activity",Modifier.padding(16.dp)) }
-            if (page.orEmpty().size > 75) item(key="more") { OutlinedButton({
-                val last = page.orEmpty()[74].event
-                previousPages = journalRows
-                before = ActivityCursor(last.recordedAt, last.type, last.id)
-            }, Modifier.fillMaxWidth().padding(16.dp)) { Text("Show 75 more") } }
+        }
+        if (loading && previousPages.isNotEmpty()) item(key="more-loading") { Text("Loading more activity",Modifier.padding(16.dp)) }
+        if (page.orEmpty().size > 75) item(key="more") { OutlinedButton({
+            val last = page.orEmpty()[74].event
+            previousPages = journalRows
+            before = ActivityCursor(last.recordedAt, last.type, last.id)
+        }, Modifier.fillMaxWidth().padding(16.dp)) { Text("Show 75 more") } }
+        if(journalRows.isNotEmpty()) item(key="legend") { FlowRow(Modifier.fillMaxWidth().padding(start=24.dp,end=24.dp,top=16.dp),horizontalArrangement=Arrangement.spacedBy(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            listOf(RecordKind.BILL to "Bill, a cost",RecordKind.CASH to "Cash paid out",RecordKind.PLAN to "Plan, not money yet").forEach { (kind,label) ->
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) { RecordMark(kind,size=24.dp); Text(label,style=MaterialTheme.typography.titleSmall) }
+            }
+        } }
+        item(key="count") { FlowRow(Modifier.fillMaxWidth().padding(start=24.dp,end=12.dp,top=8.dp),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
+            Text(if (loading) "Loading activity" else "Showing ${journalRows.size} ${if (journalRows.size == 1) "record" else "records"}",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            TextButton({ actions.exportCsv(project) }) { Text("Export all CSV") }
+        } }
+    }
+    if(showFilters) FilterSheet("Filter activity",filter,classes,error,date.today,
+        // A new status covers more than one record type, so it must not stay narrowed by an earlier type chip.
+        { if(it.status!=filter.status) type="ALL";setFilter(it) },{ showFilters=false }) {
+        LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it)) })
+        Column {
+            Text("Show only",style=MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                activityTypes.drop(1).forEach { (key,label,_) -> PickChip(label,selectedType==key) { choose(if(selectedType==key) "ALL" else key) } }
+            }
+        }
+        Column {
+            Text("Status",style=MaterialTheme.typography.titleMedium)
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                val status=filter.status.takeUnless { it in setOf("PAYMENT","BILLS") } ?: "ALL"
+                activityStatuses.forEach { (key,label) -> PickChip(label,status==key) { if(filter.status!=key) type="ALL";setFilter(filter.copy(status=key)) } }
+            }
         }
     }
-    // A new status covers more than one record type, so it must not stay narrowed by an earlier type chip.
-    if(showFilters) ActivityFilterSheet(filter,selectedType,::choose,classes,error,date.today,{ if(it.status!=filter.status) type="ALL";setFilter(it) }) { showFilters=false }
     selectedAudit?.let { audit -> AlertDialog(onDismissRequest={selectedAudit=null},title={Text("Change log")},text={
         Column(Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) { AuditChanges(audit) }
     },confirmButton={TextButton({selectedAudit=null}){Text("Close")}}) }
 }
 
 @Composable
-private fun FilterPill(label:String,description:String,remove:()->Unit) {
+internal fun FilterPill(label:String,description:String,remove:()->Unit) {
     InputChip(true,remove,{ Text(label,maxLines=1,overflow=TextOverflow.Ellipsis) },Modifier.semantics { contentDescription=description },shape=CircleShape,
         trailingIcon={ WebIcon("close",Modifier.size(16.dp),WebColors.ink) },border=null,
         colors=InputChipDefaults.inputChipColors(selectedContainerColor=WebColors.mint,selectedLabelColor=WebColors.ink))
 }
 
+/** Cost head and dates, shared by Bills and All; [extra] goes above them. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ActivityFilterSheet(filter:ExpenseFilter,type:String,choose:(String)->Unit,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit) {
+internal fun FilterSheet(title:String,filter:ExpenseFilter,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit,extra:@Composable ()->Unit={}) {
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     val scope=rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=Color.White) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
-            Text("Filter activity",Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
-            Column {
-                Text("Show only",style=MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    activityTypes.filter { (key) -> activityTabs.none { it.first==key } }.forEach { (key,label,_) -> ExploreChip(label,type==key && filter.status!="OUTSTANDING") { choose(if(type==key) "ALL" else key) } }
-                }
-            }
-            Column {
-                Text("Status",style=MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    val status=filter.status.takeUnless { it in setOf("PAYMENT","BILLS") } ?: "ALL"
-                    activityStatuses.forEach { (key,label) -> ExploreChip(label,status==key) { change(filter.copy(status=key)) } }
-                }
-            }
+        Column(Modifier.fillMaxWidth().testTag("filters").imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
+            extra()
             Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" || it.id==filter.classificationId }.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Dates",style=MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     listOf("This month" to today.withDayOfMonth(1),"Last 30 days" to today.minusDays(29),"This year" to today.withDayOfYear(1)).forEach { (label,from) ->
-                        ExploreChip(label,filter.fromDate==from.toString() && filter.toDate==today.toString()) { change(filter.copy(fromDate=from.toString(),toDate=today.toString())) }
+                        PickChip(label,filter.fromDate==from.toString() && filter.toDate==today.toString()) { change(filter.copy(fromDate=from.toString(),toDate=today.toString())) }
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom) {
@@ -369,22 +346,16 @@ private fun ActivityFilterSheet(filter:ExpenseFilter,type:String,choose:(String)
     }
 }
 
-private val exploreTabs = listOf("cost" to "Cost Heads","nature" to "Cost Nature","hierarchy" to "Stages & materials","work" to "Work stage","place" to "Location","vendor" to "Supplier","material" to "Material","calendar" to "Calendar")
+private val groupTabs = listOf("cost" to "Cost head","hierarchy" to "Stage","place" to "Place","vendor" to "Supplier","material" to "Material","nature" to "Kind of cost")
+private val groupTops = mapOf("cost" to "All cost heads","hierarchy" to "All stages","place" to "All places","vendor" to "All suppliers","material" to "All materials","nature" to "All kinds of cost")
 private val exploreSorts = listOf("highest" to "Highest cost", "lowest" to "Lowest cost", "name" to "Name A–Z")
 private val searchScopes = listOf("ALL" to "All","EXPENSE" to "Bills","PAYMENT" to "Payments","PLAN" to "Plans","FILE" to "Documents","CATEGORY" to "Categories")
 private fun scopeOf(type:String)=when(type){"EXPENSE"->"EXPENSE";"PAYMENT","REFUND","REVERSAL"->"PAYMENT";"INSTALMENT","COMMITMENT"->"PLAN";"ATTACHMENT"->"FILE";else->"OTHER"}
 
 @Composable
-private fun ExploreChip(label:String,selected:Boolean,description:String?=null,click:()->Unit) {
-    FilterChip(selected,click,{ Text(label) },Modifier.then(if(description!=null) Modifier.semantics { contentDescription=description } else Modifier),shape=CircleShape,
-        colors=FilterChipDefaults.filterChipColors(containerColor=Color.White,labelColor=WebColors.ink,selectedContainerColor=WebColors.blue,selectedLabelColor=Color.White),
-        border=FilterChipDefaults.filterChipBorder(enabled=true,selected=selected,borderColor=WebColors.track,selectedBorderColor=Color.Transparent))
-}
-
-@Composable
-private fun LedgerSearchBar(label:String,placeholder:String,query:String,change:(String)->Unit,submit:()->Unit={},focused:(Boolean)->Unit={}) {
+private fun LedgerSearchBar(label:String,placeholder:String,query:String,change:(String)->Unit,submit:()->Unit={}) {
     val focus=LocalFocusManager.current
-    BasicTextField(query,change,Modifier.fillMaxWidth().semantics { contentDescription=label }.onFocusChanged { focused(it.isFocused) },
+    BasicTextField(query,change,Modifier.fillMaxWidth().semantics { contentDescription=label },
         singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=WebColors.ink),cursorBrush=SolidColor(WebColors.blue),
         keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={ submit(); focus.clearFocus() }),
         decorationBox={ input ->
@@ -400,79 +371,108 @@ private fun LedgerSearchBar(label:String,placeholder:String,query:String,change:
         })
 }
 
+/** Bill cost ranked by cost head, stage, place, supplier, material or kind of cost; a row opens the bills behind it. */
 @Composable
-private fun ExploreSortMenu(sort:String,choose:(String)->Unit) {
-    var open by remember { mutableStateOf(false) }
-    val current=exploreSorts.first { it.first==sort }.second
-    Box {
-        AssistChip({ open=true },{ Text(current) },Modifier.semantics { contentDescription="Sort by: $current" },shape=CircleShape,leadingIcon={ WebIcon("sort",Modifier.size(18.dp)) },
-            border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
-        DropdownMenu(open,{ open=false }) {
-            exploreSorts.forEach { (key,label) -> DropdownMenuItem({ Text(label,fontWeight=if(key==sort) FontWeight.Bold else FontWeight.Normal) },{ choose(key); open=false }) }
-        }
-    }
-}
-
-@Composable
-private fun ExploreHero(totalPaise:Long,caption:String,detail:String) {
-    Surface(Modifier.fillMaxWidth(),shape=RoundedCornerShape(24.dp),color=WebColors.teal,contentColor=Color.White) {
-        Column(Modifier.padding(horizontal=18.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Text(caption,color=Color(0xFFD1E6DC),fontSize=12.sp,fontWeight=FontWeight.SemiBold)
-            // Shrink rather than wrap or clip: a split or cut total reads as a different amount.
-            Text(Money.format(totalPaise),fontWeight=FontWeight.Bold,letterSpacing=(-0.7).sp,maxLines=1,softWrap=false,autoSize=TextAutoSize.StepBased(minFontSize=14.sp,maxFontSize=32.sp))
-            if(detail.isNotBlank()) Text(detail,color=Color(0xFFD1E6DC),fontSize=13.sp)
-        }
-    }
-}
-
-@Composable
-internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,detail:(String,String)->Unit,navigate:(String)->Unit,initialTab:String="cost",enableReminders:(()->Unit)?=null) {
+internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->Unit,activity:(ExpenseFilter)->Unit,navigate:(String)->Unit,root:Boolean,header:@Composable ()->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project=state.projectId
-    var tab by rememberSaveable(project,initialTab) { mutableStateOf(initialTab) }
-    var dimension by rememberSaveable(project) { mutableStateOf("COST") }
-    var parent by rememberSaveable(project) { mutableStateOf<String?>(null) }
-    // One query for every view: search covers the whole project, so switching "Explore by" must not drop it.
-    var levelQuery by rememberSaveable(project) { mutableStateOf("") }
-    var scope by rememberSaveable(project) { mutableStateOf("ALL") }
-    var recentRaw by rememberSaveable(project) { mutableStateOf("") }
+    val tab=nav.group
+    val parent=nav.parent
+    val dimension=when(tab){"hierarchy"->"WORK";"place"->"PLACE";"vendor"->"SUPPLIER";"material"->"MATERIAL";else->"COST"}
     var sort by rememberSaveable(project) { mutableStateOf("highest") }
     var trend by rememberSaveable(project) { mutableStateOf("month") }
-    var searchFocused by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     var navigatingLevel by remember { mutableStateOf(false) }
-    @Composable fun Header() {
-        Column(Modifier.padding(top=16.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.padding(horizontal=16.dp)) { PageHeading("Cost explorer","") }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=16.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                exploreTabs.forEach { (key,label) ->
-                    ExploreChip(label,tab==key,if(tab==key) "Explore by: $label" else null) {
-                        tab=key;parent=null;dimension=when(key){"cost"->"COST";"place"->"PLACE";"vendor"->"SUPPLIER";"material"->"MATERIAL";else->"WORK"}
-                    }
-                }
-            }
-        }
-    }
-    if(tab=="calendar") {
-        CalendarScreen(vm,{navigate("entry-form")},detail,{ Header() },enableReminders)
-        return
-    }
+    fun level(id:String?) { change(nav.copy(parent=id)); navigatingLevel=true }
     val rows = remember(project,parent,dimension) { vm.repository.insights(project,parent,dimension) }.readLedger(vm)
     LaunchedEffect(parent, navigatingLevel, rows) {
         if (navigatingLevel && rows != null) {
             withFrameNanos { }
-            listState.animateScrollToItem(1)
+            listState.animateScrollToItem(2)
             navigatingLevel = false
         }
     }
-    val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val monthly = remember(project) { vm.repository.monthly(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return LedgerLoading(header)
+    val monthly = remember(project) { vm.repository.monthly(project) }.readLedger(vm) ?: return LedgerLoading(header)
+    val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val comparison=insightComparison(rows.orEmpty())
-    val visibleRows=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" }
+    val visibleRows=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null }
     val visibleNature=exploreResults(nature,"",sort,{it.nature.ifBlank { "Unclassified / Legacy" }},{it.amountPaise})
-    var search by remember(project) { mutableStateOf(levelQuery.trim()) }
-    LaunchedEffect(levelQuery) { if (levelQuery.isNotBlank()) delay(250); search = levelQuery.trim(); if (search.isEmpty()) scope="ALL" }
+    val byNature=tab=="nature"
+    val natureTotal=Money.sum(nature.map{it.amountPaise})
+    // System back climbs one level, then returns to the bill list; a screen opened just for this closes instead.
+    BackHandler(enabled=parent!=null || root) { if(parent!=null) level(classes.firstOrNull { it.id==parent }?.parentId) else change(nav.copy(grouped=false)) }
+    val cardPad=Modifier.padding(start=12.dp,end=12.dp,top=12.dp)
+    LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(bottom=24.dp)) {
+        item(key="books") { header() }
+        item(key="chips") { ChipStrip { groupTabs.forEach { (key,label) -> PickChip(label,tab==key) { change(nav.copy(group=key,parent=null)) } } } }
+        item(key="total") { Column(Modifier.fillMaxWidth().padding(start=22.dp,end=22.dp,top=10.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            // Each ancestor jumps straight back to its level.
+            val trail=generateSequence(classes.firstOrNull { it.id==parent }) { c -> c.parentId?.let { pid -> classes.firstOrNull { it.id==pid } } }.take(classes.size).toList().asReversed()
+            val crumbs=listOf<Pair<String?,String>>(null to groupTops.getValue(tab))+trail.map { it.id to it.name }
+            if(parent!=null) AssistChip({ level(classes.firstOrNull { it.id==parent }?.parentId) },{ Text("‹ Back to previous level") },shape=CircleShape,
+                border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
+                crumbs.forEachIndexed { i,(id,name) ->
+                    if(i>0) WebIcon("chevron",Modifier.size(16.dp),WebColors.muted)
+                    if(i==crumbs.lastIndex) Text(name,Modifier.padding(start=if(i==0) 0.dp else 12.dp),color=WebColors.muted,style=MaterialTheme.typography.titleSmall)
+                    else TextButton({ level(id) }) { Text(name,color=WebColors.blue) }
+                }
+            }
+            if(byNature || rows!=null) Headline(if(byNature) natureTotal else comparison.totalPaise)
+            Text("Recorded bills only. Cash and plans are not in this total.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+        } }
+        item(key="groups") { WebCard(cardPad) {
+            val count=if(byNature) visibleNature.size else visibleRows.size
+            FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
+                Text(if(!byNature && rows==null) "Loading…" else "$count ${if(count==1) "group" else "groups"}",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+                val current=exploreSorts.first { it.first==sort }.second
+                LedgerMenu(exploreSorts,sort,{ sort=it }) { open ->
+                    AssistChip(open,{ Text(current) },Modifier.semantics { contentDescription="Sort by: $current" },shape=CircleShape,leadingIcon={ WebIcon("sort",Modifier.size(18.dp)) },
+                        border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
+                }
+            }
+            when {
+                byNature -> {
+                    if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
+                    visibleNature.forEach { row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,natureTotal) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
+                }
+                rows == null -> Text("Loading this level…")
+                else -> {
+                    if(rows.none {it.amountPaise>0}) EmptyPanel("No recorded costs","Add a bill or classify an existing bill.")
+                    visibleRows.forEach { row ->
+                        CostBar(if(row.id==null && dimension=="COST") "No category yet" else row.name,row.amountPaise,comparison.totalPaise) {
+                            if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) level(row.id)
+                            else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
+                        }
+                    }
+                }
+            }
+        } }
+        if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
+        if(!byNature && rows!=null) {
+            if(tab !in listOf("cost","hierarchy")) item(key="chart") { WebCard(cardPad) { MonthlyCashChart(monthly) } }
+            // Whole-project figures, so they stay off a drilled-in level whose total is smaller.
+            else if(parent==null) item(key="chart") { WebCard(cardPad) {
+                WebTabs(listOf("month" to "By month","total" to "Running total"),trend) { trend=it }
+                if(trend=="month") MonthlyCashChart(monthly)
+                else if(cumulativeCost(monthly).size<2) EmptyPanel("No trend yet","Record bills in two different months to see the running total.")
+                else BudgetBurnUp(monthly,state.projects.firstOrNull { it.id==project }?.budgetPaise)
+            } }
+        }
+    }
+}
+
+/** Searches the whole project. [recents] holds one search per line, newest first. */
+@Composable
+internal fun LedgerSearch(vm:LedgerViewModel,recents:String,setRecents:(String)->Unit,activity:(ExpenseFilter)->Unit,detail:(String,String)->Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val project=state.projectId
+    var query by rememberSaveable(project) { mutableStateOf("") }
+    var scope by rememberSaveable(project) { mutableStateOf("ALL") }
+    val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    var search by remember(project) { mutableStateOf(query.trim()) }
+    LaunchedEffect(query) { if (query.isNotBlank()) delay(250); search = query.trim(); if (search.isEmpty()) scope="ALL" }
     val paths = remember(classes) { classificationPaths(classes) }
     // ponytail: the type chips filter the loaded page client-side; counts read "N+" while more exist. Add a recordType query if pages grow.
     var searchLimit by remember(project, search) { mutableIntStateOf(100) }
@@ -481,13 +481,10 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
             project, query = search, expenseFilter = ExpenseFilter(query = search), limit = searchLimit + 1)
     }.readLedger(vm)
     val matchingCategories = exploreResults(classes, search, "name", { paths.getValue(it.id) }, { 0L })
-    val recents = remember(recentRaw) { recentRaw.split('\n').filter { it.isNotBlank() } }
-    fun saveRecent(q:String) { val t=q.trim(); if(t.length>=2) recentRaw=(listOf(t)+recents.filter { !it.equals(t,true) }).take(6).joinToString("\n") }
-    // System back first clears a search, then climbs one level, and only then leaves the screen.
-    BackHandler(enabled=levelQuery.isNotEmpty() || parent!=null) {
-        if(levelQuery.isNotEmpty()) levelQuery="" else { parent=classes.firstOrNull { it.id==parent }?.parentId; navigatingLevel=true }
-    }
-    val cardPad=Modifier.padding(start=16.dp,end=16.dp,top=16.dp)
+    val saved = remember(recents) { recents.split('\n').filter { it.isNotBlank() } }
+    fun saveRecent(q:String) { val t=q.trim(); if(t.length>=2) setRecents((listOf(t)+saved.filter { !it.equals(t,true) }).take(6).joinToString("\n")) }
+    // System back first clears the search, then leaves.
+    BackHandler(enabled=query.isNotEmpty()) { query="" }
     val searching=search.isNotBlank()
     val results=searchRows.orEmpty()
     val scopeCounts=results.groupingBy { scopeOf(it.type) }.eachCount()
@@ -495,104 +492,43 @@ internal fun WebExploreScreen(vm:LedgerViewModel,activity:(ExpenseFilter)->Unit,
     val shown=(if(scope=="CATEGORY") emptyList() else if(scope=="ALL") results else results.filter { scopeOf(it.type)==scope }).take(searchLimit)
     val showCategories=scope=="ALL" || scope=="CATEGORY"
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxWidth().background(WebColors.background).padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            LedgerSearchBar("Search this view","Search bills, suppliers, invoices, categories",levelQuery,{ levelQuery=it.take(200) },{ saveRecent(levelQuery) },{ searchFocused=it })
-            if(searching) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                searchScopes.forEach { (key,label) ->
-                    val count=if(key=="ALL") results.size else if(key=="CATEGORY") matchingCategories.size else scopeCounts[key] ?: 0
-                    // Fully loaded pages give exact counts; otherwise they are a floor.
-                    val suffix=if(searchRows==null) "" else " · $count${if(more && key!="CATEGORY") "+" else ""}"
-                    ExploreChip(label+suffix,scope==key) { scope=key }
-                }
-            } else if(searchFocused && recents.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text("Recent",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-                recents.forEach { r -> AssistChip({ levelQuery=r },{ Text(r) },shape=CircleShape,border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line)) }
+        Box(Modifier.padding(horizontal=12.dp,vertical=6.dp)) { LedgerSearchBar("Search this project","Search bills, suppliers, invoices, categories",query,{ query=it.take(200) },{ saveRecent(query) }) }
+        if(searching) ChipStrip {
+            searchScopes.forEach { (key,label) ->
+                val count=if(key=="ALL") results.size else if(key=="CATEGORY") matchingCategories.size else scopeCounts[key] ?: 0
+                // Fully loaded pages give exact counts; otherwise they are a floor.
+                val suffix=if(searchRows==null) "" else " · $count${if(more && key!="CATEGORY") "+" else ""}"
+                PickChip(label+suffix,scope==key) { scope=key }
             }
+        } else if(saved.isNotEmpty()) ChipStrip {
+            Text("Recent",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            saved.forEach { recent -> PickChip(recent,false) { query=recent } }
         }
-    LazyColumn(Modifier.weight(1f),state=listState,contentPadding=PaddingValues(bottom=24.dp)) {
-        item { Header() }
-        if (searching) {
-            item(key="summary") {
-                Text(if(searchRows==null) "Searching saved records…" else "${if(scope=="CATEGORY") matchingCategories.size else if(scope=="ALL") results.size+matchingCategories.size else shown.size}${if(more && scope!="CATEGORY") "+" else ""} matches for “$search”",
-                    Modifier.padding(horizontal=16.dp,vertical=8.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-            }
-            if(searchRows!=null && shown.isEmpty() && (!showCategories || matchingCategories.isEmpty())) item(key="none") {
-                EmptyPanel("No matches", if(scope=="ALL") "Try a supplier, item, invoice number or category." else "Nothing in this group. Try All.")
-            }
-            if(shown.isNotEmpty()) item(key="rec-h") { Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)) { Eyebrow("Records") } }
-            items(shown,key={ "${it.type}-${it.id}" }) { row ->
-                EventRow(row,Modifier.padding(horizontal=16.dp),search) { saveRecent(search); detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
-            }
-            if(more && scope!="CATEGORY") item(key="more") { TextButton({ searchLimit += 100 },Modifier.padding(horizontal=16.dp)) { Text("Show more results") } }
-            if(showCategories && matchingCategories.isNotEmpty()) {
-                item(key="cat-h") { Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)) { Eyebrow("Categories") } }
-                // Capped: a one-letter search over a large catalog would otherwise list every match.
-                items(matchingCategories.take(50),key={ "cat-${it.id}" }) { category ->
-                    Box(Modifier.padding(horizontal=16.dp)) { WebListRow(paths.getValue(category.id),"Category") { saveRecent(search); activity(ExpenseFilter(classificationId=category.id)) } }
-                }
-                if(matchingCategories.size>50) item(key="cat-more") { Text("${matchingCategories.size} matches. Type more to narrow the list.",Modifier.padding(16.dp),color=WebColors.muted) }
-            }
-        }
-        else {
-            item(key="sort") {
-                Row(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=8.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                    val count=if(tab=="nature") visibleNature.size else visibleRows.size
-                    Text(if(tab!="nature" && rows==null) "Loading…" else "$count ${if(count==1) "group" else "groups"}",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-                    ExploreSortMenu(sort) { sort=it }
-                }
-            }
-            if(tab=="nature") item { WebCard(cardPad) {
-                Text("Cost by nature",style=MaterialTheme.typography.titleLarge)
-                if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
-                val natureTotal=Money.sum(nature.map{it.amountPaise})
-                if(nature.isNotEmpty()) ExploreHero(natureTotal,"Recorded bill cost · Payments and plans excluded","")
-                visibleNature.forEach { row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,natureTotal) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
-            } }
-            else if(rows == null) item { WebCard(cardPad) { Text("Loading this level…") } }
+        LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(bottom=24.dp)) {
+            if (!searching) item(key="hint") { EmptyPanel("Search this project","Bills, payments, plans, files and categories.") }
             else {
-                if(tab !in listOf("cost","hierarchy") && comparison.totalPaise>0) item { WebCard(cardPad) { InsightDonut(comparison) { row ->
-                    activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"},postedOnly=true) else ExpenseFilter(classificationId=row.id,postedOnly=true)})
-                } } }
-                item { WebCard(modifier=cardPad) {
-                    if(tab !in listOf("cost","hierarchy")) Text(when(sort) { "lowest"->"Lowest cost first"; "name"->"A to Z"; else->"Highest cost first" },style=MaterialTheme.typography.titleLarge)
-                    if(tab in listOf("cost","hierarchy")) {
-                        if (parent != null) AssistChip({parent=classes.firstOrNull { it.id==parent }?.parentId; navigatingLevel=true},{ Text("‹ Back to previous level") },shape=CircleShape,
-                            border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
-                        // Each ancestor jumps straight back to its level.
-                        val trail=generateSequence(classes.firstOrNull { it.id==parent }) { c -> c.parentId?.let { pid -> classes.firstOrNull { it.id==pid } } }.take(classes.size).toList().asReversed()
-                        val crumbs=listOf<Pair<String?,String>>(null to if(tab=="cost") "All cost heads" else "All stages")+trail.map { it.id to it.name }
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-                            crumbs.forEachIndexed { i,(id,name) ->
-                                if(i>0) WebIcon("chevron",Modifier.size(16.dp),WebColors.muted)
-                                if(i==crumbs.lastIndex) Text(name,Modifier.padding(start=if(i==0) 0.dp else 12.dp),style=MaterialTheme.typography.titleMedium)
-                                else TextButton({ parent=id; navigatingLevel=true }) { Text(name,color=WebColors.blue) }
-                            }
-                        }
+                item(key="summary") {
+                    Text(if(searchRows==null) "Searching saved records…" else "${if(scope=="CATEGORY") matchingCategories.size else if(scope=="ALL") results.size+matchingCategories.size else shown.size}${if(more && scope!="CATEGORY") "+" else ""} matches for “$search”",
+                        Modifier.padding(horizontal=16.dp,vertical=8.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+                }
+                if(searchRows!=null && shown.isEmpty() && (!showCategories || matchingCategories.isEmpty())) item(key="none") {
+                    EmptyPanel("No matches", if(scope=="ALL") "Try a supplier, item, invoice number or category." else "Nothing in this group. Try All.")
+                }
+                if(shown.isNotEmpty()) item(key="rec-h") { Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)) { Eyebrow("Records") } }
+                items(shown,key={ "${it.type}-${it.id}" }) { row ->
+                    EventRow(row,Modifier.padding(horizontal=16.dp),search) { saveRecent(search); detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
+                }
+                if(more && scope!="CATEGORY") item(key="more") { TextButton({ searchLimit += 100 },Modifier.padding(horizontal=16.dp)) { Text("Show more results") } }
+                if(showCategories && matchingCategories.isNotEmpty()) {
+                    item(key="cat-h") { Box(Modifier.padding(horizontal=16.dp,vertical=8.dp)) { Eyebrow("Categories") } }
+                    // Capped: a one-letter search over a large catalog would otherwise list every match.
+                    items(matchingCategories.take(50),key={ "cat-${it.id}" }) { category ->
+                        Box(Modifier.padding(horizontal=16.dp)) { WebListRow(paths.getValue(category.id),"Category") { saveRecent(search); activity(ExpenseFilter(classificationId=category.id)) } }
                     }
-                    ExploreHero(comparison.totalPaise,"Recorded bill cost · Payments and plans excluded",
-                        comparison.ranked.firstOrNull()?.let { "Largest: ${it.name} · ${insightSharePercent(it.amountPaise,comparison.totalPaise)}%" }.orEmpty())
-                    if(rows.none {it.amountPaise>0}) EmptyPanel("No recorded costs","Add a bill or classify an existing bill.")
-                    visibleRows.forEach { row ->
-                        CostBar(row.name,row.amountPaise,comparison.totalPaise) {
-                            if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) { parent=row.id; navigatingLevel=true }
-                            else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
-                        }
-                    }
-                } }
-                if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
-                if(tab in listOf("cost","hierarchy")) item { OutlinedButton({ navigate("payments") },cardPad.fillMaxWidth()) { Text("Planned payments and agreements") } }
-                if(tab !in listOf("cost","hierarchy")) item { WebCard(cardPad) { MonthlyCashChart(monthly) } }
-                // Whole-project figures, so they stay off a drilled-in level whose total is smaller.
-                else if(parent==null) item { WebCard(cardPad) {
-                    WebTabs(listOf("month" to "By month","total" to "Running total"),trend) { trend=it }
-                    if(trend=="month") MonthlyCashChart(monthly)
-                    else if(cumulativeCost(monthly).size<2) EmptyPanel("No trend yet","Record bills in two different months to see the running total.")
-                    else BudgetBurnUp(monthly,state.projects.firstOrNull { it.id==project }?.budgetPaise)
-                } }
+                    if(matchingCategories.size>50) item(key="cat-more") { Text("${matchingCategories.size} matches. Type more to narrow the list.",Modifier.padding(16.dp),color=WebColors.muted) }
+                }
             }
         }
-    }
     }
 }
 

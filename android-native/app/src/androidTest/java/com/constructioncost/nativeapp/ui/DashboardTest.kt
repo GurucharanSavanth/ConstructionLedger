@@ -101,8 +101,23 @@ class DashboardTest {
         compose.onNodeWithContentDescription("Close list").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("figures").fetchSemanticsNodes().isEmpty() }
     }
+    // Screens reuse some of these words on their chips, so each is looked for in its own bar.
+    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
+    private fun view(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).performClick()
+    private val inSheet = hasAnyAncestor(hasTestTag("filters"))
+    private fun openFilters() {
+        compose.onNode(hasContentDescription("Filters", substring = true)).performClick()
+        awaitText("Filter activity")
+    }
+    private fun showResults() = compose.onNodeWithText("Show results").performScrollTo().performClick()
+    private fun openGroups() {
+        tab("Ledger")
+        awaitText("Group by")
+        compose.onNodeWithText("Group by").performClick()
+        awaitDescription("Sort by: Highest cost")
+    }
     private fun home() {
-        compose.onNodeWithText("Home").performClick()
+        tab("Today")
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
     }
     private fun scrollTo(text: String) = list().performScrollToNode(hasText(text))
@@ -133,9 +148,8 @@ class DashboardTest {
         awaitText("Slab curing started")
         compose.onNodeWithText("Window frames balance").assertExists()
         screenshot("home-4")
-        // The month chart and running total moved from the home screen to the cost explorer.
-        compose.onNodeWithText("Explore").performClick()
-        awaitDescription("Search this view")
+        // The month chart and running total live under Bills, grouped.
+        openGroups()
         scrollTo("By month")
         compose.onNodeWithText("${Money.format(8_650_000)} less than", substring = true).performScrollTo()
         screenshot("explore-month")
@@ -143,7 +157,7 @@ class DashboardTest {
         compose.onNodeWithText("Running total").performScrollTo().performClick()
         awaitText("Cost over time")
         screenshot("explore-running-total")
-        compose.onNodeWithText("Files").performClick()
+        tab("Files")
         awaitText("North wall brickwork.jpg")
     }
 
@@ -197,8 +211,10 @@ class DashboardTest {
         screenshot("figure-settled")
         closeFigures()
         compose.onNode(hasText("Bills") and hasText(Money.format(88_570_050))).performClick()
-        awaitText("Bill settled ${Money.format(57_190_000)}")
-        compose.onNodeWithText("Bill cost ${Money.format(88_570_050)}").assertExists()
+        awaitText("${Money.format(57_190_000)} settled")
+        compose.onNodeWithText(Money.format(88_570_050)).assertIsDisplayed()
+        compose.onNodeWithText("${Money.format(31_380_050)} unpaid").assertExists()
+        compose.onNodeWithText("5 bills").assertExists()
         home()
         scrollTo("You owe most")
         compose.onNode(hasText("Sri Balaji Steel") and hasText("1 unpaid bill")).performClick()
@@ -207,7 +223,10 @@ class DashboardTest {
         home()
         scrollTo("Also: ${Money.format(9_600_000)} has no cost category")
         compose.onNodeWithText("Also: ${Money.format(9_600_000)} has no cost category").performClick()
-        awaitText("Bill cost ${Money.format(9_600_000)}")
+        // Only the labour bill: 9,600,000 with 1,000,000 of the advance left on it.
+        awaitText("${Money.format(8_600_000)} unpaid")
+        compose.onNodeWithText("1 bill").assertExists()
+        compose.onNode(hasText("No category") and isSelectable()).assertIsSelected()
         home()
 
         // The newest money records say where they stand.
@@ -301,62 +320,72 @@ class DashboardTest {
         screenshot("home-over")
     }
 
-    @Test fun activityShowsAndRemovesEveryActiveFilter() {
+    @Test fun ledgerShowsAndRemovesEveryActiveFilter() {
         start()
-        compose.onNodeWithText("Activity").performClick()
-        awaitDescription("Filter activities: All activity")
-        awaitText("Added today")
-        compose.onNodeWithText("Added today").assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading))
+        tab("Ledger")
+        awaitText("5 bills")
+        view("All")
+        awaitText("Entered today")
+        compose.onNodeWithText("Entered today").assert(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading))
         compose.onNodeWithText("Saved bill").assertDoesNotExist()
         screenshot("activity-all")
 
+        view("Bills")
         compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
-        awaitDescription("Filter activities: Unpaid bills")
         awaitText("still to pay")
         compose.onNodeWithText(Money.format(32_380_050)).assertIsDisplayed()
         awaitText("${Money.format(12_780_050)} due")
         screenshot("activity-unpaid")
 
-        compose.onNode(hasText("Planned") and isSelectable()).performClick()
-        awaitText("Due next")
-        compose.onNodeWithText("Overdue").assertIsDisplayed()
-        compose.onNodeWithText(Money.format(22_500_000)).assertIsDisplayed()
-        screenshot("activity-planned")
+        view("Plans")
+        awaitText(Money.format(22_500_000))
+        compose.onNodeWithText("Promised, not paid. Not part of cost or cash.").assertIsDisplayed()
+        scrollTo("Overdue")
+        scrollTo("Due in 30 days")
+        screenshot("plans")
+        list().performScrollToIndex(0)
 
-        compose.onNodeWithContentDescription("Filters").performClick()
-        awaitText("Filter activity")
+        view("All")
+        openFilters()
         compose.onNodeWithText("Unclassified bills").performScrollTo().performClick()
         compose.onNodeWithText("This year").performScrollTo().performClick()
         compose.waitForIdle()
         screenshot("activity-filters")
-        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        showResults()
         // Status, both dates, and the bill type that the status implies.
         awaitDescription("Filters, 4 active")
         compose.onNodeWithContentDescription("Remove filter: Unclassified bills").assertIsDisplayed()
         compose.onNodeWithContentDescription("Filter activities: Bills and purchases").assertIsDisplayed()
         screenshot("activity-filtered")
-        // Payments carry no bill status, so the tab drops it and keeps the dates.
-        compose.onNode(hasText("Paid") and isSelectable()).performClick()
+        // Payments carry no bill status, so choosing them drops it and keeps the dates.
+        openFilters()
+        compose.onNode(hasText("Payments") and isSelectable()).performScrollTo().performClick()
+        showResults()
         awaitDescription("Filter activities: Payments")
-        awaitDescription("Filters, 2 active")
+        awaitDescription("Filters, 3 active")
         compose.onNodeWithContentDescription("Remove filter: Unclassified bills").assertDoesNotExist()
         compose.onNodeWithText("Clear filters").performClick()
-        awaitDescription("Filter activities: All activity")
-        compose.onNodeWithText("Files").performClick()
+        awaitDescription("Filters")
+        // Planned payments alone read by due date.
+        openFilters()
+        compose.onNode(hasText("Plans") and isSelectable() and inSheet).performScrollTo().performClick()
+        showResults()
+        awaitDescription("Filter activities: Planned payments")
+        awaitText("Due next")
+        // The late plan says so on its own line too, so look for the group's heading.
+        compose.onNode(hasText("Overdue") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading)).assertIsDisplayed()
+        tab("Files")
         awaitText("Project Files")
         screenshot("files")
     }
 
-    @Test fun changeLogStaysReachableFromFilters() {
+    @Test fun changeLogStaysReachableFromTheAllView() {
         start()
-        compose.onNodeWithText("Activity").performClick()
-        awaitDescription("Filters")
-        compose.onNodeWithContentDescription("Filters").performClick()
-        awaitText("Filter activity")
-        compose.onNode(hasText("Changes") and isSelectable()).performScrollTo().performClick()
-        compose.onNodeWithText("Show results").performScrollTo().performClick()
-        awaitDescription("Filter activities: Change logs")
-        list().performScrollToNode(hasText("Saved bill"))
+        tab("Ledger")
+        view("All")
+        awaitText("Entered today")
+        compose.onNode(hasText("Changes") and isSelectable()).performClick()
+        compose.waitUntil(10_000) { runCatching { list().performScrollToNode(hasText("Saved bill")) }.isSuccess }
         compose.onAllNodesWithText("Saved bill").onFirst().performClick()
         awaitText("Change log")
     }
@@ -365,14 +394,17 @@ class DashboardTest {
         start()
         list().performScrollToNode(hasText("Open plans"))
         compose.onNodeWithText("Open plans").performScrollTo().performClick()
-        awaitText("Cost explorer")
+        awaitText("Promised, not paid. Not part of cost or cash.")
+        screenshot("schedules")
+        compose.onNode(hasText("Month") and hasAnyAncestor(hasTestTag("plans"))).performClick()
+        awaitText("Plan on this day")
         screenshot("calendar")
         compose.onNodeWithContentDescription("Project settings").performClick()
         awaitText("Project name")
         screenshot("settings")
         compose.onNodeWithContentDescription("Close").performClick()
-        compose.onNodeWithText("Activity").performClick()
-        awaitDescription("Filter activities: All activity")
+        tab("Ledger")
+        view("Bills")
         compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
         awaitText("TMT steel, 6.2 tonnes")
         compose.onNodeWithText("TMT steel, 6.2 tonnes").performClick()
@@ -380,25 +412,37 @@ class DashboardTest {
         screenshot("bill")
     }
 
-    @Test fun exploreSearchGroupsResultsAndBreadcrumbReturnsToTheTop() {
+    @Test fun searchGroupsResultsAndBreadcrumbReturnsToTheTop() {
         start()
-        compose.onNodeWithText("Explore").performClick()
-        awaitDescription("Search this view")
-        screenshot("explore-1")
-        compose.onNodeWithContentDescription("Search this view").performTextInput("cement")
+        compose.onNodeWithContentDescription("Search everything").performClick()
+        awaitDescription("Search this project")
+        screenshot("search-1")
+        compose.onNodeWithContentDescription("Search this project").performTextInput("cement")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Bills · 2").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Bills · 2").performScrollTo().performClick()
         awaitText("2 matches for “cement”")
         list().performScrollToNode(hasText("Foundation cement, 320 bags"))
-        screenshot("explore-search")
+        screenshot("search-results")
+        compose.onNodeWithContentDescription("Search this project").performImeAction()
         compose.onNodeWithContentDescription("Clear search").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Sort by: Highest cost").fetchSemanticsNodes().isNotEmpty() }
+        awaitText("cement")
+        openGroups()
         list().performScrollToNode(hasText("Plumbing and Sanitary"))
         compose.onNodeWithText("Plumbing and Sanitary").performScrollTo().performClick()
         awaitText("‹ Back to previous level")
-        screenshot("explore-level")
+        screenshot("groups-level")
         compose.onNodeWithText("All cost heads").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("‹ Back to previous level").fetchSemanticsNodes().isEmpty() }
+        // A recent search outlives leaving the search screen.
+        compose.onNodeWithContentDescription("Search everything").performClick()
+        awaitText("cement")
+        compose.onNodeWithText("cement").performClick()
+        // Run again from the chip: the same two bills are found.
+        awaitText("Bills · 2")
+        // A tap on the tab the search was opened from closes it instead of bringing it straight back.
+        tab("Ledger")
+        awaitText("Recorded bills only. Cash and plans are not in this total.")
+        compose.onNodeWithContentDescription("Search this project").assertDoesNotExist()
     }
 
     @Test fun thumbnailsDecodeNearTheirDisplaySize() {

@@ -37,11 +37,14 @@ private class Need(val status: String, val title: String, val amountPaise: Long,
     val act: () -> Unit, val open: () -> Unit, val line: String = "")
 
 /** One record in the list behind a figure. */
-private data class FigureRow(val id: String, val type: String, val date: String, val title: String, val subtitle: String,
+internal data class FigureRow(val id: String, val type: String, val date: String, val title: String, val subtitle: String,
     val paise: Long, val style: AmountStyle)
 
-private fun planRow(plan: InstalmentRow, today: LocalDate) = FigureRow(plan.id, "INSTALMENT", plan.dueDate, plan.title, dueLabel(plan.dueDate, today),
+internal fun planRow(plan: InstalmentRow, today: LocalDate) = FigureRow(plan.id, "INSTALMENT", plan.dueDate, plan.title, dueLabel(plan.dueDate, today),
     plan.outstandingPaise, if (plan.dueDate < today.toString()) AmountStyle.LATE else AmountStyle.PLANNED)
+
+// "to 21 Dec" is one week's peg, and "Due to" would read as "because of".
+internal fun bucketTitle(bucket: DueBucket) = when { bucket.late -> bucket.label; bucket.label.startsWith("to ") -> "Due in the week ${bucket.label}"; else -> "Due ${bucket.label}" }
 
 /** Today: the next thing to do, where the money stands, what is due, who is owed and what was entered last. */
 @Composable
@@ -160,8 +163,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
             vm.repository.expenses(project, ExpenseFilter(postedOnly = true), Int.MAX_VALUE) }.readLedger(vm) else null
         val bucket = sheet.removePrefix("bucket:").toIntOrNull()?.let(buckets::getOrNull)
         val title = when (sheet) { "settled" -> "Settled"; "cash" -> "Cash out"; "free" -> "Paid, not on a bill"; "due" -> "Due in 30 days"
-            // "to 21 Dec" is one week's peg, and "Due to" would read as "because of".
-            else -> bucket?.label?.let { when { bucket.late -> it; it.startsWith("to ") -> "Due in the week $it"; else -> "Due $it" } }.orEmpty() }
+            else -> bucket?.let(::bucketTitle).orEmpty() }
         val rows = when (sheet) {
             "settled" -> bills?.filter { it.settledPaise != 0L }?.map { FigureRow(it.id, "EXPENSE", it.date, it.description,
                 listOf(it.vendorName, if (it.outstandingPaise <= 0L) "Paid in full" else "of a ${Money.format(it.amountPaise)} bill")
@@ -251,7 +253,8 @@ private fun LineCard(title: String, lines: @Composable ColumnScope.() -> Unit) {
 
 /** A record as it was entered: its shape says bill, cash, plan or work. */
 @Composable
-private fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, open: () -> Unit) {
+internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, modifier: Modifier = Modifier, divider: Boolean = true,
+    says: String? = null, lead: (@Composable () -> Unit)? = null, open: () -> Unit) {
     val amount = row.amountPaise
     val late = row.type == "INSTALMENT" && (amount ?: 0L) > 0 && row.date < today.toString()
     val cash = row.type in setOf("PAYMENT", "REFUND", "REVERSAL")
@@ -263,7 +266,7 @@ private fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lon
         row.type in setOf("INSTALMENT", "COMMITMENT") -> RecordKind.PLAN
         else -> RecordKind.WORK
     }
-    val subtitle = when {
+    val subtitle = says ?: when {
         row.type == "EXPENSE" -> "Bill, ${row.party.ifBlank { "no supplier" }}"
         row.type == "PAYMENT" -> row.party.ifBlank { "No supplier" }
         cash -> listOf(eventLabel(row.type), row.party).filter(String::isNotBlank).joinToString(", ")
@@ -275,20 +278,21 @@ private fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lon
         row.type == "PAYMENT" && notOnBillPaise != null && notOnBillPaise > 0 ->
             if (notOnBillPaise == amount) "Not on a bill" else "${Money.format(notOnBillPaise)} not on a bill"
         row.type == "INSTALMENT" && amount == 0L -> "Closed"
+        late -> "Overdue"
         else -> ""
     }
-    // The words beside these two marks do not say what the shape says, so TalkBack is told.
-    val says = when (kind) { RecordKind.CASH -> "Payment"; RecordKind.LATE -> "Overdue"; else -> null }
-    LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = { RecordMark(kind, description = says) }, status = status,
-        warn = bill != null && bill.outstandingPaise > 0,
+    // The words beside this mark do not say what the shape says, so TalkBack is told.
+    val mark = if (kind == RecordKind.CASH && says == null) "Payment" else null
+    LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = lead ?: { RecordMark(kind, description = mark) }, modifier = modifier, status = status,
+        warn = late || bill != null && bill.outstandingPaise > 0,
         style = when { late -> AmountStyle.LATE; row.type == "INSTALMENT" || row.type == "COMMITMENT" -> AmountStyle.PLANNED
-            cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, click = open)
+            cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, divider = divider, click = open)
 }
 
 /** The records behind one figure; its total is the sum of the lines listed. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FigureSheet(title: String, rows: List<FigureRow>?, close: () -> Unit, open: (FigureRow) -> Unit, action: Pair<String, () -> Unit>?) {
+internal fun FigureSheet(title: String, rows: List<FigureRow>?, close: () -> Unit, open: (FigureRow) -> Unit, action: Pair<String, () -> Unit>?) {
     ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White) {
         LazyColumn(Modifier.fillMaxWidth().testTag("figures"), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
             item {

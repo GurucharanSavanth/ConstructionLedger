@@ -20,7 +20,6 @@ import com.constructioncost.nativeapp.domain.ExpenseFilter
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.ProjectInfo
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.map
@@ -181,7 +180,7 @@ class FinancialLoadingV7Test {
         }
     }
 
-    @Test fun changingActivityFilterHidesPreviousTotalsUntilMatchingQueryCompletes() {
+    @Test fun changingBillFilterHidesPreviousTotalsUntilMatchingQueryCompletes() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(base.cacheDir, "financial-filter-${UUID.randomUUID()}").apply { check(mkdirs()) }
             .also { sandbox = it }
@@ -216,27 +215,22 @@ class FinancialLoadingV7Test {
         }
         runBlocking { withTimeout(5_000) { model.state.first { it.ready } } }
         val filter = mutableStateOf(ExpenseFilter(query = "First"))
-        val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-            renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-            importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
-        val firstCost = "Bill cost ${Money.format(10_000)}"
-        val secondCost = "Bill cost ${Money.format(20_000)}"
+        val firstCost = "${Money.format(10_000)} unpaid"
+        val secondCost = "${Money.format(20_000)} unpaid"
         try {
             compose.setContent {
                 CompositionLocalProvider(LocalContext provides context) {
-                    WebTheme { WebActivityScreen(model, filter.value, { filter.value = it }, { _, _ -> }, actions) }
+                    WebTheme { LedgerBills(model, filter.value, { filter.value = it }, { _, _ -> }) }
                 }
             }
             compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(
-                hasText("Bill cost", substring = true) or hasText("Loading bill totals"))
+                hasText("unpaid", substring = true) or hasText("Loading bill totals"))
             compose.waitUntil(10_000) { compose.onAllNodesWithText(firstCost).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(firstCost).assertIsDisplayed()
 
-            compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...")
-                .performTextReplacement("Second")
+            compose.runOnIdle { filter.value = ExpenseFilter(query = "Second") }
             compose.waitForIdle()
-            assertTrue("Search input did not update the activity filter: ${filter.value.query}", filter.value.query == "Second")
             compose.waitUntil(5_000) { secondSummaryBlocked.count == 0L }
             assertTrue("Second query never reached SQLite; observed args=$summaryArgs",
                 summaryArgs.any { it.contains("Second", ignoreCase = true) })

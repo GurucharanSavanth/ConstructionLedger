@@ -65,13 +65,20 @@ class HomeActivityTest {
             groups.map { (label, rows) -> label to rows.map { it.event.id } })
     }
 
+    @Test fun olderEntryDaysNameTheMonthAndTheYearOnlyWhenItDiffers() {
+        fun row(id: String, year: Int) = JournalRow(ActivityRow(id, "NOTE", id, "2026-01-01",
+            recordedAt = ZonedDateTime.of(year, 1, 15, 9, 0, 0, 0, zone).toInstant().toEpochMilli()))
+        val month = java.time.format.DateTimeFormatter.ofPattern("MMMM").format(LocalDate.of(2026, 1, 15))
+        assertEquals(listOf("Entered 15 $month", "Entered 15 $month 2025"), journalDays(listOf(row("a", 2026), row("b", 2025)), LedgerDate(today, zone)).map { it.first })
+    }
+
     @Test fun journalGroupsByEntryDayInLocalTimeNotByBillDate() {
         fun row(id: String, billDate: String, day: Int, hour: Int, month: Int = 3) = JournalRow(ActivityRow(id, "EXPENSE", id, billDate,
             recordedAt = ZonedDateTime.of(2026, month, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()))
         // 01:00 in Kolkata is still the previous day in UTC.
         val rows = listOf(row("backdated", "2025-06-01", 1, 9), row("early", "2026-03-01", 1, 1), row("late", "2026-03-01", 28, 23, 2))
         val days = journalDays(rows, LedgerDate(today, zone))
-        assertEquals(listOf("Added today", "Added yesterday"), days.map { it.first })
+        assertEquals(listOf("Entered today", "Entered yesterday"), days.map { it.first })
         assertEquals(listOf(listOf("backdated", "early"), listOf("late")), days.map { (_, entries) -> entries.map { it.event.id } })
     }
 }

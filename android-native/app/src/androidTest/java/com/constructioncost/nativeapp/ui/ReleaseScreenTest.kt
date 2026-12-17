@@ -230,8 +230,10 @@ class ReleaseScreenTest {
         runBlocking { repository.savePayment(PaymentInput("payment/%?#", projectId = "default-project",
             amountPaise = 10_000, date = "2026-01-01", reference = "Reserved payment route")) }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Activity").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Activity").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Ledger").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Ledger").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Cash") and hasAnyAncestor(hasTestTag("books"))).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Reserved payment route", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Reserved payment route", substring = true).performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment details").fetchSemanticsNodes().isNotEmpty() }

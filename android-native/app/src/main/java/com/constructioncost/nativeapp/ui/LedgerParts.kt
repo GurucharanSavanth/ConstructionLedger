@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -150,7 +151,7 @@ internal fun MoneySwatch(kind: MoneyKind, width: Dp = 10.dp, height: Dp = width)
     }
 }
 
-private fun Modifier.dashed(color: Color, corner: Dp, fill: Color = Color.Transparent) = drawBehind {
+internal fun Modifier.dashed(color: Color, corner: Dp, fill: Color = Color.Transparent) = drawBehind {
     val stroke = 1.5.dp.toPx()
     val radius = CornerRadius(corner.toPx())
     drawRoundRect(fill, cornerRadius = radius)
@@ -401,13 +402,15 @@ internal fun SlipRow(kind: MoneyKind, title: String, note: String, paise: Long) 
 
 /** The segmented control, turned into a column of choices with a tick at very large text. */
 @Composable
-internal fun StackingSwitch(options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier, select: (String) -> Unit) {
-    if (!largeText()) WebTabs(options, selected, modifier, select = select)
+internal fun StackingSwitch(options: List<Pair<String, String>>, selected: String, modifier: Modifier = Modifier,
+    describe: (String) -> String? = { null }, select: (String) -> Unit) {
+    if (!largeText()) WebTabs(options, selected, modifier, describe, select)
     else Column(modifier.fillMaxWidth().background(WebColors.track, RoundedCornerShape(26.dp)).padding(5.dp).selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
         options.forEach { (key, label) ->
             val on = key == selected
-            Surface(selected = on, onClick = { select(key) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            Surface(selected = on, onClick = { select(key) }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .semantics { describe(key)?.let { contentDescription = it } },
                 shape = RoundedCornerShape(22.dp), color = if (on) WebColors.blue else Color.Transparent, contentColor = if (on) Color.White else WebColors.ink) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -422,13 +425,14 @@ internal fun StackingSwitch(options: List<Pair<String, String>>, selected: Strin
 
 /** A choice chip. One that is not picked keeps an outline, so it reads as a button in bright sun. */
 @Composable
-internal fun PickChip(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: String? = null, onClick: () -> Unit) {
+internal fun PickChip(text: String, selected: Boolean, modifier: Modifier = Modifier, icon: String? = null, menu: Boolean = false, onClick: () -> Unit) {
     Surface(selected = selected, onClick = onClick, modifier = modifier.heightIn(min = 48.dp), shape = CircleShape,
         color = if (selected) WebColors.blue else Color.White, contentColor = if (selected) Color.White else WebColors.ink,
         border = if (selected) null else BorderStroke(1.5.dp, WebColors.fieldBorder)) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (icon != null) WebIcon(icon, Modifier.size(18.dp), LocalContentColor.current)
             Text(text, style = MaterialTheme.typography.labelLarge)
+            if (menu) WebIcon("chevron", Modifier.size(18.dp).rotate(90f), LocalContentColor.current)
         }
     }
 }

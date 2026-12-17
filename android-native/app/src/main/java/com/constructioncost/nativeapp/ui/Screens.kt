@@ -7,8 +7,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,6 +23,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import java.time.format.DateTimeFormatter
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -37,78 +48,101 @@ import java.time.YearMonth
 
 
 @Composable
-internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (String, String) -> Unit,
-    header: @Composable () -> Unit, enableReminders: (() -> Unit)? = null) {
+internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (String, String) -> Unit, header: @Composable () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
+    val today = rememberLedgerDate().today
     var selected by rememberSaveable(project) { mutableStateOf(LocalDate.now().toString()) }
     var displayMonth by rememberSaveable(project) { mutableStateOf(YearMonth.now().toString()) }
     var pageIndex by rememberSaveable(project, selected) { mutableIntStateOf(0) }
     val month = YearMonth.parse(displayMonth)
     val monthStart = month.atDay(1).toString()
     val monthEnd = month.atEndOfMonth().toString()
-    val dayCounts = remember(project,monthStart,monthEnd) {vm.repository.calendarDayCounts(project,monthStart,monthEnd)}.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val counts = dayCounts.associate{it.date to it.eventCount}
+    val dayCounts = remember(project,monthStart,monthEnd) {vm.repository.calendarDayCounts(project,monthStart,monthEnd)}.readLedger(vm)
     val loadedEvents = remember(project,selected,pageIndex) {vm.repository.activity(project,76,pageIndex*75,fromDate=selected,toDate=selected)}.readLedger(vm)
+    val plans = remember(project) {vm.repository.instalments(project)}.readLedger(vm)
+    val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
     val events = loadedEvents.orEmpty()
-    val plans = remember(project) {vm.repository.instalments(project)}.readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val cancelled = plans.orEmpty().filter { it.cancelled }.mapTo(HashSet()) { it.id }
+    val shown = events.take(75).filter { it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE","COMMITMENT","ATTACHMENT") && it.id !in cancelled }
+    val billIds = shown.filter { it.type == "EXPENSE" }.map { it.id }
+    val bills = ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
+    if (dayCounts == null || plans == null) {
+        LazyColumn(Modifier.fillMaxSize()) { item { header() }; item { Text("Loading saved records", Modifier.padding(22.dp), color = WebColors.muted) } }
+        return
+    }
+    val counts = dayCounts.associate{it.date to it.eventCount}
+    // What is still to be paid on each day.
+    val planned = remember(plans) { openPlans(plans).groupBy { it.dueDate }.mapValues { (_, due) -> Money.sum(due.map { it.outstandingPaise }) } }
     val leading = month.atDay(1).dayOfWeek.value-1
     val weeks = (leading+month.lengthOfMonth()+6)/7
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(18.dp)) {
+    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp)) {
         item { header() }
-        item {WebCard(Modifier.padding(horizontal=16.dp)) {
+        item { Surface(Modifier.fillMaxWidth().padding(horizontal=12.dp, vertical=6.dp), shape=RoundedCornerShape(30.dp), color=Color.White) { Column(Modifier.padding(horizontal=12.dp, vertical=14.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                OutlinedButton({displayMonth=month.minusMonths(1).toString()}) {WebIcon("back",Modifier.semantics{contentDescription="Previous month"},WebColors.ink)}
-                Text(month.format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")),style=MaterialTheme.typography.titleLarge)
-                OutlinedButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
+                IconButton({displayMonth=month.minusMonths(1).toString()}) {WebIcon("chevron",Modifier.rotate(180f).semantics{contentDescription="Previous month"},WebColors.ink)}
+                Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),style=MaterialTheme.typography.titleLarge)
+                IconButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
             }
-            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall,textAlign=androidx.compose.ui.text.style.TextAlign.Center)}}
-            Column {
-                repeat(weeks) {week-> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}}
+            Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                repeat(weeks) {week-> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
                     repeat(7) {weekday->
                         val number=week*7+weekday-leading+1
                         if(number in 1..month.lengthOfMonth()) {
                             val date=month.atDay(number).toString()
-                            Surface(onClick={selected=date},modifier=Modifier.weight(1f).heightIn(min=64.dp).fillMaxHeight().semantics(mergeDescendants=true){
-                                contentDescription="$date${counts[date]?.let { ", $it events" } ?: ", no events"}${if(selected==date) ", selected" else ""}"
-                            },shape=androidx.compose.foundation.shape.RoundedCornerShape(18.dp),color=if(selected==date) WebColors.blue else androidx.compose.ui.graphics.Color.Transparent,
-                                contentColor=if(selected==date) androidx.compose.ui.graphics.Color.White else WebColors.ink) {
+                            val due=planned[date]
+                            val late=due!=null && date<today.toString()
+                            val on=selected==date
+                            // A day with money still to pay is pencilled in, and says how much.
+                            val pencil=if(due==null || on) Modifier else Modifier.dashed(if(late) WebColors.alertText else WebColors.ink,16.dp,if(late) WebColors.alert else Color.Transparent)
+                            Surface(onClick={selected=date},modifier=Modifier.weight(1f).heightIn(min=58.dp).fillMaxHeight().then(pencil).semantics(mergeDescendants=true){
+                                contentDescription="$date${counts[date]?.let { ", $it events" } ?: ", no events"}${due?.let { ", ${Money.format(it)} ${if(late) "overdue" else "planned"}" }.orEmpty()}${if(on) ", selected" else ""}"
+                            },shape=RoundedCornerShape(16.dp),color=if(on) WebColors.blue else Color.Transparent,
+                                contentColor=if(on) Color.White else if(late) WebColors.alertInk else WebColors.ink) {
                                 Column(Modifier.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
                                     Text(number.toString(),style=MaterialTheme.typography.titleMedium)
-                                    if(counts[date]!=null) Text("●",color=if(selected==date) WebColors.mint else WebColors.gaugeUnpaid,style=MaterialTheme.typography.labelSmall)
+                                    if(due!=null) Text(compactRupees(due),Modifier.semantics { hideFromAccessibility() },fontWeight=FontWeight.Bold,maxLines=1,softWrap=false,
+                                        autoSize=TextAutoSize.StepBased(minFontSize=8.sp,maxFontSize=13.sp))
+                                    else if(counts[date]!=null) Box(Modifier.padding(top=2.dp).size(6.dp).background(if(on) WebColors.mint else WebColors.settled,CircleShape))
                                 }
                             }
-                        } else Spacer(Modifier.weight(1f).height(64.dp))
+                        } else Spacer(Modifier.weight(1f).height(58.dp))
                     }
                 }}
             }
-        }}
-        item {WebCard(Modifier.padding(horizontal=16.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text(LocalDate.parse(selected).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                OutlinedButton({vm.openNewEntry("Plan", selected, add)}) {Text("+ Plan")}
+        } } }
+        item {
+            val day=LocalDate.parse(selected)
+            FlowRow(Modifier.fillMaxWidth().padding(start=24.dp,end=12.dp,top=10.dp,bottom=10.dp),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
+                Text(if(day==today) "Today, ${day.format(DateTimeFormatter.ofPattern("d MMMM"))}" else day.format(DateTimeFormatter.ofPattern("d MMMM yyyy")),
+                    Modifier.padding(end=10.dp).semantics { heading() },style=MaterialTheme.typography.titleLarge)
+                OutlinedButton({vm.openNewEntry("Plan", selected, add)}) {Text("Plan on this day")}
             }
-            if (loadedEvents == null) Text("Loading records",color=WebColors.muted)
-            val cancelled=plans.filter{it.cancelled}.mapTo(HashSet()){it.id}
-            val shown=events.take(75).filter {it.type in setOf("EXPENSE","PAYMENT","REVERSAL","REFUND","INSTALMENT","NOTE","COMMITMENT","ATTACHMENT") && it.id !in cancelled}
-            shown.forEach {row->
-                WebListRow(row.title,when{row.type=="INSTALMENT" && row.amountPaise==0L -> "Completed instalment";row.type=="INSTALMENT" -> "Scheduled, not paid";row.type=="PAYMENT" -> "Payment made";row.type=="COMMITMENT" -> "Contract agreed";row.type=="ATTACHMENT" -> "File added";else -> "Recorded"},row.amountPaise?.let(Money::format)) {detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type)}
+        }
+        if (loadedEvents == null) item { Text("Loading records",Modifier.padding(horizontal=24.dp),color=WebColors.muted) }
+        else if (shown.isEmpty()) item { EmptyPanel("No records for this date.","") }
+        itemsIndexed(shown, key = { _, row -> "day-${row.type}-${row.id}" }) { index, row ->
+            val says = when (row.type) { "INSTALMENT" -> if (row.amountPaise == 0L) "Completed instalment" else "Scheduled, not paid"
+                "COMMITMENT" -> "Contract agreed"; else -> eventLabel(row.type) }
+            val file: (@Composable () -> Unit)? = if (row.type == "ATTACHMENT") { { FileLead() } } else null
+            EnteredLine(row, bills[row.id], null, today, Modifier.cardRow(index == 0, index == shown.lastIndex), divider = index > 0, says = says, lead = file) {
+                detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type)
             }
-            if(loadedEvents != null && shown.isEmpty()) EmptyPanel("No records for this date.","")
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        }
+        if (pageIndex > 0 || events.size > 75) item {
+            Row(Modifier.padding(horizontal=12.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 TextButton({pageIndex--},enabled=pageIndex>0) {Text("Previous records")}
                 TextButton({pageIndex++},enabled=events.size>75) {Text("Next records")}
             }
-        }}
-        item {WebCard(Modifier.padding(horizontal=16.dp)) {
-            Text("Upcoming scheduled payments",style=MaterialTheme.typography.titleLarge)
-            enableReminders?.let {OutlinedButton(it){Text("Enable reminders")}}
-            Text("Android can remind you about scheduled payments. Notification permission is required.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-            val upcoming=plans.filter{!it.cancelled && it.outstandingPaise>0}.sortedBy{it.dueDate}.take(30)
-            upcoming.forEach{plan->WebListRow(plan.title,plan.dueDate,Money.format(plan.outstandingPaise)){detail(plan.id,"INSTALMENT")}}
-            if(upcoming.isEmpty()) EmptyPanel("No upcoming scheduled payments","")
-        }}
+        }
     }
+}
+
+/** The lead of a file's line when there is no picture to show. */
+@Composable
+internal fun FileLead() {
+    Box(Modifier.size(44.dp).background(WebColors.blueSoft, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) { WebIcon("documents") }
 }
 
 
@@ -585,13 +619,16 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
 }
 
 @Composable
-internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAction: (() -> Unit)? = null, suppliersAction: (() -> Unit)? = null) {
+internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAction: (() -> Unit)? = null, suppliersAction: (() -> Unit)? = null,
+    backupAction: (() -> Unit)? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val projects = remember(vm.repository) { vm.repository.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val selected = projects.firstOrNull { it.id == project }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Manage your project and app preferences.", color = WebColors.muted) } // the dialog already has the title
+        // Above the project form, and there with no project too: a restore is how an empty install gets its ledger back.
+        backupAction?.let { item(key = "backup") { OutlinedButton(it, Modifier.fillMaxWidth()) { Text("Backup and restore") } } }
         if (selected != null) item(key = "project-settings") {
             var name by rememberSaveable(selected.id) { mutableStateOf(selected.name) }
             var budget by rememberSaveable(selected.id) { mutableStateOf(selected.budgetPaise?.let(Money::input).orEmpty()) }

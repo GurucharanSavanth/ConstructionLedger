@@ -18,6 +18,7 @@ import com.constructioncost.nativeapp.domain.VendorInfo
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.CommitmentInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
+import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.PaymentInput
 import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
@@ -42,6 +43,17 @@ class VendorNavigationTest {
         importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     private fun openSettings() { compose.onNodeWithContentDescription("Project settings").performClick() }
+    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
+    private fun part(tag: String, name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag(tag)))
+    private fun openPlans() {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Open plans"))
+        compose.onNodeWithText("Open plans").performScrollTo().performClick()
+        // Only the switch is certain to be composed: in a short window at large text it fills the list.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Plans") and hasAnyAncestor(hasTestTag("books"))).fetchSemanticsNodes().isNotEmpty() &&
+                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
+        }
+    }
     private fun openProjects() {
         if(compose.onAllNodesWithText("Project settings",substring=false).fetchSemanticsNodes().isEmpty()) openSettings()
         compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Manage projects"))
@@ -145,8 +157,8 @@ class VendorNavigationTest {
         openSuppliers()
         compose.onNodeWithText("Original supplier", substring = false).performScrollTo().performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Showing 1 record").fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithText("No matching activity").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("1 bill").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("No matching bills").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("First house cement"))
         compose.onNodeWithText("First house cement").assertExists()
@@ -156,11 +168,12 @@ class VendorNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Other house").fetchSemanticsNodes().size == 2 }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Showing ", substring = true).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("1 bill").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Other house bricks"))
         compose.onNodeWithText("Other house bricks").assertExists()
         compose.onNodeWithText("First house cement").assertDoesNotExist()
+        compose.onNodeWithText("Clear filters").assertDoesNotExist()
     }
 
     @Test fun projectSettingsDraftDoesNotOverwriteAnotherProjectAfterNavigation() {
@@ -222,7 +235,7 @@ class VendorNavigationTest {
         assertEquals("Original note", runBlocking { repository.vendors("default-project").first().single().note })
     }
 
-    @Test fun relatedPlansAndCommitmentsOpenTheirDetailsFromInsights() {
+    @Test fun relatedPlansAndCommitmentsOpenTheirDetailsFromPlans() {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
@@ -231,17 +244,11 @@ class VendorNavigationTest {
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Explore").performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Cost explorer", substring = false).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Planned payments and agreements"))
-        compose.onNodeWithText("Planned payments and agreements").performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Payments", substring = false).fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
-        }
+        tab("Ledger")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
+        part("books", "Plans").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Schedules").fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Foundation milestone"))
         compose.onNodeWithText("Foundation milestone").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Edit schedule").fetchSemanticsNodes().isNotEmpty() }
@@ -252,6 +259,9 @@ class VendorNavigationTest {
                 compose.onAllNodesWithText("Foundation milestone").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
         }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Contracts"))
+        part("plans", "Contracts").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Add commitment and instalments").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Foundation agreement"))
         compose.onNodeWithText("Foundation agreement").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Archive commitment").fetchSemanticsNodes().isNotEmpty() }
@@ -260,29 +270,34 @@ class VendorNavigationTest {
 
     @Test fun calendarMarksEventDaysAndLabelsFullyPaidInstalments() {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
-        val today = LocalDate.now().toString()
+        val now = LocalDate.now()
+        val today = now.toString()
+        // Another day of this month with money still to pay: yesterday, or tomorrow on the first.
+        val other = if (now.dayOfMonth > 1) now.minusDays(1) else now.plusDays(1)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveExpense(ExpenseInput(id = "today-cost", projectId = "default-project", description = "Today cost", amountPaise = 100, date = today))
             repository.saveInstalment(InstalmentInput(id = "today-plan", projectId = "default-project", title = "Today schedule", amountPaise = 1_000, dueDate = today))
             repository.savePayment(PaymentInput(id = "today-payment", projectId = "default-project", amountPaise = 1_000, date = today, instalmentId = "today-plan"))
+            repository.saveInstalment(InstalmentInput(id = "open-plan", projectId = "default-project", title = "Open schedule", amountPaise = 7_500_000, dueDate = other.toString()))
         }
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Open plans"))
-        compose.onNodeWithText("Open plans").performScrollTo().performClick()
+        openPlans()
+        part("plans", "Month").performClick()
         val dayDescription = "$today, 3 events, selected"
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(dayDescription)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasContentDescription(dayDescription)).assertExists()
+        compose.onNodeWithContentDescription("$other, 1 events, ${Money.format(7_500_000)} ${if (other < now) "overdue" else "planned"}").assertExists()
+        compose.onNodeWithText("Plan on this day").assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Today schedule"))
-        compose.onNodeWithText("Cost explorer").assertIsNotDisplayed()
         compose.onNodeWithText("Completed instalment").assertExists()
         compose.onNodeWithText("Today schedule").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit schedule").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit schedule").assertExists()
     }
 
-    @Test fun calendarHeaderScrollsAndRemindersRemainReachableAtLargeFontInShortWindow() {
+    @Test fun planHeaderScrollsAndRemindersRemainReachableAtLargeFontInShortWindow() {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
@@ -298,14 +313,9 @@ class VendorNavigationTest {
             }
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Open plans"))
-        compose.onNodeWithText("Open plans").performScrollTo().performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Cost explorer").fetchSemanticsNodes().isNotEmpty() &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
-        }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Upcoming scheduled payments"))
-        compose.onNodeWithText("Cost explorer").assertIsNotDisplayed()
+        openPlans()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Enable reminders"))
+        compose.onNode(hasText("Bills") and hasAnyAncestor(hasTestTag("books"))).assertIsNotDisplayed()
         compose.onNodeWithText("Enable reminders").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, reminderRequests) }
     }

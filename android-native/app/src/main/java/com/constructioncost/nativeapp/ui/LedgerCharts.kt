@@ -53,12 +53,6 @@ import java.time.format.DateTimeFormatter
 import kotlin.math.max
 import kotlin.math.min
 
-internal data class InsightSegment(val name: String, val amountPaise: Long, val row: InsightRow?)
-
-internal fun insightDonutSegments(comparison: InsightComparison): List<InsightSegment> =
-    comparison.ranked.take(5).map { InsightSegment(it.name, it.amountPaise, it) } +
-        if (comparison.other.isEmpty()) emptyList() else listOf(InsightSegment("Other", comparison.otherPaise, null))
-
 internal fun cashChartMonths(rows: List<MonthlyRow>): List<MonthlyRow> = rows.sortedBy { it.month }.takeLast(12)
 
 /** Running recorded cost per calendar month; months without bills stay flat so the slope is honest about time. */
@@ -75,52 +69,6 @@ internal fun cumulativeCost(rows: List<MonthlyRow>): List<Pair<YearMonth, Long>>
 internal fun cashChartY(amountPaise: Long, minimum: Long, maximum: Long): Float =
     if (minimum == maximum) 1f else
         ((maximum.toDouble() - amountPaise.toDouble()) / (maximum.toDouble() - minimum.toDouble())).toFloat().coerceIn(0f, 1f)
-
-@Composable
-internal fun InsightDonut(comparison: InsightComparison, select: (InsightRow) -> Unit) {
-    val segments = insightDonutSegments(comparison)
-    var showOther by remember(comparison.other) { mutableStateOf(false) }
-    if (segments.isEmpty()) return
-    val colors = WebColors.chart
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Cost distribution",style=MaterialTheme.typography.titleLarge)
-        Box(Modifier.size(208.dp).align(Alignment.CenterHorizontally), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
-                val width = 28.dp.toPx()
-                val inset = width / 2
-                val diameter = size.minDimension - width
-                val gap = if (segments.size > 1) 1.6f else 0f
-                var start = -90f
-                segments.forEachIndexed { index, segment ->
-                    val sweep = (segment.amountPaise.toDouble() / comparison.totalPaise.toDouble() * 360).toFloat()
-                    drawArc(colors[index], start + gap / 2, (sweep - gap).coerceAtLeast(.5f), false, Offset(inset, inset), Size(diameter, diameter), style = Stroke(width))
-                    start += sweep
-                }
-            }
-            Column(Modifier.padding(horizontal = 36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Total cost", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                Text(Money.format(comparison.totalPaise), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
-                    autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 20.sp))
-            }
-        }
-        Text("${comparison.ranked.size} groups. Select a group to explore its costs.")
-        segments.forEachIndexed { index, segment ->
-            Surface(onClick = { segment.row?.let(select) ?: run { showOther = !showOther } }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = WebColors.soft) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(16.dp).background(colors[index], CircleShape))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(segment.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${insightSharePercent(segment.amountPaise, comparison.totalPaise)}% · ${Money.format(segment.amountPaise)}")
-                        if (segment.row == null) Text("${if(showOther) "Hide" else "Show"} ${comparison.other.size} groups outside the top five")
-                    }
-                }
-            }
-            if(segment.row == null && showOther) comparison.other.forEach { row ->
-                WebListRow(row.name, "${insightSharePercent(row.amountPaise, comparison.totalPaise)}%", Money.format(row.amountPaise)) { select(row) }
-            }
-        }
-    }
-}
 
 /** Rounded label for a chart mark, in the Indian units people read amounts in; exact figures stay beside the chart. */
 internal fun compactRupees(paise: Long): String {
@@ -222,8 +170,9 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
             Box(Modifier.fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) { EmptyPanel("Your cash flow starts here", "Record a bill or payment to see your monthly trend.") }
             return@Column
         }
-        val costColor = WebColors.chart[0]
-        val paidColor = WebColors.chart[1]
+        // Bills are ink and cash is settled green, as everywhere else in the ledger.
+        val costColor = WebColors.ink
+        val paidColor = WebColors.settled
         val minimum = min(0L, months.minOf { min(it.recordedPaise, it.paidPaise) })
         val maximum = max(0L, months.maxOf { max(it.recordedPaise, it.paidPaise) })
         val locale = LocalConfiguration.current.locales[0]
@@ -236,8 +185,9 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
         // Compared only with the calendar month before, so a gap in the record never reads as a trend.
         val before = rows.firstOrNull { it.month == month.minusMonths(1).toString() }
         Column {
-            Text("Cost in ${month.format(fullFormat)}", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
-            Text(Money.format(selected.recordedPaise), style = MaterialTheme.typography.headlineSmall)
+            Text(month.format(fullFormat), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+            Text("${Money.format(selected.recordedPaise)} billed, ${Money.format(kotlin.math.abs(selected.paidPaise))} ${if (selected.paidPaise < 0) "returned" else "paid"}",
+                style = MaterialTheme.typography.titleLarge)
             before?.let {
                 val change = Math.subtractExact(selected.recordedPaise, it.recordedPaise)
                 Text(if (change == 0L) "Same as ${month.minusMonths(1).format(fullFormat)}" else
@@ -282,18 +232,17 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            LegendKey(costColor, "Cost ${Money.format(selected.recordedPaise)}")
-            LegendKey(paidColor, (if (selected.paidPaise < 0) "Returned " else "Paid ") + Money.format(kotlin.math.abs(selected.paidPaise)))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LegendKey(MoneyKind.COST, "Bills")
+            LegendKey(MoneyKind.CASH, "Cash out")
         }
-        Text("Tap a month. Cost is what was billed; paid is cash out, less refunds.", color = WebColors.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 
 @Composable
-private fun LegendKey(color: Color, label: String) {
+private fun LegendKey(kind: MoneyKind, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(Modifier.size(12.dp).background(color, CircleShape))
+        MoneySwatch(kind, 12.dp)
         Text(label, style = MaterialTheme.typography.titleSmall)
     }
 }
@@ -309,7 +258,7 @@ internal fun BudgetBurnUp(rows: List<MonthlyRow>, budgetPaise: Long?) {
     if (maximum <= 0L) return
     val minimum = min(0L, points.minOf { it.second })
     val format = DateTimeFormatter.ofPattern("MMM yyyy", LocalConfiguration.current.locales[0])
-    val line = if (budget != null && total > budget) MaterialTheme.colorScheme.error else WebColors.chart[0]
+    val line = if (budget != null && total > budget) MaterialTheme.colorScheme.error else WebColors.settled
     val budgetColor = MaterialTheme.colorScheme.onSurface
     val summary = "Recorded cost grew to ${Money.format(total)} between ${points.first().first.format(format)} and ${points.last().first.format(format)}" +
         (budget?.let { ", against a budget of ${Money.format(it)}" } ?: "")

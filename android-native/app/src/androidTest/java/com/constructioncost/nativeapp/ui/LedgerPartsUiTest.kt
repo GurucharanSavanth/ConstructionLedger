@@ -103,6 +103,17 @@ class LedgerPartsUiTest {
             }
     }
 
+    @Test fun switchReadsItsDescriptionBothSideBySideAndStacked() {
+        var picked = ""
+        show { StackingSwitch(listOf("CASH" to "Cash", "ALL" to "All"), "CASH", describe = { if (it == "ALL") "All records" else null }) { picked = it } }
+        listOf(1f, 2f).forEach { scale ->
+            scaleText(scale)
+            picked = ""
+            compose.onNodeWithContentDescription("All records").performClick()
+            compose.runOnIdle { assertEquals("ALL", picked) }
+        }
+    }
+
     @Test fun figuresAndWordsStayWholeInsideACardOnNarrowPhones() {
         // What is left inside a card on a 360dp and a 320dp phone.
         var width by mutableStateOf(296.dp)

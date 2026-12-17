@@ -75,11 +75,17 @@ class ZeroProjectNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(CREATE_PROJECT_MESSAGE).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Start your project").assertExists()
 
-        for (tab in listOf("Add Entry", "Activity", "Files", "Explore", "Home")) {
-            (if (tab == "Add Entry") compose.onNodeWithContentDescription(tab) else compose.onNodeWithText(tab, substring = false)).performClick()
+        for (tab in listOf("Add Entry", "Ledger", "Suppliers", "Files", "Today")) {
+            (if (tab == "Add Entry") compose.onNodeWithContentDescription(tab) else compose.onNode(hasText(tab) and hasAnyAncestor(hasTestTag("nav")))).performClick()
             compose.onNodeWithText(CREATE_PROJECT_MESSAGE).assertExists()
         }
-        compose.onNodeWithContentDescription("Backup and restore").performClick()
+        // With no project, the menu is the way to a restore.
+        fun openBackup() {
+            compose.onNodeWithContentDescription("Project settings").performClick()
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Backup and restore").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Backup and restore").performClick()
+        }
+        openBackup()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Create encrypted backup").fetchSemanticsNodes().isNotEmpty() }
         val exportsSection = hasText("Exports", substring = true) and hasClickAction()
         val modalList = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
@@ -117,7 +123,7 @@ class ZeroProjectNavigationTest {
         }
         compose.waitUntil(5_000) { compose.onAllNodesWithText(CREATE_PROJECT_MESSAGE).fetchSemanticsNodes().isNotEmpty() }
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithContentDescription("Backup and restore").performClick()
+        openBackup()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Create encrypted backup").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithText(CREATE_PROJECT_MESSAGE).assertExists()

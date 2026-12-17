@@ -19,12 +19,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.contentDescription
@@ -48,7 +48,7 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 
-internal val webDestinations = listOf("home" to "Home", "entry" to "Add Entry", "activity" to "Activity", "documents" to "Files", "explore" to "Explore")
+internal val webDestinations = listOf("home" to "Today", "entry" to "Add Entry", "activity" to "Ledger", "vendors" to "Suppliers", "documents" to "Files")
 
 internal fun NavController.navigateIfGraphReady(route: String, optionsBuilder: NavOptionsBuilder.() -> Unit): Boolean {
     if (currentDestination == null) return false
@@ -78,16 +78,20 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     val route = nav.currentBackStackEntryAsState().value?.destination?.route ?: "home"
     var lastTab by rememberSaveable { mutableStateOf("home") }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
-    val activeTab = when { route in listOf("entry-form","allocate") -> "entry"; route == "calendar" -> "explore"; route in webDestinations.map { it.first } -> route; else -> lastTab }
+    val activeTab = when { route in listOf("entry-form","allocate") -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
-    var activityFilter by rememberSaveable(state.projectId, stateSaver = listSaver(
-        save = { listOf(it.query, it.fromDate, it.toDate, it.classificationId.orEmpty(), it.vendorId.orEmpty(), it.status, it.sort, it.directClassification.toString(), it.materialName.orEmpty(), it.missingVendor.toString(), it.postedOnly.toString(),it.costNature.orEmpty()) },
-        restore = { ExpenseFilter(it[0],it[1],it[2],it[3].ifBlank { null },it[4].ifBlank { null },it[5],it[6],it.getOrNull(7)=="true",it.getOrNull(8)?.ifBlank { null },it.getOrNull(9)=="true",it.getOrNull(10)=="true",it.getOrNull(11)?.ifBlank{null}) }
-    )) { mutableStateOf(ExpenseFilter()) }
+    var ledger by rememberSaveable(stateSaver = ledgerNavSaver) { mutableStateOf(LedgerNav()) }
+    // Not keyed on the project: after process death the project is blank until the ledger loads, and the saved filter has to wait for it.
+    if (state.projectId.isNotBlank() && ledger.owner != state.projectId) SideEffect { ledger = ledger.forProject(state.projectId) }
     // restore: only tab-bar taps bring back a tab's earlier sub-screens; in-content links open the destination fresh.
     fun navigate(target: String, restore: Boolean = false) {
         if (!state.ready || state.recoveryRequired) return
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
+        // Set on the way in: a destination doing this itself would do it again after recreation.
+        if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
+        if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
+        // Search sits on top of a tab, and would come straight back when that tab is restored.
+        if (restore && nav.currentDestination?.route == "search") nav.popBackStack()
         nav.navigateIfGraphReady(destination) {
         // Home restores nothing: what Home opens sits on top of it, and would come straight back.
         if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore && destination!="home"}
@@ -96,8 +100,14 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     @Composable fun ProjectContent(content: @Composable () -> Unit) {
         if (state.hasActiveProject) content() else ProjectsScreen(vm, actions)
     }
-    fun activity(filter: ExpenseFilter = ExpenseFilter()) { activityFilter = filter; navigate("activity") }
+    fun activity(filter: ExpenseFilter = ExpenseFilter()) {
+        ledger = ledger.forProject(state.projectId).copy(view = ledgerView(filter), grouped = false, filter = filter)
+        navigate("activity")
+    }
     fun detail(id: String, type: String) { navigate("detail/$type/${Uri.encode(id)}") }
+    @Composable fun Ledger(root: Boolean) = ProjectContent { key(state.projectId) {
+        LedgerScreen(vm, ledger.forProject(state.projectId), { ledger = it }, ::activity, ::detail, ::navigate, actions, root)
+    } }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(state.message) { state.message?.let { haptics.performHapticFeedback(HapticFeedbackType.Confirm); snackbar.showSnackbar(it); vm.dismissMessage() } }
     LaunchedEffect(state.actionError) { if (state.actionError != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
@@ -113,7 +123,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
                         }
                         Button({ navigate("entry", restore = true) }, Modifier.fillMaxWidth().padding(bottom=12.dp).semanticsLabel("Add Entry")) { WebIcon("add",tint=Color.White);Text("Add",Modifier.padding(start=8.dp)) }
-                        webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } }
+                        Column(Modifier.testTag("nav")) { webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } } }
                         Spacer(Modifier.weight(1f))
                         Text("●  Stored on this device",color=WebColors.teal,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                         Text("Private, offline-first\nBack up your project regularly.",Modifier.padding(top=9.dp),fontSize=12.sp,color=WebColors.muted)
@@ -126,7 +136,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
-                                    if(route in listOf("entry-form","allocate","payments","vendors","projects")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
+                                    if(route in listOf("entry-form","allocate","payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
                                     Box(Modifier.weight(1f)) {
                                         TextButton({ navigate("projects") }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
@@ -135,14 +145,14 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                             WebIcon("chevron",Modifier.padding(start=6.dp).size(18.dp).rotate(90f),WebColors.muted)
                                         }
                                     }
-                                    WebHeaderButton("backup","Backup and restore") { navigate("backup") }
-                                    WebHeaderButton("settings","Project settings") { navigate("settings") }
+                                    WebHeaderButton("search","Search everything") { navigate("search") }
+                                    WebHeaderButton("menu","Project settings") { navigate("settings") }
                                 }
                             }
                         }
                     },
                     bottomBar={ if(!wide) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
-                        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().testTag("nav").windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                             webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
                             // Adding is the app's main action, so it is a button of its own rather than a fifth equal tab.
                             Surface(onClick={ navigate("entry", restore = true) },modifier=Modifier.padding(start=6.dp).size(width=68.dp,height=60.dp).semanticsLabel("Add Entry"),shape=RoundedCornerShape(22.dp),
@@ -166,11 +176,14 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable("entry") { ProjectContent { EntryChoices(vm) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
                                 composable("allocate") { ProjectContent { PaymentsScreen(vm,{navigate("entry-form")},::detail,allocationOnly=true) } }
                                 composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("payments") }) } }
-                                composable("activity") { ProjectContent { key(state.projectId) { WebActivityScreen(vm,activityFilter,{ activityFilter=it },::detail,actions) } } }
+                                composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }
-                                composable("explore") { ProjectContent { key(state.projectId) { WebExploreScreen(vm,::activity,::detail,::navigate,enableReminders={actions.setReminders(true)}) } } }
+                                composable("explore") { Ledger(root = false) }
                                 composable("payments") { ProjectContent { PaymentsScreen(vm,{ navigate("entry-form") },::detail) } }
-                                composable("calendar") { ProjectContent { WebExploreScreen(vm,::activity,::detail,::navigate,"calendar") {actions.setReminders(true)} } }
+                                composable("calendar") { Ledger(root = false) }
+                                composable("search") { ProjectContent { key(state.projectId) {
+                                    LedgerSearch(vm, ledger.forProject(state.projectId).recents, { ledger = ledger.forProject(state.projectId).copy(recents = it) }, ::activity, ::detail)
+                                } } }
                                 dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()}) { ProjectContent { CategoriesScreen(vm) } } }
                                 composable("vendors") { ProjectContent { key(state.projectId) { VendorsScreen(vm,::activity,::detail) } } }
                                 composable("projects") { ProjectsScreen(vm,actions) }
@@ -178,7 +191,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))
                                 } }
                                 dialog("settings",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { key(state.projectId) { NativeModal("Project settings",{nav.navigateUp()}) {
-                                    SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")})
+                                    // Settings closes first, so a restore that closes Backup leaves no dialog behind.
+                                    SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")}) { nav.popBackStack("settings", true); navigate("backup") }
                                 } } }
                                 dialog("detail/{type}/{id}",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { entry -> ProjectContent { key(state.projectId) {
                                     NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";else->"Entry details"},{nav.navigateUp()}) {

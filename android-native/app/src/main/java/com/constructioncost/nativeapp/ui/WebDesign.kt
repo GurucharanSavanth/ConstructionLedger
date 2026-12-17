@@ -48,8 +48,6 @@ internal object WebColors {
     val alertInk = Color(0xFF3A1406)
     // Unpaid money; told apart from settled under colour-vision simulation, and always labelled too.
     val gaugeUnpaid = Color(0xFFF2814E)
-    // Categorical slots pass colour-vision and contrast checks on white; the sixth is the neutral "Other".
-    val chart = listOf(Color(0xFF00826E), Color(0xFFC96F12), Color(0xFF3566B0), Color(0xFFB0446F), Color(0xFF6E8B1F), Color(0xFF8C9691))
     val baseline = Color(0xFF7F8F88)
 }
 
@@ -97,9 +95,10 @@ internal fun WebIcon(name: String, modifier: Modifier = Modifier, tint: Color = 
 private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
     "home" -> if (filled) R.drawable.ic_home_fill else R.drawable.ic_home
     "entry" -> if (filled) R.drawable.ic_add_box_fill else R.drawable.ic_add_box
-    "activity" -> if (filled) R.drawable.ic_history_fill else R.drawable.ic_history
+    "activity" -> R.drawable.ic_receipt_long
+    "vendors" -> R.drawable.ic_group
+    "menu" -> R.drawable.ic_menu
     "documents" -> if (filled) R.drawable.ic_folder_fill else R.drawable.ic_folder
-    "explore" -> if (filled) R.drawable.ic_bar_chart_fill else R.drawable.ic_bar_chart
     "time" -> R.drawable.ic_history
     "download" -> R.drawable.ic_download
     "share" -> R.drawable.ic_share
@@ -156,7 +155,7 @@ internal fun WebTabs(options: List<Pair<String,String>>, selected: String, modif
             val on = selected == key
             Surface(selected = on, onClick = { select(key) }, shape = CircleShape, color = if(on) WebColors.blue else Color.Transparent,
                 contentColor = if(on) Color.White else WebColors.ink,
-                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 46.dp).semantics { describe(key)?.let { contentDescription = it } }) {
+                modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp).semantics { describe(key)?.let { contentDescription = it } }) {
                 Box(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                     Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                 }
