@@ -97,7 +97,7 @@ class WorkflowRestartTest {
     private suspend fun assertLedger(context: Context, repository: LedgerRepository, date: String) {
         repository.validateStorage()
         assertEquals(LedgerSummary(recordedPaise = 10_000, paidPaise = 7_000, outstandingPaise = 5_000,
-            advancePaise = 2_000, upcomingPaise = 5_000, budgetPaise = 50_000, commitmentPaise = 20_000), repository.summary("north", LocalDate.parse(date)).first())
+            advancePaise = 2_000, upcomingPaise = 5_000, budgetPaise = 50_000, commitmentPaise = 20_000, billCount = 1, openBillCount = 1), repository.summary("north", LocalDate.parse(date)).first())
         assertEquals(0L, repository.summary("south").first().recordedPaise)
         assertEquals(listOf("invoice"), repository.expenses("north").first().map { it.id })
         assertEquals(5, repository.payments("north").first().size)

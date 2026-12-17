@@ -170,13 +170,15 @@ internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) 
         checkJob = scope.launch {
             try {
                 release = checkLatest(context)
+                checked = true
                 if (showResult && release == null) message = "BuildLedger is up to date."
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { if (showResult) { retryCheck = true; message = updateFailureMessage(error) } }
+            catch (error: Exception) { checked = true; if (showResult) { retryCheck = true; message = updateFailureMessage(error) } }
             finally { busy = false }
         }
     }
-    LaunchedEffect(Unit) { if (!manual && !checked) { checked = true; check(false) } }
+    // Only a check that finished counts: a rotation cancels the one in flight, and the new screen starts it again.
+    LaunchedEffect(Unit) { if (!manual && !checked) check(false) }
     if (manual) OutlinedButton({ check(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { WebIcon("download"); Spacer(Modifier.width(12.dp)); Text(if (busy) "Checking updates…" else "Check for updates") }
     if (manual) {
         Text("Installed version: ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", style = MaterialTheme.typography.bodyMedium)

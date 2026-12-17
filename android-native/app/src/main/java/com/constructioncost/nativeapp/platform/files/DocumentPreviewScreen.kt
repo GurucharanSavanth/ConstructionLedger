@@ -51,16 +51,23 @@ internal fun previewText(file: File): String = file.reader(Charsets.UTF_8).use {
     text.toString()
 }
 
-internal fun previewChunks(text: String): List<String> = text.lines().flatMap { line ->
-    buildList {
-        var start = 0
-        do {
-            var end = minOf(start + 4096, line.length)
-            if (end < line.length && Character.isHighSurrogate(line[end - 1])) end--
-            add(line.substring(start, end))
-            start = end
-        } while (start < line.length)
-    }
+internal const val PREVIEW_CHUNK_LIMIT = 20_000
+
+/** The preview's rows: each line, long ones split, and never more than the limit plus a notice. */
+internal fun previewChunks(text: String): List<String> {
+    val chunks = text.lineSequence().flatMap { line ->
+        sequence {
+            var start = 0
+            do {
+                var end = minOf(start + 4096, line.length)
+                if (end < line.length && Character.isHighSurrogate(line[end - 1])) end--
+                yield(line.substring(start, end))
+                start = end
+            } while (start < line.length)
+        }
+    }.take(PREVIEW_CHUNK_LIMIT + 1).toMutableList()
+    if (chunks.size > PREVIEW_CHUNK_LIMIT) chunks[PREVIEW_CHUNK_LIMIT] = "Preview limited to the first 20,000 lines. Export the original to read the complete file."
+    return chunks
 }
 
 internal fun previewImage(file: File, maxPixels: Long = 4_000_000L): Bitmap {
@@ -117,7 +124,7 @@ internal fun AttachmentThumbnail(info: AttachmentInfo, store: AttachmentStore, s
 fun DocumentPreviewScreen(info: AttachmentInfo, store: AttachmentStore, back: () -> Unit, external: () -> Unit) {
     BackHandler(onBack = back)
     var bitmap by remember(info.id) { mutableStateOf<Bitmap?>(null) }
-    var text by remember(info.id) { mutableStateOf<String?>(null) }
+    var chunks by remember(info.id) { mutableStateOf<List<String>?>(null) }
     var file by remember(info.id) { mutableStateOf<File?>(null) }
     var error by remember(info.id) { mutableStateOf<String?>(null) }
     var zoom by rememberSaveable(info.id) { mutableFloatStateOf(1f) }
@@ -127,9 +134,9 @@ fun DocumentPreviewScreen(info: AttachmentInfo, store: AttachmentStore, back: ()
             val preview = withContext(Dispatchers.IO) {
                 val verified = store.verifiedFile(info)
                 Triple(verified, if (!media && info.mimeType.startsWith("image/")) previewImage(verified) else null,
-                    if (!media && !info.mimeType.startsWith("image/")) previewText(verified) else null)
+                    if (!media && !info.mimeType.startsWith("image/")) previewChunks(previewText(verified)) else null)
             }
-            file = preview.first; bitmap = preview.second; text = preview.third
+            file = preview.first; bitmap = preview.second; chunks = preview.third
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { error = "This file cannot be opened. Try opening it with another installed app." }
     }
@@ -139,7 +146,7 @@ fun DocumentPreviewScreen(info: AttachmentInfo, store: AttachmentStore, back: ()
             if (media) {
                 if (file == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
                 file?.let { LocalMediaPreview(info, it) { error = "This media cannot be played. Try opening it with another installed app." } }
-            } else if (bitmap == null && text == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            } else if (bitmap == null && chunks == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
             bitmap?.let { image ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -154,10 +161,9 @@ fun DocumentPreviewScreen(info: AttachmentInfo, store: AttachmentStore, back: ()
                     }
                 }
             }
-            text?.let { content ->
-                val chunks = remember(content) { previewChunks(content) }
+            chunks?.let { rows ->
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-                    items(chunks.size) { index -> Text(chunks[index]) }
+                    items(rows.size) { index -> Text(rows[index]) }
                 }
             }
         }

@@ -3,8 +3,10 @@ package com.constructioncost.nativeapp.ui
 import com.constructioncost.nativeapp.domain.ExpenseFilter
 import com.constructioncost.nativeapp.domain.InstalmentRow
 import com.constructioncost.nativeapp.domain.PaymentRow
+import com.constructioncost.nativeapp.domain.typedDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.time.LocalDate
 
@@ -49,6 +51,22 @@ class LedgerScreenTest {
         assertEquals("Work log", workSays("Work duration: 59 seconds"))
         assertEquals("Work log", workSays("Water twice a day"))
         assertEquals("Work log", workSays(null))
+    }
+
+    @Test fun askingAllForOverduePlansDropsWhatOnlyBillsHave() {
+        val narrowed = ExpenseFilter(query = "cement", fromDate = "2026-01-01", toDate = "2026-02-01", classificationId = "head", vendorId = "steel",
+            status = "OVERDUE", sort = "DATE_ASC", directClassification = true, materialName = "Sand", missingVendor = true, postedOnly = true, costNature = "Labour")
+        assertEquals(ExpenseFilter(query = "cement", fromDate = "2026-01-01", toDate = "2026-02-01", status = "OVERDUE", sort = "DATE_ASC"), allFilter(narrowed))
+        // Settled lists bills as well, so their cost head still narrows it.
+        assertEquals(narrowed.copy(status = "SETTLED"), allFilter(narrowed.copy(status = "SETTLED")))
+    }
+
+    @Test fun aTypedDateNeedsAFourDigitYear() {
+        assertNull(filterError(ExpenseFilter(fromDate = "0000-01-01", toDate = "9999-12-31")))
+        assertEquals("Enter a valid from date.", filterError(ExpenseFilter(fromDate = "+10000-01-01")))
+        assertEquals("Enter a valid to date.", filterError(ExpenseFilter(toDate = "-0001-12-31")))
+        assertEquals(LocalDate.of(2024, 2, 29), typedDate("2024-02-29"))
+        assertThrows(IllegalArgumentException::class.java) { typedDate("+10000-01-01") }
     }
 
     private val today = LocalDate.of(2026, 3, 1)

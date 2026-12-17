@@ -133,6 +133,12 @@ class LegacyImportMapperTest {
         } finally { repository.close() }
     }
 
+    @Test fun aYearOutsideFourDigitsIsRefusedNotSwappedForAnotherDate() {
+        val bad = fixture().apply { getJSONArray("bills").getJSONObject(0).put("date", "+10000-01-01").put("recordedAt", "2026-01-02T00:00:00Z") }
+        val refused = assertThrows(IllegalArgumentException::class.java) { LegacyImportMapper(context).map(bad) }
+        assertEquals("Legacy record has a year outside 0000 to 9999", refused.message)
+    }
+
     @Test fun orphanedAllocationCannotReplaceLedger() {
         val bad = fixture().apply { getJSONArray("allocations").getJSONObject(0).put("billId", "missing") }
         assertThrows(IllegalArgumentException::class.java) { LegacyImportMapper(context).map(bad) }

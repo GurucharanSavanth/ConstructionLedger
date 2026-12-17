@@ -7,7 +7,10 @@ import android.content.ContextWrapper
 import android.net.Uri
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
+import com.constructioncost.nativeapp.domain.ActivityNote
+import com.constructioncost.nativeapp.domain.CommitmentInput
 import com.constructioncost.nativeapp.domain.ExpenseInput
+import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.PaymentInput
@@ -23,6 +26,47 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class RecordBoundariesTest {
+    @Test fun newEntriesNeedFourDigitYearsAndStoredOnesOutsideStayAsSaved() = runBlocking<Unit> {
+        // A real file, so that startup validation can run on it.
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val root = File(base.cacheDir, "year-range-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        val repository = LedgerRepository(object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
+            override fun getDatabasePath(name: String) = File(root, "databases/$name").apply { parentFile?.mkdirs() }
+        })
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            val over = "+10000-01-01"
+            fun refused(name: String, result: Result<*>) = assertEquals(name, "Use a year from 0000 to 9999.", result.exceptionOrNull()?.message)
+            repository.savePayment(PaymentInput(id = "last", projectId = "house", amountPaise = 100, date = "9999-12-31"))
+            refused("bill", runCatching { repository.saveExpense(ExpenseInput(projectId = "house", description = "Bill", amountPaise = 100, date = over)) })
+            refused("payment", runCatching { repository.savePayment(PaymentInput(projectId = "house", amountPaise = 100, date = over)) })
+            refused("reversal", runCatching { repository.reversePayment("last", "Wrong", over) })
+            refused("plan", runCatching { repository.saveInstalment(InstalmentInput(projectId = "house", title = "Plan", amountPaise = 100, dueDate = over)) })
+            refused("contract", runCatching { repository.saveCommitment(CommitmentInput(projectId = "house", title = "Contract", amountPaise = 100, date = over)) })
+            refused("work log", runCatching { repository.saveNote(ActivityNote("note", "house", "Note", over, "")) })
+
+            // A row saved before the rule comes back from a restore exactly as it was.
+            repository.savePayment(PaymentInput(id = "old", projectId = "house", amountPaise = 100, date = "2026-01-01"))
+            val records = repository.exportRecords()
+            val payments = records.getJSONArray("payments")
+            (0 until payments.length()).map(payments::getJSONObject).single { it.getString("id") == "old" }.put("date", over)
+            repository.replaceRecords(records)
+            repository.validateStorage()
+            assertEquals(over, repository.payments("house").first().single { it.id == "old" }.date)
+            // As text "2026" sorts after "+10000"; as dates it is earlier, so the money cannot come back before it left.
+            assertEquals("A refund or reversal can't be dated before the payment",
+                runCatching { repository.reversePayment("old", "Wrong", "2026-12-17") }.exceptionOrNull()?.message)
+            // Correcting it reverses the stored date and posts the replacement in range.
+            val state = repository.paymentEditState("old")
+            val replacement = repository.replacePayment("old", state.fingerprint, 100, "2026-12-17", null, "", "", "Fix the year", "fix-year")
+            val after = repository.payments("house").first()
+            assertEquals("2026-12-17", after.single { it.id == replacement }.date)
+            assertEquals(over, after.single { it.originalPaymentId == "old" }.date)
+        } finally { repository.close(); root.deleteRecursively() }
+    }
+
     @Test fun crossProjectTotalsRemainValidThroughStartupAndBackupRestore() = runBlocking<Unit> {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         fun sandbox(label: String): Pair<Context, File> {

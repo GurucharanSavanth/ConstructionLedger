@@ -150,7 +150,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     private fun id(value: String) { require(value.isNotBlank() && value.length <= 200 && value.none { it.isISOControl() }) { "Invalid identifier" } }
     private fun text(value: String) { require(value.isNotBlank() && value.length <= 10000) { "Enter a name or description" } }
     private fun invoiceNumber(value: String) { require(value.length <= 200 && value.none(Char::isISOControl)) { "Invalid invoice number" } }
+    // Stored rows keep whatever ISO date they were saved with; only a new entry has to be in the typed range.
     private fun date(value: String) { require(LocalDate.parse(value).toString() == value) { "Use an ISO date" } }
+    private fun entryDate(value: String) { typedDate(value); date(value) }
     private fun positive(value: Long) { require(value > 0) { "Amount must be positive" } }
     private fun project(value: String) { require(row("projects", value) != null) { "Project missing" } }
     private fun related(table: String, value: String?, projectId: String, vendorId: String? = null): JSONObject? {
@@ -657,7 +659,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
     suspend fun saveExpense(input: ExpenseInput): String = write {
         val request = canonical(expenseRequest(input)); if (input.revision == null) retry("expenses", input.idempotencyKey, request)?.let { return@write it }
-        id(input.id); project(input.projectId); text(input.description); invoiceNumber(input.invoiceNumber); positive(input.amountPaise); date(input.date); require(input.mode in MODES)
+        id(input.id); project(input.projectId); text(input.description); invoiceNumber(input.invoiceNumber); positive(input.amountPaise); entryDate(input.date); require(input.mode in MODES)
         if (input.mode == "CALCULATED") {
             val calculation = requireNotNull(input.calculation) { "Calculated expense needs its input values" }
             require(Money.calculate(calculation).totalPaise == input.amountPaise) { "Calculated total does not reconcile" }
@@ -898,7 +900,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     // replacingPaise: an edit of an existing payment may stay on a since-cancelled schedule if it doesn't add cash to it.
     private fun savePaymentInternal(input: PaymentInput, replacingPaise: Long? = null): String {
         val request = canonical(paymentRequest(input)); retry("payments", input.idempotencyKey, request)?.let { return it }
-        id(input.id); project(input.projectId); positive(input.amountPaise); date(input.date); require(row("payments", input.id) == null) { "Payments are immutable" }
+        id(input.id); project(input.projectId); positive(input.amountPaise); entryDate(input.date); require(row("payments", input.id) == null) { "Payments are immutable" }
         related("vendors", input.vendorId, input.projectId)
         related("instalments", input.instalmentId, input.projectId, input.vendorId)?.let { plan ->
             require(!plan.getBoolean("cancelled") || replacingPaise != null && input.amountPaise <= replacingPaise) { "Cannot pay a cancelled schedule" }
@@ -918,6 +920,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     suspend fun reversePayment(id: String, reason: String, date: String, idempotencyKey: String? = null): String = correctPayment(id, null, reason, date, idempotencyKey)
     suspend fun refundPayment(id: String, amountPaise: Long, reason: String, date: String, idempotencyKey: String? = null): String = correctPayment(id, amountPaise, reason, date, idempotencyKey)
     private suspend fun correctPayment(id: String, refund: Long?, reason: String, date: String, key: String?): String = write {
+        entryDate(date)
         correctPaymentInternal(id, refund, reason, date, key)
     }
     private fun correctPaymentInternal(id: String, refund: Long?, reason: String, date: String, key: String? = null): String {
@@ -932,8 +935,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             return existing.getString("id")
         }
         val original = row("payments", id) ?: error("Original payment missing"); require(original.getString("kind") == "PAYMENT")
-        // ISO dates compare as strings; an earlier date would show cash returning before it went out.
-        require(date >= original.getString("date")) { "A refund or reversal can't be dated before the payment" }
+        // An earlier date would show cash returning before it went out. Compared as dates: an old row's year may not sort as text.
+        require(!LocalDate.parse(date).isBefore(LocalDate.parse(original.getString("date")))) { "A refund or reversal can't be dated before the payment" }
         val previous = rows("SELECT * FROM payments WHERE originalPaymentId=?", id)
         require(previous.none { it.getString("kind") == "REVERSAL" }) { "Payment already reversed" }
         val remaining = Math.subtractExact(original.getLong("amountPaise"), Money.sum(previous.map { it.getLong("amountPaise") }))
@@ -951,7 +954,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
 
     suspend fun saveCommitment(input: CommitmentInput): String = write {
-        id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); date(input.date); related("vendors", input.vendorId, input.projectId)
+        id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); entryDate(input.date); related("vendors", input.vendorId, input.projectId)
         input.calculation?.let { require(Money.calculate(it).totalPaise == input.amountPaise) { "Calculated commitment does not reconcile" } }
         val before = row("commitments", input.id); before?.let { require(it.getString("projectId") == input.projectId && !it.getBoolean("archived")) { "Archived agreement cannot be edited" } }
         require(before != null || input.revision == null) { "Saved agreement no longer exists; discard this stale edit or create a new entry" }
@@ -992,7 +995,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
     suspend fun saveInstalment(input: InstalmentInput): String = write { saveInstalmentInternal(input) }
     private fun saveInstalmentInternal(input: InstalmentInput, checkCommitment: Boolean = true): String {
-        id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); date(input.dueDate); require(input.reminderDays in 0..365) { "Reminder lead days must be 0 to 365" }; related("vendors", input.vendorId, input.projectId)
+        id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); entryDate(input.dueDate); require(input.reminderDays in 0..365) { "Reminder lead days must be 0 to 365" }; related("vendors", input.vendorId, input.projectId)
         val commitment = related("commitments", input.commitmentId, input.projectId, input.vendorId)
         val before = row("instalments", input.id)
         require(commitment == null || !commitment.getBoolean("archived") || before?.nullable("commitmentId") == input.commitmentId) { "This agreement is archived; choose an active agreement" }
@@ -1028,7 +1031,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     private fun reminderId(instalmentId: String): String =
         rows("SELECT id FROM reminders WHERE instalmentId=?", instalmentId).singleOrNull()?.getString("id") ?: instalmentId
     suspend fun saveNote(note: ActivityNote, expectedRevision: Long? = null) = write {
-        id(note.id); project(note.projectId); text(note.title); date(note.date)
+        id(note.id); project(note.projectId); text(note.title); entryDate(note.date)
         val before = row("activity_entries", note.id); before?.let { require(it.getString("projectId") == note.projectId) }
         require(if (expectedRevision == null) before == null else before != null) { "Note changed or missing; reload this record" }
         save("activity_entries", json("id" to note.id, "projectId" to note.projectId, "title" to note.title, "date" to note.date, "note" to note.note, "revision" to revision(before, expectedRevision)))

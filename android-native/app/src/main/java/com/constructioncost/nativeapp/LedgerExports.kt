@@ -6,6 +6,9 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.core.graphics.withTranslation
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.LedgerSummary
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -100,7 +103,13 @@ object LedgerExports {
             val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 21f; typeface = Typeface.DEFAULT_BOLD }
             val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f }
             canvas.drawText("BuildLedger project report", 42f, 55f, title)
-            canvas.drawText("Generated ${LocalDate.now()}  |  ${projectName.take(44)}", 42f, 86f, body)
+            // The whole name, wrapped: two projects can share their first words. A very long one loses its middle, never its end.
+            val name = projectName.replace(Regex("\\s+"), " ").let { if (it.length > 1_000) it.take(700) + " ... " + it.takeLast(300) else it }
+            val heading = "Generated ${LocalDate.now()}  |  $name"
+            val wrapped = StaticLayout.Builder.obtain(heading, 0, heading.length, TextPaint(body), 511).setIncludePad(false).build()
+            canvas.withTranslation(42f, 86f - wrapped.getLineBaseline(0)) { wrapped.draw(this) }
+            // The figures move down by however many extra lines the name took.
+            canvas.translate(0f, (wrapped.getLineBottom(wrapped.lineCount - 1) - wrapped.getLineBottom(0)).toFloat())
             canvas.drawText("Recorded expenditure: ${Money.input(summary.recordedPaise)} INR", 42f, 135f, body)
             canvas.drawText("Actual payments: ${Money.input(summary.paidPaise)} INR", 42f, 164f, body)
             canvas.drawText("Outstanding incurred cost: ${Money.input(summary.outstandingPaise)} INR", 42f, 193f, body)

@@ -11,6 +11,7 @@ import android.os.Bundle
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertNotSame
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import org.junit.Assert.assertEquals
@@ -39,6 +40,24 @@ class UpdateRetryTest {
         compose.onNodeWithText("Retry").assertExists()
         compose.runOnIdle { assertEquals(2, attempts) }
     }
+    @Test fun automaticCheckCutShortByRecreationRunsAgainAndAFinishedOneDoesNot() {
+        val restoration = StateRestorationTester(compose)
+        val attempts = AtomicInteger()
+        val answer = CompletableDeferred<AppRelease?>()
+        restoration.setContent {
+            MaterialTheme { Column { AppUpdates(checkLatest = { attempts.incrementAndGet(); answer.await() }) } }
+        }
+        compose.waitUntil(5_000) { attempts.get() == 1 }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitUntil(5_000) { attempts.get() == 2 }
+        answer.complete(AppRelease("fixture", "https://github.com/fixture.apk", 1, "0".repeat(64), "9.0"))
+        compose.onNodeWithText("BuildLedger 9.0 available").assertExists()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        compose.onNodeWithText("BuildLedger 9.0 available").assertExists()
+        compose.runOnIdle { assertEquals("A finished check is not repeated", 2, attempts.get()) }
+    }
+
     @Test fun failedCheckRetainsRetryAcrossActualActivityRecreation() {
         val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val attempts = AtomicInteger()

@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
-import java.time.LocalDate
 
 @Composable
 internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, dismiss: () -> Unit,
@@ -48,7 +47,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
         TextButton({
             validation = runCatching {
                 val value = Money.parse(amount)
-                LocalDate.parse(date)
+                typedDate(date)
                 require(reason.isNotBlank()) { "Enter a reason for this correction." }
                 require(followsAmount || value >= Money.sum(original.allocations.map { it.amountPaise })) {
                     "The payment cannot be less than its existing allocations."

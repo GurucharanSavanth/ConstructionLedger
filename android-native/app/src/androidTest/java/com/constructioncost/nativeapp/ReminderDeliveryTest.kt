@@ -13,7 +13,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.constructioncost.nativeapp.ui.LedgerViewModel
 import com.constructioncost.nativeapp.ui.TestPreferences
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -288,5 +290,104 @@ class ReminderDeliveryTest {
             check(sandbox.canonicalFile.parentFile == base.cacheDir.canonicalFile)
             sandbox.deleteRecursively()
         }
+    }
+
+    /** A throwaway ledger with [count] schedules due today and reminders on; preferences and notifications are put back. */
+    private fun dueSchedules(count: Int, body: suspend CoroutineScope.(Context, LedgerRepository, () -> Set<String>) -> Unit) = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val base = instrumentation.targetContext
+        check(base.packageName.endsWith(".verification")) { "Use the disposable verification application" }
+        val sandbox = File(base.cacheDir, "reminder-due-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        // An Application, because the ViewModel is handed one.
+        val context = object : Application() {
+            init { attachBaseContext(base) }
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
+            override fun getDatabasePath(name: String) = File(sandbox, name)
+            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
+                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
+            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
+                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
+        }
+        val previous = base.ledgerPreferences.data.first()
+        val manager = base.getSystemService(NotificationManager::class.java)
+        fun posted() = manager.activeNotifications.filter {
+            it.notification.channelId == "local_instalments" && (it.tag?.startsWith("due-") == true || it.tag == ReminderScheduler.OVERFLOW_TAG)
+        }.mapNotNull { it.tag }.toSet()
+        val repository = LedgerRepository(context)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(base.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            manager.cancelAll()
+            base.ledgerPreferences.edit {
+                it[stringPreferencesKey("settings")] = JSONObject().put("reminders", true).toString()
+                it.remove(stringPreferencesKey("reminder_deliveries"))
+            }
+            repository.saveProject(ProjectInfo("due-project", "Due fixture"))
+            repeat(count) { index -> repository.saveInstalment(InstalmentInput(
+                id = "due-%02d".format(index), projectId = "due-project", title = "Schedule $index",
+                amountPaise = 5_000, dueDate = LocalDate.now().toString(), remind = true)) }
+            body(context, repository, ::posted)
+        } finally {
+            manager.cancelAll()
+            ReminderScheduler.configure(base, false)
+            base.ledgerPreferences.edit { it.clear(); it.plusAssign(previous) }
+            repository.close()
+            check(sandbox.canonicalFile.parentFile == base.cacheDir.canonicalFile)
+            sandbox.deleteRecursively()
+        }
+    }
+
+    @Test fun aDismissedReminderStaysAwayAfterAnUnrelatedSaveWhilePromotionsStillPost() = dueSchedules(21) { context, repository, posted ->
+        val manager = context.getSystemService(NotificationManager::class.java)
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while (posted().size != 21) delay(50) }
+        fun dismiss(tag: String) {
+            manager.cancel(tag, 0)
+            val deadline = System.currentTimeMillis() + 5_000
+            while (tag in posted()) { check(System.currentTimeMillis() < deadline) { "$tag was not dismissed" }; Thread.sleep(50) }
+        }
+        suspend fun unrelatedSave(name: String) {
+            repository.saveProject(ProjectInfo(name, "Unrelated save"))
+            ReminderScheduler.refreshPosted(context, repository)
+            delay(1_000)
+        }
+        dismiss("due-05")
+        unrelatedSave("first")
+        assertFalse("A save brought a dismissed reminder back", "due-05" in posted())
+        assertEquals(20, posted().size)
+
+        // A changed amount is news again.
+        repository.savePayment(PaymentInput(projectId = "due-project", amountPaise = 1_000, date = LocalDate.now().toString(), instalmentId = "due-05"))
+        ReminderScheduler.refreshPosted(context, repository)
+        withTimeout(10_000) { while ("due-05" !in posted()) delay(50) }
+
+        // A slot opening still posts the schedule the summary was covering, and nothing that was dismissed.
+        dismiss("due-06")
+        repository.savePayment(PaymentInput(projectId = "due-project", amountPaise = 5_000, date = LocalDate.now().toString(), instalmentId = "due-00"))
+        ReminderScheduler.refreshPosted(context, repository)
+        withTimeout(10_000) { while ("due-20" !in posted()) delay(50) }
+        delay(1_000)
+        assertFalse("A promotion brought a dismissed reminder back", "due-06" in posted())
+    }
+
+    @Test fun turningRemindersOffDuringABurstLeavesNothingPosted() = dueSchedules(51) { context, repository, posted ->
+        val viewModels = ViewModelStore()
+        lateinit var vm: LedgerViewModel
+        withContext(Dispatchers.Main) {
+            vm = LedgerViewModel(context, repository, SavedStateHandle(), context.ledgerPreferences)
+            viewModels.put("ledger", vm)
+        }
+        try {
+            withTimeout(5_000) { while (!vm.state.value.ready) delay(50) }
+            val sending = launch(Dispatchers.IO) { ReminderScheduler.notifyDue(context, repository) }
+            // The 21 submissions are paced 300 ms apart, so most are still to come.
+            withTimeout(10_000) { while (posted().isEmpty()) delay(20) }
+            assertTrue(sending.isActive)
+            withContext(Dispatchers.Main) { vm.applyReminderPermissionResult(false) }
+            sending.join()
+            withTimeout(5_000) { while (posted().isNotEmpty()) delay(50) }
+            delay(1_000)
+            assertEquals(emptySet<String>(), posted())
+        } finally { withContext(Dispatchers.Main) { viewModels.clear() } }
     }
 }

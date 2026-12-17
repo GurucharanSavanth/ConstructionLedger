@@ -63,6 +63,17 @@ object ReminderScheduler {
         check(scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) { "Could not schedule local reminders" }
     }
 
+    /**
+     * [configure] for a change of the setting. Turning reminders off waits for a delivery in progress, which stops at
+     * its next pause, so nothing is posted after the notifications are cancelled.
+     */
+    internal suspend fun setEnabled(context: Context, enabled: Boolean) {
+        if (enabled) configure(context, true) else notificationMutex.withLock { configure(context, false) }
+    }
+
+    private suspend fun switchedOn(context: Context) =
+        JSONObject(context.ledgerPreferences.data.first()[stringPreferencesKey("settings")] ?: "{}").optBoolean("reminders")
+
     internal suspend fun refreshPosted(context: Context, repository: LedgerRepository) {
         try {
             reconcile(context, repository, postedOnly = true)
@@ -106,8 +117,7 @@ object ReminderScheduler {
         reconcileLocked(context, repo, postedOnly)
     }
     private suspend fun reconcileLocked(context: Context, repo: LedgerRepository, postedOnly: Boolean) {
-        val settings = context.ledgerPreferences.data.first()[stringPreferencesKey("settings")]
-        if (!JSONObject(settings ?: "{}").optBoolean("reminders")) { configure(context, false); return }
+        if (!switchedOn(context)) { configure(context, false); return }
         if (!permissionGranted(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Instalment reminders", NotificationManager.IMPORTANCE_DEFAULT))
@@ -161,7 +171,8 @@ object ReminderScheduler {
                 delivered.put(reminder.id, fingerprint)
                 continue
             }
-            if (!postedOnly && delivered.optString(reminder.id) == fingerprint) continue
+            // Sent today and no longer showing means it was dismissed; a refresh must not bring that back.
+            if ((!postedOnly || reminder.id !in postedIds) && delivered.optString(reminder.id) == fingerprint) continue
             val intent = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java)
                 .setData("buildledger://reminder/${Uri.encode(reminder.projectId)}/${Uri.encode(reminder.id)}".toUri())
                 .putExtra(PROJECT_EXTRA, reminder.projectId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -169,6 +180,7 @@ object ReminderScheduler {
             // Stay below Android's per-package update rate, including the initial individual burst.
             val waitMillis = lastSubmissionMillis + 300L - android.os.SystemClock.elapsedRealtime()
             if (waitMillis > 0) kotlinx.coroutines.delay(waitMillis)
+            if (!switchedOn(context)) return
             manager.notify(reminder.id, 0, NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_stat_ledger)
                 .setContentTitle(if (reminder.id == OVERFLOW_TAG) "More construction payment reminders" else "Construction payment reminder")

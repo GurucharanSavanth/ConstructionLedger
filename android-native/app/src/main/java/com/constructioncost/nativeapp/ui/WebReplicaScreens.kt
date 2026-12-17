@@ -184,7 +184,8 @@ internal fun workSays(note:String?):String {
 
 /** Everything recorded, in the order it was entered. */
 @Composable
-internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(ExpenseFilter)->Unit,detail:(String,String)->Unit,actions:UiActions,header:@Composable ()->Unit) {
+internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(ExpenseFilter)->Unit,detail:(String,String)->Unit,actions:UiActions,header:@Composable ()->Unit) {
+    val filter=allFilter(stored)
     val state by vm.state.collectAsStateWithLifecycle()
     val project=state.projectId
     var type by rememberSaveable(project) { mutableStateOf("ALL") }
@@ -311,7 +312,7 @@ internal fun LedgerAll(vm:LedgerViewModel,filter:ExpenseFilter,setFilter:(Expens
     }
     if(showFilters) FilterSheet("Filter activity",filter,classes,error,date.today,
         // A new status covers more than one record type, so it must not stay narrowed by an earlier type chip.
-        { if(it.status!=filter.status) type="ALL";setFilter(it) },{ showFilters=false }) {
+        { if(it.status!=filter.status) type="ALL";setFilter(it) },{ showFilters=false },costHead=filter.status!="OVERDUE") {
         LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it.take(200))) })
         Column {
             Text("Show only",style=MaterialTheme.typography.titleMedium)
@@ -339,17 +340,17 @@ internal fun FilterPill(label:String,description:String,remove:()->Unit) {
         colors=InputChipDefaults.inputChipColors(selectedContainerColor=WebColors.mint,selectedLabelColor=WebColors.ink))
 }
 
-/** Cost head and dates, shared by Bills and All; [extra] goes above them. */
+/** Cost head and dates, shared by Bills and All; [extra] goes above them. [costHead] is off where the list has none. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FilterSheet(title:String,filter:ExpenseFilter,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit,extra:@Composable ()->Unit={}) {
+internal fun FilterSheet(title:String,filter:ExpenseFilter,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit,costHead:Boolean=true,extra:@Composable ()->Unit={}) {
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     val scope=rememberCoroutineScope()
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=Color.White) {
         Column(Modifier.fillMaxWidth().testTag("filters").imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
             extra()
-            Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" || it.id==filter.classificationId }.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
+            if(costHead) Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" || it.id==filter.classificationId }.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Dates",style=MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {

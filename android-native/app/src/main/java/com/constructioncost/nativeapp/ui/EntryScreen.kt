@@ -17,7 +17,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
-import java.time.LocalDate
 
 internal val costNatureOptions = listOf("" to "Unclassified / Legacy", "Material" to "Material", "Labour" to "Labour",
     "Professional Service" to "Professional Service", "Equipment Purchase" to "Equipment Purchase",
@@ -247,7 +246,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
             item {
                 Button({
                     try {
-                        LocalDate.parse(draft.date)
+                        typedDate(draft.date)
                         require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Choose the supplier suggestion or tap Use new supplier before reviewing." }
                         require(draft.kind == "Payment" || draft.get("description").isNotBlank()) { "Enter a description." }
                         if (draft.kind != "Work log") {

@@ -148,8 +148,8 @@ class ProcessDeathIntegrityTest {
     private suspend fun assertOriginal(context: Context, repository: LedgerRepository, root: File, compareSnapshot: Boolean = true) {
         repository.validateStorage()
         assertEquals(setOf("north", "south"), repository.projects.first().map { it.id }.toSet())
-        assertEquals(LedgerSummary(recordedPaise = 12_345, paidPaise = 4_321, outstandingPaise = 8_345, advancePaise = 321, budgetPaise = 50_000), repository.summary("north").first())
-        assertEquals(LedgerSummary(recordedPaise = 98_765, paidPaise = 9_876, outstandingPaise = 92_765, advancePaise = 3_876, budgetPaise = 150_000), repository.summary("south").first())
+        assertEquals(LedgerSummary(recordedPaise = 12_345, paidPaise = 4_321, outstandingPaise = 8_345, advancePaise = 321, budgetPaise = 50_000, billCount = 1, openBillCount = 1), repository.summary("north").first())
+        assertEquals(LedgerSummary(recordedPaise = 98_765, paidPaise = 9_876, outstandingPaise = 92_765, advancePaise = 3_876, budgetPaise = 150_000, billCount = 1, openBillCount = 1), repository.summary("south").first())
         assertEquals(listOf("north-bill"), repository.expenses("north").first().map { it.id })
         assertEquals(listOf("south-bill"), repository.expenses("south").first().map { it.id })
         assertEquals(listOf("north-cash"), repository.payments("north").first().map { it.id })

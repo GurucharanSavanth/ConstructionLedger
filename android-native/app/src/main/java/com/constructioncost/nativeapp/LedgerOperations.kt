@@ -297,7 +297,7 @@ class LedgerOperations(private val app: ConstructionApplication) {
                 .put("showArchived", settings.optBoolean("showArchived")).toString()
         }
         ReminderScheduler.refreshPosted(app, repository)
-        ReminderScheduler.configure(app, reminders)
+        ReminderScheduler.setEnabled(app, reminders)
     }
 
     private fun preserveRecoveryArtifacts() {

@@ -66,14 +66,18 @@ internal fun ledgerView(filter: ExpenseFilter) = when {
 internal fun LedgerNav.switchTo(to: String) = if (to == view) copy(grouped = false)
     else copy(view = to, grouped = false, filter = ExpenseFilter(query = filter.query, fromDate = filter.fromDate, toDate = filter.toDate, sort = filter.sort))
 
+/** Plans have no cost head, supplier or material here, so asking All for overdue ones drops those; they would only look applied. */
+internal fun allFilter(filter: ExpenseFilter) = if (filter.status != "OVERDUE") filter
+    else ExpenseFilter(query = filter.query, fromDate = filter.fromDate, toDate = filter.toDate, status = filter.status, sort = filter.sort)
+
 /** What Bills asks for: posted bills, and only statuses the bill queries understand. */
 internal fun billsFilter(filter: ExpenseFilter) = filter.copy(postedOnly = true,
     status = when (filter.status) { "SETTLED" -> "PAID"; "BILLS", "PAYMENT", "OVERDUE" -> "ALL"; else -> filter.status })
 
 internal fun filterError(filter: ExpenseFilter): String? = when {
     filter.query.length > 200 -> "Search must be 200 characters or less."
-    filter.fromDate.isNotBlank() && runCatching { LocalDate.parse(filter.fromDate) }.isFailure -> "Enter a valid from date."
-    filter.toDate.isNotBlank() && runCatching { LocalDate.parse(filter.toDate) }.isFailure -> "Enter a valid to date."
+    filter.fromDate.isNotBlank() && runCatching { typedDate(filter.fromDate) }.isFailure -> "Enter a valid from date."
+    filter.toDate.isNotBlank() && runCatching { typedDate(filter.toDate) }.isFailure -> "Enter a valid to date."
     filter.fromDate.isNotBlank() && filter.toDate.isNotBlank() && filter.fromDate > filter.toDate -> "From date must be before to date."
     else -> null
 }

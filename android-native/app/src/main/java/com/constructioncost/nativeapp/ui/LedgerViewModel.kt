@@ -330,7 +330,8 @@ class LedgerViewModel(
                             .put("reminders", actual).toString()
                     }
                 }) return@withLock
-                try { ReminderScheduler.configure(context, actual) }
+                try { ReminderScheduler.setEnabled(context, actual) }
+                catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
                     mutable.value = mutable.value.copy(actionError = "Local reminders could not be scheduled. Try again in Settings.")
                 }
@@ -352,7 +353,7 @@ class LedgerViewModel(
             if (saved && !actual) preferenceStore.edit { current ->
                 current[settingsKey] = JSONObject(current[settingsKey] ?: "{}").put("reminders", false).toString()
             }
-            ReminderScheduler.configure(context, actual)
+            ReminderScheduler.setEnabled(context, actual)
             reflectReminders(actual)
             saved && !actual
         }

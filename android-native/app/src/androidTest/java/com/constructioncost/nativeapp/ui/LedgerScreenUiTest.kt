@@ -214,6 +214,54 @@ class LedgerScreenUiTest {
         compose.onNodeWithText("Bill for head 6").assertDoesNotExist()
     }
 
+    @Test fun overdueDropsTheCostHeadAndOffersNoneInEitherOrderOrAfterRecreation() {
+        val today = LocalDate.now()
+        seed {
+            saveClassification(ClassificationInfo("head", project, "Masonry head", "COST_HEAD"))
+            saveExpense(ExpenseInput(id = "bill", projectId = project, description = "Head bill", amountPaise = 10_000, date = today.toString(),
+                classifications = listOf(ClassificationPart("head", "COST", 10_000))))
+            saveInstalment(InstalmentInput(id = "late", projectId = project, title = "Unrelated late plan", amountPaise = 5_000, dueDate = today.minusDays(2).toString()))
+        }
+        val restoration = StateRestorationTester(compose)
+        start { restoration.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("All")
+        await("Head bill")
+        val costHead = hasContentDescription("Cost head: ", substring = true)
+        fun openFilters() { compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick(); await("Filter activity") }
+        fun showResults() = compose.onNodeWithText("Show results").performScrollTo().performClick()
+        fun chooseHead() {
+            compose.onNode(costHead).performScrollTo().performClick()
+            compose.onNode(hasText("Masonry head") and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+        }
+        fun overdue() = compose.onNode(hasText("Overdue planned payments") and isSelectable()).performScrollTo().performClick()
+        fun onlyTheLatePlan() {
+            await("Unrelated late plan")
+            compose.waitUntil(15_000) { compose.onAllNodesWithText("Head bill").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithContentDescription("Remove filter: Overdue planned payments").assertExists()
+            compose.onNodeWithContentDescription("Remove filter: Masonry head").assertDoesNotExist()
+        }
+
+        // Cost head first, then Overdue.
+        openFilters()
+        chooseHead()
+        overdue()
+        compose.onNode(costHead).assertDoesNotExist()
+        showResults()
+        onlyTheLatePlan()
+        restoration.emulateSavedInstanceStateRestore()
+        onlyTheLatePlan()
+
+        // Overdue first: there is no cost head to pick until another status is chosen.
+        compose.onNodeWithText("Clear filters").performClick()
+        await("Head bill")
+        openFilters()
+        overdue()
+        compose.onNode(costHead).assertDoesNotExist()
+        showResults()
+        onlyTheLatePlan()
+    }
+
     @Test fun theCashBookKeepsARunningTotalAndSaysWhereEachPaymentWent() {
         seed {
             saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
