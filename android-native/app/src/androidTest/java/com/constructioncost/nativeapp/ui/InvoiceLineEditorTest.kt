@@ -128,7 +128,7 @@ class InvoiceLineEditorTest {
             .with("invoiceLines", JSONArray(ids.map { id -> LedgerViewModel.lineJson(ExpenseLineInput(id, id, mapOf("a" to 333L, "b" to 333L, "c" to 334L).getValue(id))) }).toString())
         val entered = LedgerViewModel.expense(draft("a", "b", "c")).lines.associate { it.id to it.amountPaise }
         val reloaded = LedgerViewModel.expense(draft("c", "a", "b")).lines.associate { it.id to it.amountPaise }
-        assertEquals(mapOf("a" to 392L, "b" to 392L, "c" to 396L), entered)
+        assertEquals(mapOf("a" to 393L, "b" to 393L, "c" to 394L), entered)
         assertEquals(entered, reloaded)
     }
 

@@ -13,7 +13,7 @@ export function proportional(total,weights) {
     const weight=sum(weights); if (!weight) return [total,...weights.slice(1).map(()=>0)];
     // Same split as the apps: round down, then one leftover paisa each to the largest dropped fractions, the later line first on a tie.
     const whole=BigInt(weight), exact=weights.map(w=>BigInt(total)*BigInt(w)), shares=exact.map(x=>Number(x/whole));
-    exact.map((x,i)=>[x%whole,i]).sort(([a,i],[b,j])=>a===b?j-i:a<b?1:-1).slice(0,total-sum(shares)).forEach(([,i])=>shares[i]++);
+    exact.map((x,i)=>[shares[i]===0&&x%whole>0n?1:0,x%whole,i]).sort(([p,a,i],[q,b,j])=>q-p||(a===b?j-i:a<b?1:-1)).slice(0,total-sum(shares)).forEach(([,,i])=>shares[i]++);
     return shares;
 }
 export function emptyState() { return {schema:1,project:{name:'My House Construction',budget:0,currency:'INR'},bills:[],payments:[],allocations:[],plans:[],contracts:[],entries:[],files:[],audit:[],settings:{lastBackupAt:null,costCatalog:structuredClone(defaultCatalog)},rev:0}; }

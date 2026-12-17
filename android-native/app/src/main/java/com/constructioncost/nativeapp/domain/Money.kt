@@ -84,12 +84,13 @@ object Money {
         val weight = sum(weights)
         if (weight == 0L) return listOf(total) + List(weights.size - 1) { 0L }
         // Every share is rounded down, then the leftover paise go one each to the largest dropped fractions,
-        // the later line first on a tie, so no line is ever a whole paisa from its exact share.
+        // a line that would otherwise get nothing first and the later line first on a tie, so no line is ever a whole paisa from its exact share.
         val whole = BigInteger.valueOf(weight)
         val parts = weights.map { BigInteger.valueOf(total).multiply(BigInteger.valueOf(it)).divideAndRemainder(whole) }
         val shares = parts.mapTo(mutableListOf()) { it[0].longValueExact() }
         val leftover = Math.subtractExact(total, sum(shares)).toInt()
-        shares.indices.sortedWith(compareByDescending<Int> { parts[it][1] }.thenByDescending { it })
+        shares.indices.sortedWith(compareByDescending<Int> { shares[it] == 0L && parts[it][1].signum() > 0 }
+            .thenByDescending { parts[it][1] }.thenByDescending { it })
             .take(leftover).forEach { shares[it] += 1L }
         return shares
     }
