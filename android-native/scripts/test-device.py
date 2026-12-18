@@ -54,6 +54,13 @@ def single_test_selector(value):
     return value
 
 
+def shard_selector(value):
+    match = re.fullmatch(r"(\d+)/(\d+)", value)
+    if not match or not 1 <= int(match.group(1)) <= int(match.group(2)):
+        raise argparse.ArgumentTypeError("Use --shard I/N with 1 <= I <= N")
+    return int(match.group(1)), int(match.group(2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -61,6 +68,7 @@ def main():
     parser.add_argument("--mode", choices=("ordinary", "verification", "fixture", "performance"), default="ordinary")
     parser.add_argument("--class", dest="test_class", type=single_test_selector,
                         help="One class or class#method; run multiple selectors separately")
+    parser.add_argument("--shard", type=shard_selector, help="I/N: run only shard I of N of the selected tests (runner sharding), so several emulators can split a suite")
     args = parser.parse_args()
     if not args.disposable:
         parser.error("Pass --disposable only for an emulator installation without private records")
@@ -100,6 +108,10 @@ def main():
         command.append("-Pandroid.testInstrumentationRunnerArguments.notAnnotation=com.constructioncost.nativeapp.SeparateVerification")
     if args.mode == "fixture":
         command.append("-Pandroid.testInstrumentationRunnerArguments.v7Saf=prepare")
+    if args.shard:
+        index, count = args.shard
+        command += ["-Pandroid.testInstrumentationRunnerArguments.numShards=" + str(count),
+                    "-Pandroid.testInstrumentationRunnerArguments.shardIndex=" + str(index - 1)]
     require_verification_command(command)
     identity = dict(serial=args.serial, api=device("shell", "getprop", "ro.build.version.sdk"),
                     model=device("shell", "getprop", "ro.product.model"), mode=args.mode,
