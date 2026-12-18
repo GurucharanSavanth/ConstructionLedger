@@ -38,10 +38,10 @@ class LedgerExportsTest {
     @Test fun longProjectNamesThatShareTheirFirstWordsStayTellableApartInThePdf() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val shared = "Residential tower and commercial podium at the old market site, phase two, "
-        suspend fun page(name: String, project: String = "house"): Bitmap {
+        suspend fun page(name: String, project: String = "house", recorded: Long = 10_000): Bitmap {
             val file = File(context.cacheDir, "pdf-${UUID.randomUUID()}.pdf")
             try {
-                LedgerExports.pdf(context.contentResolver, Uri.fromFile(file), LedgerSummary(recordedPaise = 10_000), project, name)
+                LedgerExports.pdf(context.contentResolver, Uri.fromFile(file), LedgerSummary(recordedPaise = recorded), project, name)
                 return PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
                     renderer.openPage(0).use { page -> Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888)
                         .also { page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } }
@@ -54,10 +54,29 @@ class LedgerExportsTest {
         val endless = "Survey plot ".repeat(800)
         val north = page(endless + "north")
         assertFalse(north.sameAs(page(endless + "south")))
+        // A different amount changes the picture, so the figures are drawn on the page under the long heading.
+        assertFalse(north.sameAs(page(endless + "north", recorded = 20_000)))
+        val faces = "a" + "\uD83D\uDE00".repeat(600)
+        assertFalse(page(faces).sameAs(page(faces, recorded = 20_000)))
         // The same name, or names that differ only in the part a very long one drops: the ID still tells them apart.
         assertFalse(page("House", "first").sameAs(page("House", "second")))
         val half = "Survey plot ".repeat(80)
         assertFalse(page(half + "north" + half, "first").sameAs(page(half + "south" + half, "second")))
+    }
+
+    @Test fun aLongPdfProjectNameIsCutBetweenCharactersNeverInsideOne() {
+        val face = "\uD83D\uDE00"
+        assertEquals("Tower A", LedgerExports.pdfProjectName("Tower \n A"))
+        // The first name's head cut and the second's tail cut would each fall inside an emoji's two UTF-16 units.
+        listOf("a" + face.repeat(600), face.repeat(600) + "z").forEach { raw ->
+            val shown = LedgerExports.pdfProjectName(raw)
+            val head = shown.substringBefore(" ... ")
+            val tail = shown.substringAfter(" ... ")
+            assertTrue(shown.length < raw.length)
+            assertTrue(raw.startsWith(head) && raw.endsWith(tail))
+            // A lone surrogate does not survive encoding.
+            assertEquals(shown, String(shown.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+        }
     }
 
     @Test fun failedCsvLeavesNoPartialFileBehind() = runBlocking {

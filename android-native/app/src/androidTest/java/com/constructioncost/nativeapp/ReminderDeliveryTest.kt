@@ -398,8 +398,12 @@ class ReminderDeliveryTest {
             vm = LedgerViewModel(context, repository, SavedStateHandle(), context.ledgerPreferences)
             viewModels.put("ledger", vm)
         }
+        val recreated = ViewModelStore()
+        val jobs = context.getSystemService(JobScheduler::class.java)
         try {
             withTimeout(5_000) { while (!vm.state.value.ready) delay(50) }
+            ReminderScheduler.configure(context, true)
+            assertNotNull("Reminders on must leave the daily job", jobs.getPendingJob(451021))
             val sending = launch(Dispatchers.IO) { ReminderScheduler.notifyDue(context, repository) }
             // The 21 submissions are paced 300 ms apart, so most are still to come.
             withTimeout(10_000) { while (posted().isEmpty()) delay(20) }
@@ -409,6 +413,82 @@ class ReminderDeliveryTest {
             withTimeout(5_000) { while (posted().isNotEmpty()) delay(50) }
             delay(1_000)
             assertEquals(emptySet<String>(), posted())
-        } finally { withContext(Dispatchers.Main) { viewModels.clear() } }
+            withTimeout(5_000) { while (vm.state.value.reminders) delay(50) }
+            assertNull("Turning reminders off must remove the daily job", jobs.getPendingJob(451021))
+
+            // A recreated Activity builds a new ViewModel and reconciles it with what was saved.
+            withContext(Dispatchers.Main) { viewModels.clear() }
+            lateinit var again: LedgerViewModel
+            withContext(Dispatchers.Main) {
+                again = LedgerViewModel(context, repository, SavedStateHandle(), context.ledgerPreferences)
+                recreated.put("ledger", again)
+            }
+            withTimeout(5_000) { while (!again.state.value.ready) delay(50) }
+            assertFalse("Nothing may turn reminders back on", again.reconcileReminders())
+            assertFalse(again.state.value.reminders)
+            assertFalse(JSONObject(context.ledgerPreferences.data.first()[stringPreferencesKey("settings")] ?: "{}").optBoolean("reminders"))
+            assertNull(jobs.getPendingJob(451021))
+            ReminderScheduler.notifyDue(context, repository)
+            ReminderScheduler.refreshPosted(context, repository)
+            delay(1_000)
+            assertEquals("Nothing is delivered after the switch is off", emptySet<String>(), posted())
+        } finally {
+            withContext(Dispatchers.Main) { viewModels.clear(); recreated.clear() }
+        }
+    }
+
+    @Test fun aNewEarlierScheduleLeavesTheTwentiethAlertShowing() = dueSchedules(20) { context, repository, posted ->
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while (posted().size != 20) delay(50) }
+        val before = posted()
+        repository.saveInstalment(InstalmentInput(id = "due-00a", projectId = "due-project", title = "New early plan",
+            amountPaise = 5_000, dueDate = LocalDate.now().toString(), remind = true))
+        ReminderScheduler.refreshPosted(context, repository)
+        delay(1_000)
+        assertEquals("A save must not move an alert into a summary or post the new schedule", before, posted())
+        // The daily run is what makes room for it.
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while ("due-00a" !in posted() || "due-19" in posted() || ReminderScheduler.OVERFLOW_TAG !in posted()) delay(50) }
+    }
+
+    @Test fun aNewScheduleIsNotPromotedFromAnActiveSummary() = dueSchedules(21) { context, repository, posted ->
+        val today = LocalDate.now().toString()
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while (posted().size != 21) delay(50) }
+        val before = posted()
+        repository.saveInstalment(InstalmentInput(id = "due-00a", projectId = "due-project", title = "New early plan",
+            amountPaise = 5_000, dueDate = today, remind = true))
+        ReminderScheduler.refreshPosted(context, repository)
+        delay(1_000)
+        assertEquals("A save must not post the new schedule", before, posted())
+        // A slot that opens goes to the schedule the summary covered, not to the new one.
+        repository.savePayment(PaymentInput(projectId = "due-project", amountPaise = 5_000, date = today, instalmentId = "due-00"))
+        ReminderScheduler.refreshPosted(context, repository)
+        withTimeout(10_000) { while ("due-20" !in posted() || "due-00" in posted()) delay(50) }
+        delay(1_000)
+        assertFalse("The new schedule took the promotion", "due-00a" in posted())
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while ("due-00a" !in posted()) delay(50) }
+    }
+
+    @Test fun aDismissedReminderIsDeliveredAgainTheNextDay() = dueSchedules(21) { context, repository, posted ->
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val deliveries = stringPreferencesKey("reminder_deliveries")
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while (posted().size != 21) delay(50) }
+        manager.cancel("due-05", 0)
+        withTimeout(5_000) { while ("due-05" in posted()) delay(50) }
+        // The same day, neither a run nor a refresh brings it back.
+        ReminderScheduler.notifyDue(context, repository)
+        ReminderScheduler.refreshPosted(context, repository)
+        delay(1_000)
+        assertFalse("A dismissed reminder returned the same day", "due-05" in posted())
+        // Delivery history belongs to one date; on the next one it is news again.
+        context.ledgerPreferences.edit {
+            it[deliveries] = JSONObject(it[deliveries]!!).put("date", LocalDate.now().minusDays(1).toString()).toString()
+        }
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while ("due-05" !in posted()) delay(50) }
+        assertEquals(21, posted().size)
     }
 }

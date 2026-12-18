@@ -145,4 +145,19 @@ class LegacyImportMapperTest {
         val bad = fixture().apply { getJSONArray("allocations").getJSONObject(0).put("billId", "missing") }
         assertThrows(IllegalArgumentException::class.java) { LegacyImportMapper(context).map(bad) }
     }
+
+    @Test fun numericOrBlankIdentifiersAreRefusedNotTurnedIntoText() {
+        val damage = listOf<(JSONObject) -> Unit>(
+            { it.getJSONArray("bills").getJSONObject(0).put("id", 123); it.getJSONArray("allocations").getJSONObject(0).put("billId", "123") },
+            { it.getJSONArray("payments").getJSONObject(0).put("id", 456); it.getJSONArray("allocations").getJSONObject(0).put("paymentId", "456") },
+            { it.getJSONArray("bills").getJSONObject(0).put("id", "123"); it.getJSONArray("allocations").getJSONObject(0).put("billId", 123) },
+            { it.getJSONArray("bills").getJSONObject(0).put("id", "   ") },
+            { it.put("entries", JSONArray().put(JSONObject().put("id", 7).put("title", "Note").put("date", "2026-01-04"))) },
+        )
+        damage.forEachIndexed { index, change ->
+            val bad = fixture().also(change)
+            val refused = assertThrows("case $index", IllegalArgumentException::class.java) { LegacyImportMapper(context).map(bad) }
+            assertEquals("Legacy record has an identifier that is not text", refused.message)
+        }
+    }
 }

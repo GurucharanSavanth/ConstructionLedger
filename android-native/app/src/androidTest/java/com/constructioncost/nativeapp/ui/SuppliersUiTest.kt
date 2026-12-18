@@ -183,6 +183,50 @@ class SuppliersUiTest {
         await(edit)
     }
 
+    @Test fun applyOpensTheFormForThatSuppliersAdvanceAndPostsExactlyWhatItShowed() {
+        start()
+        // Another supplier's advance, which Sri Balaji Steel's Apply must not offer.
+        runBlocking { repository.savePayment(PaymentInput(id = "other-advance", projectId = project, amountPaise = 2_000_000, date = "2026-12-17", vendorId = "ramesh")) }
+        openSuppliers()
+        openStatement("Sri Balaji Steel")
+        scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
+        compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
+        // Its only advance is already chosen, and the amount is the one on the button.
+        await(hasContentDescription("Payment with available advance: 2026-12-15", substring = true))
+        await(hasSetTextAction() and hasText(Money.input(5_000_000)))
+        compose.onNodeWithContentDescription("Payment with available advance: 2026-12-15", substring = true).performClick()
+        await(hasText("2026-12-15", substring = true) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText("Ramesh Cement Traders", substring = true) and hasAnyAncestor(isDialog())).assertDoesNotExist()
+        compose.onNodeWithText("Close").performClick()
+
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Loading unpaid expenses").fetchSemanticsNodes().isEmpty() }
+        compose.onNodeWithContentDescription("Unpaid cost: None").performScrollTo().performClick()
+        await(hasText("TMT steel, 6.2 tonnes", substring = true) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText("TMT steel, 6.2 tonnes", substring = true) and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithText("Apply advance").performScrollTo().performClick()
+        compose.waitUntil(15_000) { runBlocking { repository.payments(project).first().single { it.id == "advance" }.allocatedPaise } == 5_000_000L }
+        assertEquals(0L, runBlocking { repository.payments(project).first().single { it.id == "other-advance" }.allocatedPaise })
+    }
+
+    @Test fun withSeveralAdvancesTheFormOffersOnlyThisSuppliersAndFitsTheAmountToTheOneChosen() {
+        start()
+        runBlocking {
+            repository.savePayment(PaymentInput(id = "second-advance", projectId = project, amountPaise = 3_000_000, date = "2026-12-16", vendorId = "steel"))
+            repository.savePayment(PaymentInput(id = "other-advance", projectId = project, amountPaise = 2_000_000, date = "2026-12-17", vendorId = "ramesh"))
+        }
+        openSuppliers()
+        openStatement("Sri Balaji Steel")
+        scrollTo(hasText("Apply ${Money.format(8_000_000)}"))
+        compose.onNodeWithText("Apply ${Money.format(8_000_000)}").performClick()
+        // Neither advance can cover the total on its own, so none is chosen yet and the button's amount waits.
+        await(hasSetTextAction() and hasText(Money.input(8_000_000)))
+        compose.onNodeWithContentDescription("Payment with available advance: None").performClick()
+        await(hasText("2026-12-16", substring = true) and hasAnyAncestor(isDialog()))
+        compose.onNode(hasText("Ramesh Cement Traders", substring = true) and hasAnyAncestor(isDialog())).assertDoesNotExist()
+        compose.onNode(hasText("2026-12-16", substring = true) and hasAnyAncestor(isDialog())).performClick()
+        await(hasSetTextAction() and hasText(Money.input(3_000_000)))
+    }
+
     @Test fun moneyWithNoSupplierHasItsOwnStatement() {
         start()
         openSuppliers()

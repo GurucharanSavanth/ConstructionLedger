@@ -106,7 +106,10 @@ class DashboardTest {
     private fun view(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).performClick()
     private val inSheet = hasAnyAncestor(hasTestTag("filters"))
     private fun openFilters() {
-        compose.onNode(hasContentDescription("Filters", substring = true)).performClick()
+        // A view switch can still show "Loading saved records"; the Filters button only exists once the content has loaded.
+        val filters = hasContentDescription("Filters", substring = true)
+        awaitNode(filters)
+        compose.onNode(filters).performClick()
         awaitText("Filter activity")
     }
     private fun showResults() = compose.onNodeWithText("Show results").performScrollTo().performClick()

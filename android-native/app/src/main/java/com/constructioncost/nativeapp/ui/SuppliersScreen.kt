@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -263,7 +264,10 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
                 FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = if (large) 1 else 2) {
                     if (owing) Button({ paying = true }, Modifier.weight(1f)) { Text("Pay a bill") }
-                    if (ahead) OutlinedButton({ navigate("allocate") }, Modifier.weight(1f)) { Text("Apply ${Money.format(money.notOnBillPaise)}") }
+                    // Opens for this supplier's advances only, with the amount shown here.
+                    if (ahead) OutlinedButton({ navigate("allocate?${supplier?.let { "supplier=${Uri.encode(it)}&" }.orEmpty()}amount=${money.notOnBillPaise}") }, Modifier.weight(1f)) {
+                        Text("Apply ${Money.format(money.notOnBillPaise)}")
+                    }
                 }
             }
         }

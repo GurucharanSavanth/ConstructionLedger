@@ -56,14 +56,40 @@ import kotlin.math.min
 
 internal fun cashChartMonths(rows: List<MonthlyRow>): List<MonthlyRow> = rows.sortedBy { YearMonth.parse(it.month) }.takeLast(12)
 
-/** Running recorded cost per calendar month; months without bills stay flat so the slope is honest about time. */
+/** The month as stored in a [MonthlyRow]: ISO text, with the plus sign that years past 9999 carry. [YearMonth.toString] drops it. */
+internal fun monthKey(month: YearMonth): String = month.atDay(1).toString().dropLast(3)
+
+/** The row for the calendar month before [month]; null when there is none, or none can exist. */
+internal fun previousMonthRow(rows: List<MonthlyRow>, month: YearMonth): MonthlyRow? {
+    val key = runCatching { monthKey(month.minusMonths(1)) }.getOrNull() ?: return null
+    return rows.firstOrNull { it.month == key }
+}
+
+/** Quiet months drawn flat in all, so far-apart restored dates cannot exhaust memory. Ledgers under about a century are drawn whole. */
+internal const val MAX_FILLED_MONTHS = 1200L
+
+/** Running recorded cost per calendar month; quiet months stay flat so the slope is honest about time, within [MAX_FILLED_MONTHS]. */
 internal fun cumulativeCost(rows: List<MonthlyRow>): List<Pair<YearMonth, Long>> {
-    val byMonth = rows.associate { YearMonth.parse(it.month) to it.recordedPaise }
-    val first = byMonth.keys.minOrNull() ?: return emptyList()
-    val last = byMonth.keys.maxOrNull() ?: return emptyList()
+    val byMonth = rows.groupingBy { YearMonth.parse(it.month) }.fold(0L) { sum, row -> Math.addExact(sum, row.recordedPaise) }.toSortedMap()
     var total = 0L
-    return generateSequence(first) { it.plusMonths(1) }.takeWhile { it <= last }
-        .map { total = Math.addExact(total, byMonth[it] ?: 0L); it to total }.toList()
+    var budget = MAX_FILLED_MONTHS
+    var previous: YearMonth? = null
+    val points = ArrayList<Pair<YearMonth, Long>>(byMonth.size)
+    for ((month, paise) in byMonth) {
+        // A gap that no longer fits is skipped whole; steps stay strictly before [month], so the largest month never overflows.
+        previous?.let { last ->
+            val quiet = ChronoUnit.MONTHS.between(last, month) - 1
+            if (quiet <= budget) {
+                budget -= quiet
+                var step = last.plusMonths(1)
+                while (step < month) { points += step to total; step = step.plusMonths(1) }
+            }
+        }
+        total = Math.addExact(total, paise)
+        points += month to total
+        previous = month
+    }
+    return points
 }
 
 // Coordinates only use floating point; displayed values and grouping stay in integer paise.
@@ -184,15 +210,16 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
         val selected = months.firstOrNull { it.month == picked } ?: months.last()
         val month = YearMonth.parse(selected.month)
         // Compared only with the calendar month before, so a gap in the record never reads as a trend.
-        val before = rows.firstOrNull { it.month == month.minusMonths(1).toString() }
+        val before = previousMonthRow(rows, month)
         Column {
             Text(month.format(fullFormat), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
             Text("${Money.format(selected.recordedPaise)} billed, ${Money.format(kotlin.math.abs(selected.paidPaise))} ${if (selected.paidPaise < 0) "returned" else "paid"}",
                 style = MaterialTheme.typography.titleLarge)
             before?.let {
                 val change = Math.subtractExact(selected.recordedPaise, it.recordedPaise)
-                Text(if (change == 0L) "Same as ${month.minusMonths(1).format(fullFormat)}" else
-                    "${Money.format(kotlin.math.abs(change))} ${if (change > 0) "more" else "less"} than ${month.minusMonths(1).format(fullFormat)}", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                val earlier = YearMonth.parse(it.month).format(fullFormat)
+                Text(if (change == 0L) "Same as $earlier" else
+                    "${Money.format(kotlin.math.abs(change))} ${if (change > 0) "more" else "less"} than $earlier", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {

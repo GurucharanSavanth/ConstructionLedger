@@ -12,11 +12,16 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.domain.ClassificationInfo
+import com.constructioncost.nativeapp.domain.ClassificationPart
+import com.constructioncost.nativeapp.domain.DetailedAmount
+import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.ExpenseLineInput
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -139,6 +144,73 @@ class InvoiceLineEditorTest {
             .with("originalAmount", "1180").with("originalShares", org.json.JSONObject(stored).toString()).with("originalBases", org.json.JSONObject(bases).toString())
             .with("invoiceLines", JSONArray(listOf("c", "a", "b").map { LedgerViewModel.lineJson(ExpenseLineInput(it, it, bases.getValue(it))) }).toString())
         assertEquals(stored, LedgerViewModel.expense(draft).lines.associate { it.id to it.amountPaise })
+    }
+
+    /** A store with the default project and two cost heads, closed by the cleanup rule. */
+    private fun billStore(): LedgerRepository {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext).also { testRepository = it }
+        runBlocking {
+            repository.ensureDefaultProject()
+            repository.saveClassification(ClassificationInfo("materials", "default-project", "Materials", "COST_HEAD"))
+            repository.saveClassification(ClassificationInfo("labour", "default-project", "Labour", "COST_HEAD"))
+        }
+        return repository
+    }
+
+    /** What the Ledger's cost-head totals say, by head. */
+    private fun headTotals(repository: LedgerRepository): Map<String, Long> = runBlocking {
+        repository.insights("default-project", dimension = "COST").first().filter { it.id != null }.associate { it.id!! to it.amountPaise }
+    }
+
+    @Test fun aSavedChargedBillReopensWithTheSameLineSharesAndCategoryTotals() {
+        val repository = billStore()
+        val bases = mapOf("a" to 333L, "b" to 333L, "c" to 334L)
+        val heads = mapOf("a" to "materials", "b" to "materials", "c" to "labour")
+        // Entered c, a, b: neither the shares nor the head totals may follow the entry order.
+        val lines = listOf("c", "a", "b").map { LedgerViewModel.withLineClasses(ExpenseLineInput(it, it, bases.getValue(it)), mapOf("COST" to heads.getValue(it))) }
+        val draft = EntryDraft.fresh("default-project").with("description", "Invoice").with("invoiceCharges", "true").with("taxPercent", "18")
+            .with("invoiceLines", JSONArray(lines.map(LedgerViewModel::lineJson)).toString())
+        runBlocking { repository.saveExpense(LedgerViewModel.expense(draft)) }
+        fun reopen(): ExpenseInput {
+            val saved = runBlocking { repository.expense(draft.id) }!!
+            assertEquals(1_180L, saved.amountPaise)
+            assertEquals(mapOf("a" to 393L, "b" to 393L, "c" to 394L), saved.lines.associate { it.id to it.amountPaise })
+            assertEquals(mapOf("materials" to 786L, "labour" to 394L), saved.classifications.associate { it.classificationId to it.amountPaise })
+            assertEquals(mapOf("materials" to 786L, "labour" to 394L), headTotals(repository))
+            return saved
+        }
+        val saved = reopen()
+        // Edit only the note the way the editor does: no paise may move between lines or heads.
+        runBlocking { repository.saveExpense(LedgerViewModel.expense(LedgerViewModel.draftForExpense(saved).with("note", "Checked"))) }
+        assertEquals("Checked", reopen().note)
+    }
+
+    @Test fun aSavedOlderBillReopensWithItsStoredSharesAndCategoryTotals() {
+        val repository = billStore()
+        val bases = mapOf("a" to 333L, "b" to 333L, "c" to 334L)
+        val shares = mapOf("a" to 394L, "b" to 392L, "c" to 394L) // as an older release allocated them, in entry order
+        val heads = mapOf("a" to "materials", "b" to "labour", "c" to "materials")
+        val lines = listOf("a", "b", "c").map { id ->
+            ExpenseLineInput(id, id, shares.getValue(id), legacyJson = JSONObject().put("_nativeInvoiceBasePaise", bases.getValue(id))
+                .put("_nativeClassifications", JSONObject().put("COST", heads.getValue(id))).toString())
+        }
+        val totals = mapOf("materials" to 788L, "labour" to 392L)
+        runBlocking {
+            repository.saveExpense(ExpenseInput("older", projectId = "default-project", description = "Old invoice", amountPaise = 1_180, date = "2026-01-01",
+                mode = "CALCULATED", lines = lines, calculation = DetailedAmount("1", "10", taxPercent = "18"),
+                classifications = totals.map { (head, paise) -> ClassificationPart(head, "COST", paise) }))
+        }
+        fun reopen(): ExpenseInput {
+            val saved = runBlocking { repository.expense("older") }!!
+            assertEquals(shares, saved.lines.associate { it.id to it.amountPaise })
+            assertEquals(totals, saved.classifications.associate { it.classificationId to it.amountPaise })
+            assertEquals(totals, headTotals(repository))
+            return saved
+        }
+        val saved = reopen()
+        // Reallocating the unchanged bill would give 393, 393, 394 and move a paisa between the heads.
+        runBlocking { repository.saveExpense(LedgerViewModel.expense(LedgerViewModel.draftForExpense(saved).with("note", "Checked"))) }
+        assertEquals("Checked", reopen().note)
     }
 
     @Test fun directLineRetainsOptionalQuantityRateWithoutRecalculatingAmount() {

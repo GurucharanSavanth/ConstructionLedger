@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.lifecycle.SavedStateHandle
@@ -63,7 +64,8 @@ class ClassificationSelectionTest {
             compose.onNodeWithContentDescription("Open Pool equipment").performClick()
             compose.onNodeWithText("Create category…").performClick()
             compose.onNodeWithText("Category name").performTextInput("Pumps")
-            compose.onNodeWithText("Create and select").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Create and select").performSemanticsAction(SemanticsActions.OnClick)
             compose.waitUntil(10_000) { !model.state.value.saving && (model.state.value.draft.get("COST").isNotBlank() || model.state.value.actionError != null) }
             assertEquals(null, model.state.value.actionError)
             val created = runBlocking { repository.classifications("default-project").first() }.single { it.id == model.state.value.draft.get("COST") }
@@ -75,6 +77,12 @@ class ClassificationSelectionTest {
             preferences.close()
             repository.close()
         }
+    }
+
+    /** The sheet focuses its field and the keyboard resizes it: a touch sent mid-resize can land on the scrim and dismiss it, so submit with the Done key. */
+    private fun submitName() {
+        compose.waitForIdle()
+        compose.onNodeWithText("Category name").performImeAction()
     }
 
     private fun selections(kind: String) {
@@ -112,7 +120,7 @@ class ClassificationSelectionTest {
                 compose.onNodeWithText("Create category…").performClick()
                 if (dimension == "COST") {
                     compose.onNodeWithText("Category name").performTextInput("existing  COST ")
-                    compose.onNodeWithText("Create and select").performClick()
+                    submitName()
                     // The duplicate is caught before any write and the existing category is offered instead.
                     compose.onNodeWithText("Select existing “Existing cost”").assertExists()
                     assertEquals(null, model.state.value.actionError)
@@ -121,11 +129,14 @@ class ClassificationSelectionTest {
                     compose.onNodeWithText("Category name").performTextReplacement("")
                 }
                 compose.onNodeWithText("Category name").performTextInput("New $dimension")
-                compose.onNodeWithText("Create and select").performClick()
+                submitName()
                 compose.waitUntil(10_000) { !model.state.value.saving && (model.state.value.draft.get(dimension).isNotBlank() || model.state.value.actionError != null) }
                 assertEquals(null, model.state.value.actionError)
                 selected[dimension] = model.state.value.draft.get(dimension)
-                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("$dimension: New $dimension").fetchSemanticsNodes().isNotEmpty() }
+                // The sheet and its keyboard are gone before the next touch.
+                compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("$dimension: New $dimension").fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithText("Category name").fetchSemanticsNodes().isEmpty() }
+                compose.waitForIdle()
             }
             runBlocking { withTimeout(10_000) { preferences.store.data.first { it.asMap().values.any { value ->
                 value is String && value.contains(selected.getValue("PLACE"))

@@ -54,6 +54,8 @@ import com.constructioncost.nativeapp.platform.UiActions
 internal val webDestinations = listOf("home" to "Today", "entry" to "Add Entry", "activity" to "Ledger", "vendors" to "Suppliers", "documents" to "Files")
 /** One supplier's account, opened from Suppliers. Without the argument it is "No supplier named". */
 private const val STATEMENT = "statement?supplier={supplier}"
+/** Applying an advance. A supplier's Apply adds that supplier (left out when none is named) and the amount shown, in paise. */
+private const val ALLOCATE = "allocate?supplier={supplier}&amount={amount}"
 
 internal fun NavController.navigateIfGraphReady(route: String, optionsBuilder: NavOptionsBuilder.() -> Unit): Boolean {
     if (currentDestination == null) return false
@@ -88,7 +90,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     if (current != null) SideEffect { screen = page }
     var lastTab by rememberSaveable { mutableStateOf("home") }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
-    val activeTab = when { route in listOf("entry-form","allocate") -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
+    val activeTab = when { route in listOf("entry-form",ALLOCATE) -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
     var ledger by rememberSaveable(stateSaver = ledgerNavSaver) { mutableStateOf(LedgerNav()) }
     // Not keyed on the project: after process death the project is blank until the ledger loads, and the saved filter has to wait for it.
@@ -103,8 +105,9 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
         if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
         if (destination == "payments") ledger = ledger.forProject(state.projectId).copy(view = "CASH")
-        // Search and settings sit on top of a tab; saved with it, they would come back in its place.
-        if (destination in webDestinations.map { it.first }) { nav.popBackStack("search", true); nav.popBackStack("settings", true) }
+        // Search and settings sit on top of a tab; saved with it, they would come back in its place. Each pop removes only the
+        // nearest one (and what is above it), so go on until none is left, whatever order they were opened in.
+        if (destination in webDestinations.map { it.first }) { while (nav.popBackStack("search", true) || nav.popBackStack("settings", true)) { } }
         nav.navigateIfGraphReady(destination) {
         // Home restores nothing: what Home opens sits on top of it, and would come straight back.
         if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore && destination!="home"}
@@ -151,7 +154,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
-                                    if(route in listOf("entry-form","allocate","payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
+                                    if(route in listOf("entry-form",ALLOCATE,"payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
                                     Box(Modifier.weight(1f)) {
                                         TextButton({ navigate("projects") }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
@@ -189,7 +192,9 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             else -> NavHost(nav,startDestination="home") {
                                 composable("home") { ProjectContent { key(state.projectId) { WebHomeScreen(vm,::activity,::detail,::navigate) } } }
                                 composable("entry") { ProjectContent { EntryChoices(vm) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
-                                composable("allocate") { ProjectContent { PaymentsScreen(vm) } }
+                                composable(ALLOCATE, arguments = listOf(navArgument("supplier") { defaultValue = "" }, navArgument("amount") { defaultValue = "" })) { entry ->
+                                    ProjectContent { PaymentsScreen(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, entry.arguments?.getString("amount")?.toLongOrNull()) }
+                                }
                                 composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("allocate") }) } }
                                 composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }

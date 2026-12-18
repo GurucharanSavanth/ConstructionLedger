@@ -262,6 +262,47 @@ class LedgerScreenUiTest {
         onlyTheLatePlan()
     }
 
+    @Test fun moreOverduePlansThanOnePageListTheFirstPageThenTheRestAddingUpToTheTotal() {
+        val today = LocalDate.now()
+        val plans = 80 // 75 are listed at a time, so five wait behind "Show 75 more"
+        // Distinct amounts: the total can only match if every plan was listed once across both pages.
+        // The plan that is not overdue is saved first, so it is the oldest and would land on page two if that page lost the filter.
+        seed {
+            saveInstalment(InstalmentInput(id = "zz-not-due", projectId = project, title = "Not due plan", amountPaise = 99_900, dueDate = today.plusDays(5).toString()))
+            repeat(plans) {
+                saveInstalment(InstalmentInput(id = "late-$it", projectId = project, title = "Late plan $it", amountPaise = 100L * (it + 1), dueDate = today.minusDays(2).toString()))
+            }
+        }
+        val total = Money.format(100L * plans * (plans + 1) / 2)
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("All")
+        val filters = hasContentDescription("Filters", substring = true) and hasClickAction()
+        compose.waitUntil(15_000) { compose.onAllNodes(filters).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(filters).performClick()
+        await("Filter activity")
+        compose.onNode(hasText("Overdue planned payments") and isSelectable()).performScrollTo().performClick()
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Late plan", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Remove filter: Overdue planned payments").assertExists()
+        // Page one is partial, so there is no total over it yet.
+        compose.onAllNodesWithText("planned and unpaid").assertCountEquals(0)
+        compose.onAllNodesWithText(total).assertCountEquals(0)
+        fun listed(text: String) = compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText(text)) }.isSuccess }
+
+        listed("Showing 75 records")
+        listed("Show 75 more")
+        compose.onNodeWithText("Show 75 more").performClick()
+
+        // 81 would mean the second page dropped the Overdue filter and let the plan that is not due in.
+        listed("Showing 80 records")
+        compose.onAllNodesWithText("Show 75 more").assertCountEquals(0)
+        listed("planned and unpaid")
+        assertTrue("The headline is not the sum of all $plans plans", compose.onAllNodesWithText(total).fetchSemanticsNodes().isNotEmpty())
+        list().performScrollToIndex(0)
+        compose.onNodeWithContentDescription("Remove filter: Overdue planned payments").assertExists()
+    }
+
     @Test fun theCashBookKeepsARunningTotalAndSaysWhereEachPaymentWent() {
         seed {
             saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))

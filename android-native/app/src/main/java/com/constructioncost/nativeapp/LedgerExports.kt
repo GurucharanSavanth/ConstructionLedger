@@ -93,6 +93,16 @@ object LedgerExports {
         return "\"${safe.replace("\"", "\"\"")}\""
     }
 
+    /** Whitespace collapsed; beyond 1,000 UTF-16 units the middle goes, cut so no surrogate pair is split. */
+    internal fun pdfProjectName(raw: String): String {
+        val name = raw.replace(Regex("\\s+"), " ")
+        if (name.length <= 1_000) return name
+        val headEnd = if (Character.isHighSurrogate(name[699])) 699 else 700
+        var tailStart = name.length - 300
+        if (Character.isLowSurrogate(name[tailStart])) tailStart++
+        return name.substring(0, headEnd) + " ... " + name.substring(tailStart)
+    }
+
     suspend fun pdf(resolver: ContentResolver, target: Uri, summary: LedgerSummary, projectId: String, projectName: String, onProgress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
         val progress = OperationProgress("PDF export", onProgress)
         progress.phase("Drawing project summary")
@@ -104,7 +114,7 @@ object LedgerExports {
             val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f }
             canvas.drawText("BuildLedger project report", 42f, 55f, title)
             // The ID comes first, so no two projects share a heading. The name is wrapped whole, or a very long one without its middle.
-            val name = projectName.replace(Regex("\\s+"), " ").let { if (it.length > 1_000) it.take(700) + " ... " + it.takeLast(300) else it }
+            val name = pdfProjectName(projectName)
             val heading = "Generated ${LocalDate.now()}  |  ID $projectId  |  $name"
             val wrapped = StaticLayout.Builder.obtain(heading, 0, heading.length, TextPaint(body), 511).setIncludePad(false).build()
             canvas.withTranslation(42f, 86f - wrapped.getLineBaseline(0)) { wrapped.draw(this) }

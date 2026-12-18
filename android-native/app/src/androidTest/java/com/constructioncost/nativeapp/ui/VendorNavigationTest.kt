@@ -309,6 +309,32 @@ class VendorNavigationTest {
         compose.onNodeWithText("Edit schedule").assertExists()
     }
 
+    @Test fun leavingForATabClearsEverySearchAndProjectsScreenLeftBehindOnIt() {
+        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        runBlocking { repository.ensureDefaultProject() }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        val search = hasContentDescription("Search this project")
+        val projects = hasText("Projects")
+        fun openSearch() { compose.onNodeWithContentDescription("Search everything").performClick(); await(search) }
+
+        // Files, Search, Projects, Search, Ledger, Files: one pop removes only the nearest Search.
+        tab("Files")
+        await(hasText("Project Files"))
+        openSearch()
+        compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+        await(projects)
+        openSearch()
+        tab("Ledger")
+        await(hasText("Group by"))
+        tab("Files")
+        // The earlier Search and Projects were saved with Files, so restoring it would have shown Projects instead.
+        await(hasText("Project Files"))
+        compose.onAllNodes(search).assertCountEquals(0)
+        compose.onAllNodes(projects).assertCountEquals(0)
+    }
+
     @Test fun planHeaderScrollsAndRemindersRemainReachableAtLargeFontInShortWindow() {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {

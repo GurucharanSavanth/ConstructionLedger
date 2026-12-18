@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import androidx.core.app.NotificationCompat
@@ -22,6 +23,8 @@ import androidx.core.net.toUri
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.domain.Money
+import com.constructioncost.nativeapp.domain.ReminderAlert
+import com.constructioncost.nativeapp.domain.planReminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +46,7 @@ object ReminderScheduler {
     private const val CHANNEL = "local_instalments"
     internal const val OVERFLOW_TAG = "instalment-overflow"
     internal const val INDIVIDUAL_LIMIT = 20
+    private const val COVERED_KEY = "coveredSchedules"
 
     internal fun permissionGranted(context: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -135,19 +139,24 @@ object ReminderScheduler {
         suspend fun persistDeliveries() { context.ledgerPreferences.edit {
             it[deliveryKey] = JSONObject().put("date", today.toString()).put("entries", delivered).toString()
         } }
-        data class Reminder(val id: String, val projectId: String, val text: String, val contentKey: String = text)
-        val eligible = mutableListOf<Reminder>()
+        val eligible = mutableListOf<ReminderAlert>()
         for (project in repo.projects.first().filter { !it.archived }) {
             for (schedule in repo.instalments(project.id).first()) {
                 if (!com.constructioncost.nativeapp.domain.reminderEligible(schedule, today)) continue
                 val due = LocalDate.parse(schedule.dueDate)
                 val text = "${project.name} - ${schedule.title}: ${Money.format(schedule.outstandingPaise)} ${if (due.isBefore(today)) "overdue" else "due ${schedule.dueDate}"}"
-                eligible.add(Reminder(schedule.id, project.id, text))
+                eligible.add(ReminderAlert(schedule.id, project.id, text))
             }
         }
-        val ordered = eligible.sortedBy { it.id }
-        val notifications = ordered.take(INDIVIDUAL_LIMIT).toMutableList()
-        val overflow = ordered.drop(INDIVIDUAL_LIMIT)
+        // The summary records which schedules it covers, so a refresh can tell a new schedule from a covered one.
+        // Hashes keep the notification small; a summary posted before this has none.
+        val coveredHashes = active.firstOrNull { it.tag == OVERFLOW_TAG }?.notification?.extras?.getIntArray(COVERED_KEY)?.toSet()
+        val covered = coveredHashes?.let { hashes -> eligible.filter { it.id.hashCode() in hashes }.mapTo(HashSet()) { it.id } }
+        // Whatever date the saved history is from still marks what was sent, so a save before the daily run keeps its slots.
+        val sent = saved.optJSONObject("entries")?.keys()?.asSequence()?.toSet().orEmpty()
+        val plan = planReminders(eligible, postedIds, sent, OVERFLOW_TAG in postedIds, covered, postedOnly, INDIVIDUAL_LIMIT)
+        val notifications = plan.individual.toMutableList()
+        val overflow = plan.overflow
         if (overflow.isNotEmpty()) {
             val projectCount = overflow.map { it.projectId }.distinct().size
             val text = "${overflow.size} more payment reminders across $projectCount project(s). " +
@@ -156,7 +165,7 @@ object ReminderScheduler {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             overflow.forEach { digest.update("${it.id}\n${it.projectId}\n${it.text}\n".toByteArray(Charsets.UTF_8)) }
             val contentKey = digest.digest().joinToString("") { "%02x".format(it) }
-            notifications.add(Reminder(OVERFLOW_TAG, overflow.first().projectId, text, contentKey))
+            notifications.add(ReminderAlert(OVERFLOW_TAG, overflow.first().projectId, text, contentKey))
         }
         val liveIds = notifications.map { it.id }.toSet()
         // Cancel old individual notifications before posting the bounded replacement set.
@@ -187,6 +196,7 @@ object ReminderScheduler {
                 .setContentTitle(if (reminder.id == OVERFLOW_TAG) "More construction payment reminders" else "Construction payment reminder")
                 .setContentText(reminder.text).setStyle(NotificationCompat.BigTextStyle().bigText(reminder.text))
                 .setContentIntent(intent).setOnlyAlertOnce(true).setAutoCancel(true)
+                .addExtras(Bundle().apply { if (reminder.id == OVERFLOW_TAG) putIntArray(COVERED_KEY, overflow.map { it.id.hashCode() }.toIntArray()) })
                 // On a locked screen show only that a reminder is due; amounts and project names stay hidden.
                 .setPublicVersion(NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_ledger)
                     .setContentTitle("Construction payment reminder").setContentText("Unlock to see the details").build())
@@ -197,7 +207,7 @@ object ReminderScheduler {
             persistDeliveries()
         }
         // A dismissed schedule keeps its history while it is still due, even inside the summary.
-        val keep = ordered.mapTo(HashSet()) { it.id } + liveIds
+        val keep = eligible.mapTo(HashSet()) { it.id } + liveIds
         delivered.keys().asSequence().toList().filter { it !in keep }.forEach(delivered::remove)
         persistDeliveries()
     }

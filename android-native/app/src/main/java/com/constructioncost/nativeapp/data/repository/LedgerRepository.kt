@@ -43,6 +43,12 @@ private val sqliteBinaryTextOrder = Comparator<String> { left, right ->
     if (comparison == 0) a.size.compareTo(b.size) else comparison
 }
 
+/** A statement in date order. Stored dates compare as text only within years 0000 to 9999, so order by day; SQL's order settles ties. */
+internal fun statementOrder(lines: List<SupplierLine>): List<SupplierLine> {
+    val days = lines.mapTo(HashSet()) { it.date }.associateWith(::epochDay)
+    return lines.sortedWith(compareBy<SupplierLine> { days.getValue(it.date) }.thenBy { it.type != "EXPENSE" }.thenBy(sqliteBinaryTextOrder) { it.id })
+}
+
 private fun likeNeedle(value: String) = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
 data class SnapshotFinancials(val recordedPaise: BigInteger, val paidPaise: BigInteger, val outstandingPaise: BigInteger)
@@ -277,7 +283,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                 FROM payments p WHERE p.projectId=?
         ) GROUP BY vendorId,type,id,date,title,planned
         HAVING vendorId IS NOT NULL OR SUM(billedPaise)<>0 OR SUM(settledPaise)<>0 OR SUM(freePaise)<>0
-        ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId))
+        ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId)).map { statementOrder(it) }
     fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY date DESC,id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),
@@ -339,6 +345,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             settlement AS (SELECT a.expenseId,SUM(CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END) amount FROM payment_allocations a JOIN matching m ON m.id=a.expenseId JOIN payments p ON p.id=a.paymentId GROUP BY a.expenseId)
             SELECT e.id,e.projectId,e.description,e.amountPaise,e.date,e.vendorId,COALESCE(v.name,'') vendorName,COALESCE(s.amount,0) settledPaise,e.amountPaise-COALESCE(s.amount,0) outstandingPaise,e.note,e.mode,e.revision,e.voided,e.invoiceNumber
             FROM matching m JOIN expenses e ON e.id=m.id LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id ORDER BY e.date DESC,e.id""", projectId, vendorId, invoiceNumber.trim(), excludeId).map(::expenseRow)
+            .sortedWith(compareByDescending<ExpenseRow> { epochDay(it.date) }.thenBy(sqliteBinaryTextOrder) { it.id })
     }
     fun payments(projectId: String): Flow<List<PaymentRow>> = dao.payments(query("SELECT p.id,p.projectId,p.amountPaise,p.date,p.vendorId,COALESCE(v.name,'') vendorName,p.reference,p.kind,p.originalPaymentId,COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0) allocatedPaise,p.instalmentId,p.note FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE p.projectId=? ORDER BY p.date DESC,p.id", projectId))
     fun instalments(projectId: String): Flow<List<InstalmentRow>> = dao.instalments(query("WITH paid AS (SELECT instalmentId,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) total FROM payments WHERE projectId=? AND instalmentId IS NOT NULL GROUP BY instalmentId) SELECT i.id,i.projectId,i.title,i.amountPaise,i.dueDate,i.commitmentId,i.vendorId,COALESCE(p.total,0) paidPaise,i.amountPaise-COALESCE(p.total,0) outstandingPaise,i.cancelled,i.remind,i.revision,i.note AS note,COALESCE(r.leadDays,3) reminderDays FROM instalments i LEFT JOIN paid p ON p.instalmentId=i.id LEFT JOIN reminders r ON r.instalmentId=i.id WHERE i.projectId=? ORDER BY i.dueDate,i.id", projectId, projectId))

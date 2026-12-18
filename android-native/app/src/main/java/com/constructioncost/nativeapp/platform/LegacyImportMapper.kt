@@ -17,13 +17,13 @@ class LegacyImportMapper(private val context: Context) {
         require(state.getInt("schema") == 1 && state.getJSONObject("project").optString("currency", "INR") == "INR") { "Unsupported legacy ledger or currency" }
         val sourceNames = listOf("bills", "payments", "allocations", "plans", "contracts", "entries", "files", "audit")
         val source = sourceNames.associateWith { name -> state.getJSONArray(name).objects() }
-        source.forEach { (name, items) -> require(items.map { it.getString("id") }.distinct().size == items.size) { "Duplicate legacy $name ID" } }
+        source.forEach { (name, items) -> require(items.map { it.requiredId("id") }.distinct().size == items.size) { "Duplicate legacy $name ID" } }
         val records = JSONObject().also { all -> LedgerRepository.TABLES.forEach { all.put(it, JSONArray()) } }
         fun add(table: String, row: JSONObject) { records.getJSONArray(table).put(row) }
         fun record(table: String, id: String, vararg pairs: Pair<String, Any?>) = add(table, JSONObject().apply {
             put("id", id); pairs.forEach { (key, value) -> put(key, value ?: JSONObject.NULL) }
         })
-        fun evidence(kind: String, item: JSONObject) = record("import_records", "legacy:$kind:${item.getString("id")}",
+        fun evidence(kind: String, item: JSONObject) = record("import_records", "legacy:$kind:${item.requiredId("id")}",
             "source" to "BuildLedgerWeb/$kind", "originalJson" to item.toString(), "createdAt" to System.currentTimeMillis())
         val project = state.getJSONObject("project")
         val projectId = "legacy-project"
@@ -73,12 +73,12 @@ class LegacyImportMapper(private val context: Context) {
                 id
             }
         }
-        val contracts = source.getValue("contracts").associateBy { it.getString("id") }
-        val plans = source.getValue("plans").associateBy { it.getString("id") }
-        val bills = source.getValue("bills").associateBy { it.getString("id") }
-        val payments = source.getValue("payments").associateBy { it.getString("id") }
+        val contracts = source.getValue("contracts").associateBy { it.requiredId("id") }
+        val plans = source.getValue("plans").associateBy { it.requiredId("id") }
+        val bills = source.getValue("bills").associateBy { it.requiredId("id") }
+        val payments = source.getValue("payments").associateBy { it.requiredId("id") }
         fun plannedClassification(type: String, item: JSONObject) {
-            val id = item.getString("id")
+            val id = item.requiredId("id")
             val rawCost = listOf("costDetailId", "costSubheadId", "costHeadId").firstNotNullOfOrNull { item.optionalString(it) }
             val cost = rawCost?.let { raw ->
                 require(classifications.containsKey("legacy:cost:$raw")) { "Unknown legacy planning cost classification" }
@@ -94,7 +94,7 @@ class LegacyImportMapper(private val context: Context) {
             }
         }
         source.getValue("contracts").forEach { c ->
-            record("commitments", "legacy:contract:${c.getString("id")}", "projectId" to projectId, "title" to c.getString("title"),
+            record("commitments", "legacy:contract:${c.requiredId("id")}", "projectId" to projectId, "title" to c.getString("title"),
                 "amountPaise" to positive(c, "amount"), "vendorId" to vendor(c.optString("vendor")), "date" to date(c, "date", "createdAt"),
                 "revision" to 0L, "archived" to false, "note" to c.optString("notes"),
                 "calculationJson" to c.optJSONObject("calculation")?.let { legacy ->
@@ -108,23 +108,23 @@ class LegacyImportMapper(private val context: Context) {
             evidence("contract", c)
         }
         source.getValue("plans").forEach { p ->
-            val contractId = p.optionalString("contractId")
+            val contractId = p.optionalId("contractId")
             require(contractId == null || contracts.containsKey(contractId)) { "Legacy instalment refers to a missing contract" }
             val reminder = if (p.has("remind")) p.get("remind") else 0
             require((reminder is Int || reminder is Long) && (reminder as Number).toLong() in -1..365) { "Invalid legacy reminder days" }
             val days = (reminder as Number).toInt()
-            record("instalments", "legacy:plan:${p.getString("id")}", "projectId" to projectId, "title" to p.getString("title"),
+            record("instalments", "legacy:plan:${p.requiredId("id")}", "projectId" to projectId, "title" to p.getString("title"),
                 "amountPaise" to positive(p, "amount"), "dueDate" to date(p, "due"),
                 "commitmentId" to contractId?.let { "legacy:contract:$it" }, "vendorId" to vendor(p.optString("vendor")),
                 "cancelled" to p.optBoolean("cancelled"), "remind" to (days >= 0), "revision" to 0L, "note" to p.optString("notes"))
-            record("reminders", "legacy:reminder:${p.getString("id")}", "instalmentId" to "legacy:plan:${p.getString("id")}", "enabled" to (days >= 0 && !p.optBoolean("cancelled")), "leadDays" to maxOf(0, days))
+            record("reminders", "legacy:reminder:${p.requiredId("id")}", "instalmentId" to "legacy:plan:${p.requiredId("id")}", "enabled" to (days >= 0 && !p.optBoolean("cancelled")), "leadDays" to maxOf(0, days))
             plannedClassification("plan", p)
             evidence("plan", p)
         }
 
         var recorded = 0L
         source.getValue("bills").forEach { bill ->
-            val legacyId = bill.getString("id")
+            val legacyId = bill.requiredId("id")
             val total = positive(bill, "total")
             recorded = Math.addExact(recorded, total)
             val billId = "legacy:bill:$legacyId"
@@ -165,10 +165,10 @@ class LegacyImportMapper(private val context: Context) {
         }
         var paid = 0L
         source.getValue("payments").forEach { p ->
-            val legacyId = p.getString("id")
+            val legacyId = p.requiredId("id")
             val amount = positive(p, "amount")
             paid = Math.addExact(paid, amount)
-            val planId = p.optionalString("planId")
+            val planId = p.optionalId("planId")
             require(planId == null || plans.containsKey(planId)) { "Legacy payment refers to a missing instalment" }
             record("payments", "legacy:payment:$legacyId", "projectId" to projectId, "amountPaise" to amount,
                 "date" to date(p, "date", "recordedAt"), "vendorId" to vendor(p.optString("vendor")),
@@ -179,7 +179,7 @@ class LegacyImportMapper(private val context: Context) {
         }
         val groupedAllocations = mutableMapOf<Pair<String, String>, Long>()
         source.getValue("allocations").forEach { a ->
-            val paymentId = a.getString("paymentId"); val billId = a.getString("billId")
+            val paymentId = a.requiredId("paymentId"); val billId = a.requiredId("billId")
             require(payments.containsKey(paymentId) && bills.containsKey(billId)) { "Orphaned legacy payment allocation" }
             val key = paymentId to billId
             groupedAllocations[key] = Math.addExact(groupedAllocations[key] ?: 0, positive(a, "amount"))
@@ -188,12 +188,12 @@ class LegacyImportMapper(private val context: Context) {
         groupedAllocations.forEach { (key, amount) -> record("payment_allocations", "legacy:allocation:${key.first}:${key.second}",
             "paymentId" to "legacy:payment:${key.first}", "expenseId" to "legacy:bill:${key.second}", "amountPaise" to amount) }
         source.getValue("entries").forEach { e ->
-            record("activity_entries", "legacy:entry:${e.getString("id")}", "projectId" to projectId,
+            record("activity_entries", "legacy:entry:${e.requiredId("id")}", "projectId" to projectId,
                 "title" to e.optString("title", "Work note"), "date" to date(e, "date", "recordedAt"),
                 "note" to e.optString("notes"), "revision" to 0L)
             evidence("entry", e)
         }
-        val entryIds = source.getValue("entries").map { it.getString("id") }.toSet()
+        val entryIds = source.getValue("entries").map { it.requiredId("id") }.toSet()
         fun fileMetadata(file: JSONObject, key: String, limit: Int): String {
             if (!file.has(key) || file.isNull(key)) return ""
             val value = file.get(key)
@@ -201,9 +201,9 @@ class LegacyImportMapper(private val context: Context) {
             return value
         }
         source.getValue("files").forEach { f ->
-            val id = f.getString("id")
-            val parent = f.optionalString("parentId")
-            require(parent == null || source.getValue("files").any { it.getString("id") == parent }) { "Legacy document revision parent is missing" }
+            val id = f.requiredId("id")
+            val parent = f.optionalId("parentId")
+            require(parent == null || source.getValue("files").any { it.requiredId("id") == parent }) { "Legacy document revision parent is missing" }
             record("attachments", id, "projectId" to projectId, "name" to f.optString("name", "Attachment"),
                 "mimeType" to f.optString("type", "application/octet-stream"), "size" to positive(f, "size"),
                 "sha256" to f.getString("sha256"), "storageName" to "$id.bin", "createdAt" to timestamp(f.optString("importedAt")),
@@ -211,7 +211,7 @@ class LegacyImportMapper(private val context: Context) {
                 "category" to fileMetadata(f, "category", 200), "status" to fileMetadata(f, "status", 200),
                 "revisionLabel" to fileMetadata(f, "revision", 200), "work" to fileMetadata(f, "work", 200),
                 "place" to fileMetadata(f, "place", 200), "notes" to fileMetadata(f, "notes", 10_000))
-            val link = f.optString("linkId")
+            val link = f.optionalId("linkId").orEmpty()
             val target = when { bills.containsKey(link) -> "expenseId" to "legacy:bill:$link"; payments.containsKey(link) -> "paymentId" to "legacy:payment:$link"; link in entryIds -> "noteId" to "legacy:entry:$link"; else -> null }
             if (target != null) record("attachment_links", "legacy:link:$id", "attachmentId" to id,
                 "expenseId" to if (target.first == "expenseId") target.second else null,
@@ -220,8 +220,8 @@ class LegacyImportMapper(private val context: Context) {
             evidence("file", f)
         }
         source.getValue("audit").forEach { a ->
-            record("audit_records", "legacy:audit:${a.getString("id")}", "recordType" to "legacy",
-                "recordId" to a.optString("targetId", a.getString("id")), "action" to a.optString("type", "LOG"),
+            record("audit_records", "legacy:audit:${a.requiredId("id")}", "recordType" to "legacy",
+                "recordId" to a.optString("targetId", a.requiredId("id")), "action" to a.optString("type", "LOG"),
                 "beforeJson" to "null", "afterJson" to JSONObject(a.toString()).put("_auditProjectId", projectId).toString(), "createdAt" to timestamp(a.optString("at")))
             evidence("audit", a)
         }
@@ -232,6 +232,17 @@ class LegacyImportMapper(private val context: Context) {
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
     private fun JSONArray.objectsOrStrings() = (0 until length()).map { getString(it) }
     private fun JSONObject.optionalString(key: String): String? = if (isNull(key)) null else getString(key).takeIf { it.isNotBlank() }
+    // Identifiers must be JSON text; getString() would quietly turn a number into text.
+    private fun JSONObject.requiredId(key: String): String {
+        val value = opt(key)
+        require(value is String && value.isNotBlank()) { "Legacy record has an identifier that is not text" }
+        return value
+    }
+    private fun JSONObject.optionalId(key: String): String? {
+        val value = opt(key)
+        require(value == null || value == JSONObject.NULL || value is String) { "Legacy record has an identifier that is not text" }
+        return (value as? String)?.takeIf { it.isNotBlank() }
+    }
     private fun integer(row: JSONObject, key: String): Long {
         val value = row.get(key)
         require(value is Int || value is Long) { "Invalid legacy $key" }
