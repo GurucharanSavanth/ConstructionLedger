@@ -151,7 +151,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     snackbarHost={ SnackbarHost(snackbar) },
                     topBar={
                         if (!statement) Surface(color=WebColors.header) {
-                            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) {
+                            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
                                     if(route in listOf("entry-form",ALLOCATE,"payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }

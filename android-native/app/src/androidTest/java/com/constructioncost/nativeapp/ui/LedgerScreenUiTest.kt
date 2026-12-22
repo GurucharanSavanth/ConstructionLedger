@@ -164,7 +164,7 @@ class LedgerScreenUiTest {
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(owed) }.isSuccess }
         compose.onNode(owed).performClick()
         await("Binding wire")
-        compose.onNode(hasText("Filters") and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick()
         await("Filter bills")
         compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...").performTextInput("rods")
         compose.onNodeWithText("Show results").performScrollTo().performClick()
@@ -323,9 +323,9 @@ class LedgerScreenUiTest {
         fun line(vararg words: String) = compose.onNode(words.drop(1).fold(hasText(words[0])) { found, word -> found and hasText(word) })
         fun awaitLine(vararg words: String) = compose.waitUntil(15_000) { runCatching { line(*words).assertExists() }.isSuccess }
         // 13,440,000, then 14,140,000, then 19,140,000, then 18,140,000 after the refund.
-        awaitLine("Sri Balaji Steel", "Returned by Balaji, Refund", Money.format(-1_000_000), Money.format(18_140_000))
+        awaitLine("Sri Balaji Steel", "Refund, Returned by Balaji", Money.format(-1_000_000), Money.format(18_140_000))
         awaitLine("Sri Balaji Steel", "On Steel rods, ${Money.format(3_000_000)} not on a bill", Money.format(5_000_000), Money.format(19_140_000))
-        awaitLine("No supplier", "Binding wire, Advance, not on a bill", Money.format(700_000), Money.format(14_140_000))
+        awaitLine("No supplier", "Advance, not on a bill, Binding wire", Money.format(700_000), Money.format(14_140_000))
         awaitLine("Ramesh Cement", "On Foundation cement", Money.format(13_440_000))
         compose.onNode(hasContentDescription("Total so far ${Money.format(18_140_000)}")).assertExists()
         // The headline is the newest line's total, so the figure is there twice.

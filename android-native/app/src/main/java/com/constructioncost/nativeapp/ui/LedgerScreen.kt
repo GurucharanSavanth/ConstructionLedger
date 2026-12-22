@@ -232,7 +232,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val verified = totals.takeIf { error == null }
                 if (verified == null) {
                     if (error == null) Text("Loading bill totals", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
@@ -244,19 +244,19 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
                             Headline(if (owing) verified.outstandingPaise else verified.recordedPaise)
                             if (owing) Text("still to pay", Modifier.padding(bottom = 4.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                         }
-                        Text("${verified.count} ${if (verified.count == 1) "bill" else "bills"}", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+                        Text("${verified.count} ${if (verified.count == 1) "bill" else "bills"}", color = WebColors.muted, fontSize = 15.sp, style = MaterialTheme.typography.bodyLarge)
                     }
                     SplitBar(verified.settledPaise, verified.recordedPaise, height = 12.dp)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${Money.format(verified.settledPaise)} settled", Modifier.padding(end = 10.dp), color = WebColors.settled, style = MaterialTheme.typography.titleSmall)
-                        Text("${Money.format(verified.outstandingPaise)} unpaid", color = WebColors.alertText, style = MaterialTheme.typography.titleSmall)
+                        Text("${Money.format(verified.settledPaise)} settled", Modifier.padding(end = 10.dp), color = WebColors.settled, style = MaterialTheme.typography.labelLarge)
+                        Text("${Money.format(verified.outstandingPaise)} unpaid", color = WebColors.alertText, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
         item(key = "chips") {
             ChipStrip {
-                PickChip("Filters", false, icon = "filter") { sheet = true }
+                FilterButton(pills.size) { sheet = true }
                 billChips.forEach { (status, label) -> PickChip(label, asked.status == status) { setFilter(filter.copy(status = status)) } }
             }
         }
@@ -325,7 +325,7 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Headline(lines.firstOrNull()?.totalPaise ?: 0L)
                 Text(when (chip) { "FREE" -> "Paid, not on a bill"; "REFUNDS" -> "Refunds and reversals"; else -> "Money paid out, less refunds" },
                     color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
@@ -376,7 +376,7 @@ private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: 
         else -> listOfNotNull("On ${applied.first().expenseDescription}" + if (applied.size > 1) " and more" else "",
             free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
     }
-    LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(payment.reference, where).filter(String::isNotBlank).joinToString(", "), line.paise,
+    LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(where, plainReference(payment.reference)).filter(String::isNotBlank).joinToString(", "), line.paise,
         lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open,
         statusDescription = "Total so far ${Money.format(line.totalPaise)}")
 }
@@ -405,7 +405,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Headline(Money.sum(openPlans(plans).map { it.outstandingPaise }))
                 Text("Promised, not paid. Not part of cost or cash.", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                 if (buckets.any { it.plans.isNotEmpty() }) Box(Modifier.padding(top = 8.dp)) { DuePegs(buckets) { peg = it } }

@@ -94,7 +94,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
             }
         }
         item(key = "sorts") {
-            ChipStrip { supplierSorts.forEach { (key, label) -> PickChip(label, sort == key) { sort = key } } }
+            ChipStrip(Modifier.padding(bottom = 8.dp)) { supplierSorts.forEach { (key, label) -> PickChip(label, sort == key) { sort = key } } }
         }
         if (rows.isEmpty()) item(key = "empty") { Text("No suppliers yet.", Modifier.padding(horizontal = 24.dp, vertical = 16.dp), color = WebColors.muted) }
         itemsIndexed(rows, key = { _, row -> row.id?.let { "v:$it" } ?: "unnamed" }) { index, row ->
@@ -104,7 +104,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
             }
         }
         if (rows.isNotEmpty()) item(key = "legend") {
-            FlowRow(Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
+            FlowRow(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(MoneyKind.CASH to "Settled", MoneyKind.UNPAID to "Unpaid", MoneyKind.FREE to "Not on a bill").forEach { (kind, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -129,10 +129,10 @@ private fun SupplierEntry(row: SupplierRow, largestPaise: Long, open: () -> Unit
     val said = listOfNotNull(row.name, "unpaid ${Money.format(money.unpaidPaise)}", "billed ${Money.format(money.recordedPaise)}",
         "paid ${Money.format(money.cashPaise)}", ahead).joinToString(", ")
     Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open statement", onClick = open).semantics { contentDescription = said }
-        .padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        .padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(row.name, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(Money.format(money.unpaidPaise), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(row.name, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.titleMedium, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(Money.format(money.unpaidPaise), style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Billed ${Money.format(money.recordedPaise)}, paid ${Money.format(money.cashPaise)}", Modifier.padding(end = 12.dp),
@@ -172,7 +172,7 @@ private fun SupplierDialog(title: String, name: String, note: String, setName: (
 private fun entryTitle(line: SupplierLine): String {
     if (line.type == "EXPENSE") return line.title
     val label = if (line.type == "PAYMENT" && !line.planned && line.settledPaise == 0L && line.freePaise != 0L) "Advance" else eventLabel(line.type)
-    return listOf(label, line.title.removePrefix("Method: ")).filter(String::isNotBlank).joinToString(", ")
+    return listOf(label, plainReference(line.title)).filter(String::isNotBlank).joinToString(", ")
 }
 
 /**
@@ -212,12 +212,16 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(back) { WebIcon("back", Modifier.semantics { contentDescription = "Back" }, WebColors.ink) }
-            Text(vendor?.name ?: NO_SUPPLIER, Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(vendor?.name ?: NO_SUPPLIER, Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+                fontSize = 19.sp)
             if (vendor != null) IconButton({ name = vendor.name; note = vendor.note; sent = false; editing = true }) {
                 WebIcon("edit", Modifier.semantics { contentDescription = "Edit supplier" }, WebColors.ink)
             }
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        val owing = money.unpaidPaise > 0
+        val ahead = money.notOnBillPaise > 0
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 20.dp),
+            verticalArrangement = if (owing || ahead) FootLast else Arrangement.Top) {
             if (vendor != null && vendor.note.isNotBlank()) item(key = "note") {
                 Text(vendor.note, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
@@ -233,7 +237,7 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
                     if (!large) Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Entry" to .36f, "Billed" to .34f, "Paid" to .30f).forEachIndexed { column, (label, width) ->
                             Box(Modifier.weight(width), contentAlignment = if (column == 0) Alignment.CenterStart else Alignment.CenterEnd) {
-                                Text(label, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                                Text(label, color = WebColors.muted, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -258,15 +262,14 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
                     StatementRow("Total", "", money.recordedPaise, money.cashPaise, strong = true)
                 }
             }
-            val owing = money.unpaidPaise > 0
-            val ahead = money.notOnBillPaise > 0
             if (owing || ahead) item(key = "actions") {
                 FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = if (large) 1 else 2) {
-                    if (owing) Button({ paying = true }, Modifier.weight(1f)) { Text("Pay a bill") }
+                    if (owing) Button({ paying = true }, Modifier.weight(1f).heightIn(min = 54.dp)) { Text("Pay a bill", fontSize = 17.sp) }
                     // Opens for this supplier's advances only, with the amount shown here.
-                    if (ahead) OutlinedButton({ navigate("allocate?${supplier?.let { "supplier=${Uri.encode(it)}&" }.orEmpty()}amount=${money.notOnBillPaise}") }, Modifier.weight(1f)) {
-                        Text("Apply ${Money.format(money.notOnBillPaise)}")
+                    if (ahead) OutlinedButton({ navigate("allocate?${supplier?.let { "supplier=${Uri.encode(it)}&" }.orEmpty()}amount=${money.notOnBillPaise}") },
+                        Modifier.weight(1f).heightIn(min = 54.dp)) {
+                        Text("Apply ${Money.format(money.notOnBillPaise)}", fontSize = 16.sp)
                     }
                 }
             }
