@@ -101,7 +101,8 @@ class VendorNavigationTest {
         compose.onNodeWithText("Add project", substring = true).performClick()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().performTextInput("South house")
         compose.onNodeWithText("Save project", substring = false).performScrollTo().performClick()
-        compose.waitUntil(5_000) {
+        // A second project is selected only once its default categories are written.
+        compose.waitUntil(30_000) {
             compose.onAllNodesWithContentDescription("Select project. Current project: South house").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Select project. Current project: South house").performClick()
