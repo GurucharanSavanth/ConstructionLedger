@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -31,12 +32,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 /** A sheet from the foot of the screen. It does not swipe away, so a scroll cannot lose what was typed in it. */
 @Composable
 internal fun BillSheet(dismiss: () -> Unit, tapOutsideCloses: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     // Edge to edge, so the white sheet reaches the foot of the screen; its content keeps clear of the bars and keyboard.
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogBars(darkNavigationIcons = true)
         Box(Modifier.fillMaxSize().pointerInput(tapOutsideCloses) { detectTapGestures { if (tapOutsideCloses) dismiss() } }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 24.dp),
             contentAlignment = Alignment.BottomCenter) {
             Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } },
@@ -47,6 +51,21 @@ internal fun BillSheet(dismiss: () -> Unit, tapOutsideCloses: Boolean = true, co
                     content()
                 }
             }
+        }
+    }
+}
+
+/**
+ * A dialog drawn edge to edge picks its own bar icons, whatever the app theme asks for: light over the dark review page
+ * or the dimmed top, and dark over a white sheet's foot.
+ */
+@Composable
+internal fun DialogBars(darkNavigationIcons: Boolean) {
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = darkNavigationIcons
         }
     }
 }
