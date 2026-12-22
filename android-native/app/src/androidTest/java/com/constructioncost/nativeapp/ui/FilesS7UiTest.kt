@@ -71,7 +71,8 @@ class FilesS7UiTest {
         compose.onNode(hasText("Steel bill.pdf") and hasContentDescription("Linked to 1 entry")).assertExists()
         compose.onNode(hasText("Wall note.pdf") and hasContentDescription("Not linked")).assertExists()
         // Drawings are a list under the grid, each saying how big its revision family is.
-        list().performScrollToNode(hasText("PDF, 2 revisions", substring = true) and hasText("Ground floor plan.pdf"))
+        showsOnGrid("Ground floor plan.pdf")
+        compose.onNode(hasText("Ground floor plan.pdf") and hasText("PDF, 2 revisions")).assertExists()
 
         list().performScrollToNode(hasText("Not linked, 3"))
         compose.onNodeWithText("Not linked, 3").performClick()

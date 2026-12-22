@@ -213,7 +213,7 @@ private fun FileTile(file: AttachmentInfo, store: AttachmentStore, size: Dp, lar
 
 @Composable
 private fun DrawingRow(file: AttachmentInfo, summary: String, store: AttachmentStore, modifier: Modifier, open: () -> Unit) {
-    Row(modifier.clickable(onClick = open).heightIn(min = 76.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(modifier.clickable(role = Role.Button, onClick = open).heightIn(min = 76.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         FileImage(file, store, 60.dp, Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
