@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -44,25 +45,33 @@ import java.time.LocalDate
 @Composable
 internal fun Field(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
     numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true,
-    error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null) {
+    error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null,
+    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start, trailing: (@Composable () -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
         .then(if (error == null) Modifier else Modifier.semantics { error(error) }), enabled = enabled,
         singleLine = !multiline, minLines = if (multiline) 3 else 1,
-        interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink),
+        interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink, textAlign = align),
         cursorBrush = SolidColor(WebColors.blue),
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else if (password) KeyboardType.Password else KeyboardType.Text,
             capitalization = if (numeric || password) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, imeAction = imeAction),
         keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
-        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (password) PasswordVisualTransformation() else transformation,
         decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if(showLabel) Text(label, color = WebColors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 52.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
                 .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
-                if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
-                input()
+                // [trailing] is a sign inside the box, after the text. The input keeps its place when the sign comes and goes.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // The input fills the box, so [align] has the whole width to work in.
+                    Box(Modifier.weight(1f), propagateMinConstraints = true) {
+                        if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+                        input()
+                    }
+                    trailing?.invoke()
+                }
             }
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         } })

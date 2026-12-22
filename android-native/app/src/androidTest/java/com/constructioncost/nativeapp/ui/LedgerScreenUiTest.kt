@@ -404,6 +404,6 @@ class LedgerScreenUiTest {
 
         list().performScrollToNode(hasText("Apply an advance to a bill"))
         compose.onNodeWithText("Apply an advance to a bill").performClick()
-        await("Use existing advance on a bill")
+        await("Use an advance on a bill")
     }
 }

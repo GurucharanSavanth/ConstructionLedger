@@ -213,6 +213,11 @@ class LedgerViewModel(
             error = "Your saved ledger could not be safely read. Select a verified backup or retry. ${error.message.orEmpty()}")
     }
 
+    /** The payment form's tab as last switched, with its draft's id. Screen state only: never part of the saved draft. */
+    var payTab: Pair<String, String>?
+        get() = savedState["payTab"]
+        set(value) { savedState["payTab"] = value }
+
     fun field(key: String, value: String) {
         if (mutable.value.saving) return
         val draft = mutable.value.draft.with(key, value)

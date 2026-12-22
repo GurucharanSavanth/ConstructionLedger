@@ -187,19 +187,19 @@ class ReleaseScreenTest {
         compose.setContent { MaterialTheme { DetailScreen(vm, "cash", "PAYMENT", actions, {}, { id, _ -> replacement = id }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit payment").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit payment").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Payment amount (₹)") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Payment amount (₹)").performTextReplacement("60")
-        compose.onNodeWithText("Cancel").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment amount (₹)").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("What it should be") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("What it should be").performTextReplacement("60")
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("What it should be").fetchSemanticsNodes().isEmpty() }
         compose.runOnIdle { assertEquals(1, runBlocking { repository.payments("default-project").first().size }) }
         compose.onNodeWithText("Edit payment").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Payment amount (₹)") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Payment amount (₹)").performTextReplacement("60")
-        compose.onNodeWithText("Reason for correction").performScrollTo().performTextReplacement("Corrected receipt")
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("What it should be") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("What it should be").performTextReplacement("60")
+        compose.onNodeWithText("Why are you correcting it?").performScrollTo().performTextReplacement("Corrected receipt")
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("Review correction") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Review correction").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Save payment correction").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Save payment correction").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Save correction").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Save correction").performClick()
         compose.waitUntil(5_000) { replacement.isNotBlank() }
         assertEquals(6_000L, runBlocking { repository.summary("default-project").first().paidPaise })
         assertEquals(4_000L, runBlocking { repository.summary("default-project").first().outstandingPaise })
@@ -214,21 +214,21 @@ class ReleaseScreenTest {
         restoration.setContent { MaterialTheme { DetailScreen(vm, "correction", "PAYMENT", actions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit payment").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit payment").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment amount (₹)").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Payment amount (₹)").performTextReplacement("120")
-        compose.onNodeWithText("Reason for correction").performScrollTo().performTextReplacement("Corrected invoice reference")
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("What it should be").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("What it should be").performTextReplacement("120")
+        compose.onNodeWithText("Why are you correcting it?").performScrollTo().performTextReplacement("Corrected invoice reference")
         restoration.emulateSavedInstanceStateRestore()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment amount (₹)").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Payment amount (₹)").assertTextContains("120")
-        compose.onNodeWithText("Reason for correction").performScrollTo().assertTextContains("Corrected invoice reference")
-        compose.onNodeWithText("Cancel").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("What it should be").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("What it should be").assertTextContains("120")
+        compose.onNodeWithText("Why are you correcting it?").performScrollTo().assertTextContains("Corrected invoice reference")
+        compose.onNodeWithText("Cancel").performScrollTo().performClick()
 
         compose.onNodeWithText("Edit payment").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment amount (₹)").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("What it should be").fetchSemanticsNodes().isNotEmpty() }
         runBlocking { repository.saveProject(repository.projects.first().single().copy(name = "Updated while editing")) }
         restoration.emulateSavedInstanceStateRestore()
         compose.waitUntil(10_000) { vm.state.value.actionError.orEmpty().contains("Payment changed") }
-        compose.onNodeWithText("Payment amount (₹)").assertDoesNotExist()
+        compose.onNodeWithText("What it should be").assertDoesNotExist()
         assertEquals(10_000L, runBlocking { repository.payments("default-project").first().single().amountPaise })
     }
 
@@ -292,15 +292,12 @@ class ReleaseScreenTest {
             repository.savePayment(PaymentInput(id = "advance", projectId = "default-project", amountPaise = 10_000, date = "2026-01-02"))
         }
         compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Apply an advance", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Payment with available advance: None").performClick()
-        compose.onNode(hasText("2026-01-02", substring = true) and hasAnyAncestor(isDialog())).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Loading unpaid expenses").fetchSemanticsNodes().isEmpty() }
-        compose.onNodeWithContentDescription("Unpaid cost: None").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Old unpaid bill", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Old unpaid bill", substring = true).performClick()
-        compose.onNodeWithText("Amount to apply (₹)").performScrollTo().performTextInput("100")
-        compose.onNodeWithText("Apply advance").performScrollTo().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("advance-source") and hasText("available")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Old unpaid bill").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Old unpaid bill").performClick()
+        compose.onNodeWithTag("apply-advance").performScrollToNode(hasText("Amount to apply"))
+        compose.onNodeWithText("Amount to apply").performTextReplacement("100")
+        compose.onNodeWithTag("apply").performClick()
         compose.waitUntil(5_000) {
             runBlocking { repository.expenses("default-project", ExpenseFilter(query = "Old unpaid bill")).first().single().outstandingPaise == 0L }
         }
@@ -316,19 +313,21 @@ class ReleaseScreenTest {
             }
         }
         compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Apply an advance", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Next expenses") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Next expenses").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Unpaid cost: None").performScrollTo().performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Unpaid bill 075", substring = true) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Unpaid bill 075", substring = true).performClick()
-        compose.onNodeWithText("Previous expenses").performScrollTo().performClick()
-        compose.onNodeWithText("Search unpaid expenses").performScrollTo().performTextInput("Unpaid bill 000")
-        compose.onNodeWithContentDescription("Unpaid cost: Unpaid bill 075", substring = true).assertExists()
-        compose.onNodeWithContentDescription("Unpaid cost: Unpaid bill 075", substring = true).performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Unpaid bill 000", substring = true) and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText("Unpaid bill 075", substring = true) and hasAnyAncestor(isDialog())).assertExists()
-        compose.onNode(hasText("Unpaid bill 000", substring = true) and hasAnyAncestor(isDialog())).assertExists()
+        // A row, never the search field that holds the same words.
+        fun row(name: String) = hasText(name) and !hasSetTextAction() and hasAnyAncestor(isDialog())
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Find an unpaid bill").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("apply-advance").performScrollToNode(hasText("Find an unpaid bill"))
+        compose.onNodeWithText("Find an unpaid bill").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Next bills") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Next bills").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(row("Unpaid bill 075")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(row("Unpaid bill 075")).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Find another unpaid bill").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Find another unpaid bill").performClick()
+        compose.onNodeWithText("Search unpaid bills").performTextInput("Unpaid bill 000")
+        compose.waitUntil(10_000) { compose.onAllNodes(row("Unpaid bill 000")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(row("Unpaid bill 075")).assertExists()
+        compose.onNode(row("Unpaid bill 000")).assertExists()
     }
 
     @Test fun archivedCommitmentDetailKeepsTitleAndSchedules() {

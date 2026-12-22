@@ -1,0 +1,183 @@
+package com.constructioncost.nativeapp.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.domain.*
+import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+
+/** The redrawn payment and contract forms: what they link, what they show before saving and the exact paise they post. */
+@RunWith(AndroidJUnit4::class)
+class S5bFormsTest {
+    @get:Rule(order = 0) val preferences = TestPreferencesRule()
+    private lateinit var repository: LedgerRepository
+    private val models = ViewModelStore()
+    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
+        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
+    }
+    @get:Rule(order = 2) val compose = createComposeRule()
+    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
+        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
+        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
+    private var saved = 0
+    private var onScreen by mutableStateOf(true)
+
+    private fun open(kind: String, fontScale: Float = 1f): LedgerViewModel {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        repository = LedgerRepository.inMemory(context)
+        runBlocking {
+            repository.ensureDefaultProject()
+            repository.saveExpense(ExpenseInput(id = "bill", projectId = "default-project", description = "Cement, 40 bags",
+                amountPaise = 1_680_000, date = "2026-01-05"))
+        }
+        lateinit var vm: LedgerViewModel
+        compose.runOnUiThread {
+            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
+            models.put("forms", vm)
+        }
+        compose.waitUntil(10_000) { vm.state.value.ready }
+        compose.runOnUiThread { vm.openNewEntry(kind) {} }
+        compose.waitUntil(10_000) { vm.state.value.draft.kind == kind }
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                MaterialTheme { if (onScreen) EntryScreen(vm, actions, { saved++ }, {}) }
+            }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
+        return vm
+    }
+
+    private fun await(matcher: SemanticsMatcher) =
+        compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun show(matcher: SemanticsMatcher) = compose.onNodeWithTag("pay-form").performScrollToNode(matcher)
+
+    /** A new payment starts on "In advance", as it names no bill or plan yet. */
+    private fun tab(name: String) {
+        show(hasText(name))
+        compose.onNodeWithText(name).performClick()
+    }
+
+    @Test fun payingPartOfABillShowsWhatRemainsAndPostsExactlyThat() {
+        val vm = open("Payment")
+        tab("A bill")
+        await(hasText("Cement, 40 bags"))
+        show(hasText("Cement, 40 bags"))
+        compose.onNodeWithText("Cement, 40 bags").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
+        show(hasText("How much did you pay?"))
+        compose.onNodeWithText("How much did you pay?").assertTextContains("16,800", substring = true)
+        compose.onNodeWithText("How much did you pay?").performTextReplacement("6800")
+        show(hasText("${Money.format(1_000_000)} unpaid"))
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithTag("slip").assertExists()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(10_000) { saved == 1 }
+        assertEquals(680_000L, runBlocking { repository.summary("default-project").first().paidPaise })
+        assertEquals(1_000_000L, runBlocking { repository.summary("default-project").first().outstandingPaise })
+    }
+
+    @Test fun payingInAdvanceDropsTheChosenBill() {
+        val vm = open("Payment")
+        tab("A bill")
+        await(hasText("Cement, 40 bags"))
+        show(hasText("Cement, 40 bags"))
+        compose.onNodeWithText("Cement, 40 bags").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
+        show(hasText("In advance"))
+        compose.onNodeWithText("In advance").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("expense").isBlank() }
+        compose.runOnUiThread { vm.field("note", "Paid at site") }
+        compose.onNodeWithText("Review").performClick()
+        compose.onNode(hasText("Paid at site") and hasAnyAncestor(hasTestTag("slip"))).assertExists()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(10_000) { saved == 1 }
+        val payment = runBlocking { repository.payments("default-project").first().single() }
+        assertEquals(1_680_000L, payment.amountPaise)
+        assertEquals(0L, payment.allocatedPaise)
+    }
+
+    /** The plan names no supplier and one is typed: a bill of another supplier would be refused only at save. */
+    @Test fun onAPlanOnlyTheChosenSuppliersBillsAreOfferedAndTheTabIsKept() {
+        val vm = open("Payment")
+        runBlocking {
+            repository.saveVendor(VendorInfo("x", "default-project", "Supplier X"))
+            repository.saveVendor(VendorInfo("y", "default-project", "Supplier Y"))
+            repository.saveExpense(ExpenseInput(id = "tiles", projectId = "default-project", description = "Floor tiles",
+                amountPaise = 100_000, date = "2026-01-06", vendorId = "y"))
+        }
+        compose.runOnUiThread { vm.field("vendor", "x"); vm.field("supplierName", "Supplier X") }
+        tab("A plan")
+        show(hasText("Is there a bill for this work?"))
+        compose.onNodeWithText("Is there a bill for this work?").performClick()
+        await(hasText("Cement, 40 bags"))
+        compose.onNodeWithText("Floor tiles").assertDoesNotExist()
+        compose.onNodeWithText("Close").performClick()
+        // Leaving the form and coming back to the kept draft stays on the same tab.
+        compose.runOnUiThread { onScreen = false }
+        compose.waitForIdle()
+        compose.runOnUiThread { onScreen = true }
+        await(hasTestTag("pay-form"))
+        show(hasText("Is there a bill for this work?"))
+    }
+
+    @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
+        val vm = open("Contract")
+        compose.runOnUiThread { vm.field("description", "Electrical work"); vm.field("count", "3") }
+        show(hasText("Agreed amount"))
+        compose.onNodeWithText("Agreed amount").performTextInput("3000")
+        show(hasText("Adds up to the agreed ${Money.format(300_000)}"))
+        compose.runOnUiThread { vm.field("note", "Old note") }
+        show(hasText("Notes"))
+        compose.onNodeWithText("Notes").performTextReplacement("")
+        compose.onNodeWithText("Notes").assertExists()
+        show(hasText("Instalment 2 amount (₹)") or hasContentDescription("Instalment 2 amount (₹)"))
+        compose.onNodeWithContentDescription("Instalment 2 amount (₹)").performTextReplacement("900")
+        compose.waitUntil(10_000) { vm.state.value.draft.get("schedules").isNotBlank() }
+        compose.onNodeWithText("Review").performClick()
+        compose.waitUntil(10_000) { vm.state.value.actionError != null }
+        compose.onNodeWithTag("slip").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Instalment 2 amount (₹)").performTextReplacement("1000")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithTag("slip").assertExists()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(10_000) { saved == 1 }
+        val instalments = runBlocking { repository.instalments("default-project").first() }
+        assertEquals(listOf(100_000L, 100_000L, 100_000L), instalments.map { it.amountPaise })
+        assertEquals(0L, runBlocking { repository.summary("default-project").first().paidPaise })
+    }
+
+    @Test fun instalmentsTooLargeToAddUpSaySoInsteadOfClosingTheApp() {
+        val vm = open("Contract")
+        compose.runOnUiThread { vm.field("description", "Work"); vm.field("amount", "3000"); vm.field("count", "2") }
+        for (row in 1..2) {
+            show(hasContentDescription("Instalment $row amount (₹)"))
+            compose.onNodeWithContentDescription("Instalment $row amount (₹)").performTextReplacement("60000000000000000")
+        }
+        show(hasText("Those amounts are too large to add up."))
+    }
+
+    @Test fun atLargerTextEachInstalmentAmountKeepsItsName() {
+        val vm = open("Contract", fontScale = 1.5f)
+        compose.runOnUiThread { vm.field("description", "Work"); vm.field("amount", "3000"); vm.field("count", "2") }
+        show(hasText("Instalment 2 amount (₹)"))
+    }
+}

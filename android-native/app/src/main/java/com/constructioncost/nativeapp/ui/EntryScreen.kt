@@ -27,6 +27,8 @@ internal val costNatureOptions = listOf("" to "Unclassified / Legacy", "Material
 internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> Unit, payments: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val draft = state.draft
+    // Payments, plans, contracts and work logs have forms of their own.
+    if (draft.kind in payKinds) return PayEntryScreen(vm, actions, saved)
     val repo = vm.repository
     val project = draft.projectId.ifBlank { state.projectId }
     val projects = remember(repo) { repo.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")

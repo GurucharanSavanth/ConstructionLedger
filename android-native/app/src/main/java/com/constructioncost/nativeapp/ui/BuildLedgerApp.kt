@@ -159,7 +159,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     } }
                 }
                 Scaffold(Modifier.weight(1f),containerColor=WebColors.background,
-                    snackbarHost={ SnackbarHost(snackbar) },
+                    snackbarHost={ SavedSnackbarHost(snackbar) },
                     topBar={
                         if (!statement) Surface(color=WebColors.header) {
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
