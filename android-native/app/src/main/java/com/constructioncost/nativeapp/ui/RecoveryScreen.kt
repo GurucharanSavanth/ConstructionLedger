@@ -4,12 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -75,7 +75,7 @@ internal fun RecoveryScreen(
 @Composable
 private fun RecoveryStep(number: Int, title: String, explanation: String, action: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Box(Modifier.size(36.dp).background(WebColors.ink, CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.defaultMinSize(36.dp, 36.dp).background(WebColors.ink, CircleShape).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             Text("$number", color = Color.White, style = MaterialTheme.typography.titleMedium)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {

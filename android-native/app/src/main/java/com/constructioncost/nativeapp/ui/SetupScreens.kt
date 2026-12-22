@@ -205,8 +205,10 @@ internal fun CategoryLine(name: String, depth: Int, note: String, amount: String
                 verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
                 Text(name, style = if (depth > 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 if (note.isNotBlank()) Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                // At very large text the figure moves under the name, so neither is squeezed.
+                if (largeText() && amount != null) Text(amount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            if (amount != null) Text(amount, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (!largeText() && amount != null) Text(amount, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             IconButton(options, Modifier.size(48.dp).semantics { contentDescription = "Options for $ownName" }, enabled = enabled) { SetupIcon("more", tint = WebColors.ink, strokeWidth = 3.4f) }
         }
     }
