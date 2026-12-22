@@ -53,6 +53,8 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
     val editing = draft.get("revision").isNotBlank()
     val staleProject = draft.projectId != state.projectId && projects.none { it.id == draft.projectId }
     val change: (String, String) -> Unit = { key, value -> vm.field(key, value) }
+    // Every kind of bill has its own form; the cost branches below are no longer reached.
+    if (cost) { BillEntry(vm, actions, saved, projects, classes, vendors, files, commitments, plans); return }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
         item { PageHeading(if (editing) "Edit ${draft.kind.lowercase()}" else webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: "Add Entry",
             if (editing) "Change what you need. Review changes before saving." else webEntryChoices.firstOrNull { it.kind == draft.kind }?.description ?: "Enter the details, then review before saving.") }
@@ -305,114 +307,6 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
             }
         }, confirmButton = { TextButton({ vm.saveDraft { review = false; saved() } }, enabled = !state.saving) { Text(if (state.saving) "Saving…" else "Save entry") } },
             dismissButton = { TextButton({ review = false }, enabled = !state.saving) { Text("Back to edit") } })
-    }
-}
-
-@Composable
-internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDraft, change: (String, String) -> Unit, classes: List<ClassificationInfo>) {
-    val paths = remember(classes) { classificationPaths(classes) }
-    val text = draft.get("invoiceLines")
-    val lines = remember(text) { if (text.isBlank()) emptyList() else LedgerViewModel.readLines(text) }
-    var editId by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
-    var adding by rememberSaveable(draft.id) { mutableStateOf(false) }
-    var chargesConfirmation by remember { mutableStateOf<Boolean?>(null) }
-    if (lines.isNotEmpty()) {
-        Toggle("Invoice discount, tax and charges", draft.get("invoiceCharges") == "true", { enabled ->
-            if (draft.get("revision").isNotBlank()) chargesConfirmation = enabled
-            else change("invoiceCharges", enabled.toString())
-        })
-        if (draft.get("invoiceCharges") == "true") Section("Invoice charges", true) {
-            Text("Line amounts are the base. Discount applies first; tax uses the discounted base. Transport and other charges are outside that tax base.")
-            Field("Invoice discount amount (₹)", draft.get("discountAmount", "0"), { change("discountAmount", it) }, numeric = true)
-            Field("Invoice discount percentage", draft.get("discountPercent", "0"), { change("discountPercent", it) }, numeric = true)
-            Field("Invoice tax amount (₹)", draft.get("taxAmount", "0"), { change("taxAmount", it) }, numeric = true)
-            Field("Invoice tax percentage", draft.get("taxPercent", "0"), { change("taxPercent", it) }, numeric = true)
-            Field("Invoice transport (₹)", draft.get("transport", "0"), { change("transport", it) }, numeric = true)
-            Field("Invoice other charge (₹)", draft.get("adjustment", "0"), { change("adjustment", it) }, numeric = true)
-            val calculated = runCatching { Money.calculate(LedgerViewModel.invoiceDetails(draft)) }
-            calculated.getOrNull()?.let { Text("Components (rounded independently): base ${Money.format(it.basePaise)}, discount ${Money.format(it.discountPaise)}, tax ${Money.format(it.taxPaise)}. Final cost ${Money.format(it.totalPaise)}. Charges are apportioned once across lines.") }
-            calculated.exceptionOrNull()?.let { Text(it.message.orEmpty(), color = MaterialTheme.colorScheme.error) }
-        }
-    }
-    chargesConfirmation?.let { enabled -> Confirm("Change invoice charges?", "The final total may change. Line base amounts stay intact; review the total before saving.", {
-        change("invoiceCharges", enabled.toString())
-    }, { chargesConfirmation = null }) }
-    lines.forEachIndexed { index, line ->
-        TextButton({ editId = line.id }) { Text("${index + 1}. ${line.description} · ${Money.format(line.amountPaise)} · Edit") }
-        TextButton({
-            val updated = lines.filterIndexed { i, _ -> i != index }
-            if (LedgerViewModel.lineClasses(line).isNotEmpty()) change("classesChanged", "true")
-            change("invoiceLines", JSONArray(updated.map { LedgerViewModel.lineJson(it) }).toString())
-            if (updated.isNotEmpty()) change("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
-            else { change("invoiceLines", ""); change("invoiceCharges", "false"); change("mode", "DIRECT_AMOUNT") }
-        }) { Text("Remove line ${index + 1}") }
-    }
-    OutlinedButton({ adding = true }) { Text("Add invoice line") }
-    if (editId != null || adding) {
-        val original = editId?.let { selected -> lines.firstOrNull { it.id == selected } }
-        var description by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.description.orEmpty()) }
-        var amount by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.amountPaise?.let(Money::input).orEmpty()) }
-        var quantity by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.quantity.orEmpty()) }
-        var rate by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.rate.orEmpty()) }
-        var multiplier by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.multiplier ?: "1") }
-        var quantityUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.quantityUnit ?: "unit") }
-        var rateUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.rateUnit ?: "unit") }
-        var nature by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.nature.orEmpty()) }
-        var calculated by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.mode == "CALCULATED") }
-        var lineWork by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["WORK"] }.orEmpty()) }
-        var lineCost by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["COST"] }.orEmpty()) }
-        var linePlace by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["PLACE"] }.orEmpty()) }
-        var error by rememberSaveable(draft.id, editId, adding) { mutableStateOf<String?>(null) }
-        AlertDialog(onDismissRequest = { editId = null; adding = false }, title = { Text("Invoice line") }, text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Field("Line description", description, { description = it }) }
-                item { Choice("Cost nature", nature, costNatureOptions, { nature = it }, allowNone = false) }
-                item { Text("A blank line category uses the whole-expense category. If one line has a category for a dimension, each line needs one or a whole-expense fallback.") }
-                listOf(Triple("WORK", "Line work stage", lineWork), Triple("COST", "Line cost head", lineCost),
-                    Triple("PLACE", "Line place", linePlace)).forEach { (dimension, label, selected) ->
-                    item { ClassificationChoice(vm, projectId, label, selected, classes.filter { kindDimension(it.kind) == dimension && (!it.archived || it.id == selected) }
-                        .map { it.id to paths.getValue(it.id) }, classes,
-                        when (dimension) { "WORK" -> "STAGE"; "COST" -> "COST_HEAD"; else -> "PLACE" }, choose = { id ->
-                            when (dimension) { "WORK" -> lineWork = id; "COST" -> lineCost = id; else -> linePlace = id }
-                        }) }
-                }
-                item { Toggle("Calculate quantity × rate", calculated, { calculated = it }) }
-                if (calculated) {
-                    item { Field("Quantity", quantity, { quantity = it }, numeric = true) }
-                    item { Choice("Quantity unit", quantityUnit, listOf("unit", "sqft", "sq100", "kg", "tonne").map { it to it }, { quantityUnit = it }, allowNone = false) }
-                    item { Field("Rate (₹)", rate, { rate = it }, numeric = true) }
-                    item { Choice("Rate unit", rateUnit, listOf("unit", "sqft", "sq100", "kg", "tonne").map { it to it }, { rateUnit = it }, allowNone = false) }
-                    item { Field("Multiplier", multiplier, { multiplier = it }, numeric = true) }
-                } else {
-                    item { Field(if (draft.get("invoiceCharges") == "true") "Line base amount (₹)" else "Line final amount (₹)", amount, { amount = it }, numeric = true) }
-                    item { Text("Quantity and rate are optional reference details. The entered final amount stays authoritative.") }
-                    item { Field("Quantity (optional)", quantity, { quantity = it }, numeric = true) }
-                    item { Choice("Quantity unit", quantityUnit, listOf("unit", "sqft", "sq100", "kg", "tonne").map { it to it }, { quantityUnit = it }, allowNone = false) }
-                    item { Field("Rate (optional, ₹)", rate, { rate = it }, numeric = true) }
-                    item { Choice("Rate unit", rateUnit, listOf("unit", "sqft", "sq100", "kg", "tonne").map { it to it }, { rateUnit = it }, allowNone = false) }
-                }
-                error?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-            }
-        }, confirmButton = { TextButton({
-            try {
-                require(description.isNotBlank()) { "Enter a line description." }
-                val posted = if (calculated) Money.calculate(quantity, rate, multiplier, quantityUnit = quantityUnit, rateUnit = rateUnit).totalPaise else Money.parse(amount)
-                if (!calculated) {
-                    quantity.takeIf { it.isNotBlank() }?.let { require(Money.decimal(it).signum() > 0) { "Quantity must be greater than zero." } }
-                    rate.takeIf { it.isNotBlank() }?.let { Money.parse(it, allowZero = true) }
-                }
-                val base = original?.copy(description = description, amountPaise = posted,
-                    mode = if (calculated) "CALCULATED" else "DIRECT_AMOUNT",
-                    quantity = quantity.ifBlank { null }, rate = rate.ifBlank { null },
-                    multiplier = multiplier, quantityUnit = quantityUnit, rateUnit = rateUnit, nature = nature)
-                    ?: ExpenseLineInput(newId(), description, posted, if (calculated) "CALCULATED" else "DIRECT_AMOUNT",
-                        quantity.ifBlank { null }, rate.ifBlank { null }, multiplier, quantityUnit, rateUnit, nature = nature)
-                val selectedClasses = mapOf("WORK" to lineWork, "COST" to lineCost, "PLACE" to linePlace).filterValues { it.isNotBlank() }
-                val line = LedgerViewModel.withLineClasses(base, selectedClasses)
-                LedgerViewModel.keepInvoiceLine(draft, line, editId).forEach { (key, value) -> change(key, value) }
-                editId = null; adding = false
-            } catch (failure: Exception) { error = failure.message }
-        }) { Text("Keep line") } }, dismissButton = { TextButton({ editId = null; adding = false }) { Text("Cancel") } })
     }
 }
 
