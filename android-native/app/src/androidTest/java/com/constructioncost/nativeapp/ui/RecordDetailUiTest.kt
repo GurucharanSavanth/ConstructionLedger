@@ -12,6 +12,7 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -83,6 +84,41 @@ class RecordDetailUiTest {
         compose.onNodeWithText("Reverse it all").assertExists()
     }
 
+    @Test fun movingCashFromAnUpperBillBringsTheFormIntoView() {
+        show("PAYMENT", "cash") {
+            (1..12).forEach { saveExpense(ExpenseInput(id = "bill$it", projectId = project, description = "Bill $it",
+                amountPaise = 500, date = "2026-01-01")) }
+            savePayment(PaymentInput("cash", projectId = project, amountPaise = 6_000, date = "2026-01-01",
+                allocations = (1..12).map { PaymentAllocationInput("bill$it", 500) }))
+        }
+        await(hasText("Edit payment"))
+        scrollTo(hasText("Where this cash went"))
+        compose.onAllNodesWithText("Move it").onFirst().performClick()
+        await(hasText("Move this cash"))
+        compose.onNodeWithText("Move this cash").assertIsDisplayed()
+        compose.onNodeWithText("Keep it as an advance").assertExists()
+    }
+
+    @Test fun longContractKeepsItsColumnsAndNamesTheInstalmentItPays() {
+        show("COMMITMENT", "contract") {
+            saveCommitment(CommitmentInput(id = "contract", projectId = project, title = "Masonry", amountPaise = 12_000,
+                date = "2026-01-01", calculation = DetailedAmount("1", "120", quantityUnit = "tonne", rateUnit = "tonne"),
+                // Entered out of date order: "Masonry 1" is due last.
+                schedules = (1..12).map { InstalmentInput(id = "s$it", projectId = project, title = "Masonry $it", amountPaise = 1_000,
+                    dueDate = "2099-${(if (it == 1) 12 else it - 1).toString().padStart(2, '0')}-28") }))
+        }
+        await(hasText("Pay Masonry 2"))
+        compose.onNodeWithText("Agreed calculation: 1 tonne at ${Money.format(12_000)}").assertExists()
+        scrollTo(hasText("Scheduled"))
+        compose.onNodeWithText("28 Jan\n2099", useUnmergedTree = true).assertExists()
+        val circles = (1..12).map { compose.onNodeWithText("$it", useUnmergedTree = true).getUnclippedBoundsInRoot() }
+        val across = circles.count { it.top == circles[0].top }
+        assertTrue("one row only", across < 12)
+        circles.drop(across).forEachIndexed { index, below ->
+            (below.left + below.right).assertIsEqualTo(circles[index].left + circles[index].right, "column of ${index + across + 1}", 2.dp)
+        }
+    }
+
     @Test fun longBillLineKeepsItsAmountInTheMoneyColumn() {
         val long = "TMT steel bars of grade Fe550 delivered to the north site yard in two lorries"
         show("EXPENSE", "bill") {
@@ -103,12 +139,13 @@ class RecordDetailUiTest {
                     InstalmentInput(id = "second", projectId = project, title = "Instalment 2", amountPaise = 15_000, dueDate = "2026-02-11"))))
             savePayment(PaymentInput("cash", projectId = project, amountPaise = 15_000, date = "2026-01-11", instalmentId = "first"))
         }
-        await(hasText("Pay instalment 2"))
+        await(hasText("Pay Instalment 2"))
         compose.onNodeWithText("Agreed amount").assertExists()
         scrollTo(hasText("Scheduled"))
         compose.onNode(hasText("Paid") and hasText(Money.format(15_000)) and !hasClickAction()).assertExists()
         compose.onNode(hasText("Remaining") and hasText(Money.format(15_000))).assertExists()
         scrollTo(hasText("Instalment 2"))
+        compose.onNodeWithText("Paid · due 11 Jan 2026", substring = true).assertExists()
         scrollTo(hasText("Cancel contract"))
         compose.onNodeWithText("Archive").assertExists()
     }

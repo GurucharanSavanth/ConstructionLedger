@@ -220,7 +220,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")}) { nav.popBackStack("settings", true); navigate("backup") }
                                 } } }
                                 dialog("detail/{type}/{id}",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { entry -> ProjectContent { key(state.projectId) {
-                                    NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";else->"Entry details"},{nav.navigateUp()}) {
+                                    NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";"NOTE"->"Work log";"REFUND"->"Refund details";"REVERSAL"->"Reversal details";else->"Entry details"},{nav.navigateUp()}) {
                                         DetailScreen(vm,entry.arguments?.getString("id").orEmpty(),entry.arguments?.getString("type").orEmpty(),actions,{ navigate("entry-form") },::detail,showTitle=false,onDeleted={nav.navigateUp()})
                                     }
                                 } } }

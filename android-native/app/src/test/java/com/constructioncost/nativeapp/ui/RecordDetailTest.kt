@@ -16,14 +16,14 @@ class RecordDetailTest {
     @Test fun calculatedBillListsItsQuantityAndChargesThatAddUpToTheSavedTotal() {
         val calculation = DetailedAmount("6.2", "68000", transport = "6200.50", quantityUnit = "tonne", rateUnit = "tonne")
         val line = ExpenseLineInput("line", "Steel", 42_780_050, "CALCULATED", "6.2", "68000", quantityUnit = "tonne", rateUnit = "tonne")
-        assertEquals(listOf(BillRow("6.2 tonne at ${rupees(6_800_000)}", 42_160_000), BillRow("Transport", 620_050)),
+        assertEquals(listOf(BillRow("6.2 tonnes at ${rupees(6_800_000)}", 42_160_000), BillRow("Transport", 620_050)),
             billRows(bill(42_780_050, listOf(line), calculation)))
     }
 
     @Test fun roundedPartsThatDoNotAddUpAreNotShownAsAmounts() {
         // 1.5 at one paisa plus 50% tax posts 2 paise, while the rounded parts are 2 and 1.
         val calculation = DetailedAmount("1.5", "0.01", taxPercent = "50")
-        assertEquals(listOf(BillRow("1.5 unit at ${rupees(1)}", null)), billRows(bill(2, calculation = calculation)))
+        assertEquals(listOf(BillRow("1.5 units at ${rupees(1)}", null)), billRows(bill(2, calculation = calculation)))
     }
 
     @Test fun savedLinesKeepTheirAmountsAndOnlyNameTheChargesTheyAlreadyHold() {
@@ -36,8 +36,13 @@ class RecordDetailTest {
         // Saved as the entry form saves it: the line holds its share, the calculation is "1 × sum of line bases".
         val line = ExpenseLineInput("a", "Binding wire", 590_000, quantity = "10", rate = "500",
             legacyJson = "{\"_nativeInvoiceBasePaise\":\"500000\"}")
-        assertEquals(listOf(BillRow("Binding wire · 10 unit at ${rupees(50_000)}", 500_000), BillRow("Tax", 90_000)),
+        assertEquals(listOf(BillRow("Binding wire · 10 units at ${rupees(50_000)}", 500_000), BillRow("Tax", 90_000)),
             billRows(bill(590_000, listOf(line), DetailedAmount("1", "5000.00", taxAmount = "900"))))
+    }
+
+    @Test fun quantityOfOneStaysSingular() {
+        assertEquals(listOf(BillRow("1.0 tonne at ${rupees(100)}", 100)),
+            billRows(bill(100, calculation = DetailedAmount("1.0", "1", quantityUnit = "tonne", rateUnit = "tonne"))))
     }
 
     @Test fun plainFinalAmountHasNothingToBreakDownAndUnreadableValuesDoNotThrow() {

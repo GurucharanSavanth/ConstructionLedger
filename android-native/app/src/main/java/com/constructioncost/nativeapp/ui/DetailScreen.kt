@@ -3,12 +3,14 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -147,8 +149,14 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     if (fetchedExpense == null || fetchedPaymentExpense == null || receiptSnapshot == null ||
         allocationSnapshot == null || linkSnapshot == null)
         return StartupScreen("Loading saved entry")
+    val list = rememberLazyListState()
+    // The move form opens under the cash card, often off screen. A new key means "Move it" was pressed again.
+    LaunchedEffect(correctionKey) {
+        if (correction != null) list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == CASH_CARD }
+            ?.let { list.animateScrollToItem(it.index + 1) }
+    }
     Column(Modifier.fillMaxSize()) {
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(16.dp), list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showTitle) item { Title("Entry detail") }
         when (type) {
             "EXPENSE" -> {
@@ -190,33 +198,34 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                         }
                     }
             if (row.kind == "PAYMENT" && !hasRefundOrReversal && correction != null) item {
-                Section("Correct allocation", true) {
+                WebCard {
                     val snapshot = correction!!
-                    Text("Current allocation: ${Money.format(snapshot.amountPaise)} to ${allocationNames[snapshot.expenseId] ?: snapshot.expenseId}")
-                    Text("Recorded cash stays unchanged. The corrected amount leaves this expense and becomes an advance or moves to another unpaid expense.")
-                    Field("Amount to correct (₹)", correctionAmount, { correctionAmount = it }, numeric = true)
-                    Choice("Destination", correctionMode, listOf("release" to "Release to advance", "transfer" to "Transfer to expense"),
+                    Text("Move this cash", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                    Text("Now on ${allocationNames[snapshot.expenseId] ?: snapshot.expenseId}: ${Money.format(snapshot.amountPaise)}")
+                    Text("The cash you recorded does not change. What you move leaves this bill and is kept as an advance or goes to another unpaid bill.")
+                    Field("Amount to move (₹)", correctionAmount, { correctionAmount = it }, numeric = true)
+                    Choice("Where it goes", correctionMode, listOf("release" to "Keep it as an advance", "transfer" to "Move it to another bill"),
                         { correctionMode = it }, allowNone = false)
                     if (correctionMode == "transfer") {
-                        Field("Search unpaid destination expenses", correctionQuery, { correctionQuery = it; correctionPage = 0 })
-                        if (loadedTargetExpenses == null) Text("Loading destination expenses")
+                        Field("Search unpaid bills", correctionQuery, { correctionQuery = it; correctionPage = 0 })
+                        if (loadedTargetExpenses == null) Text("Loading bills")
                         val options = targetExpenses.take(75).filter { it.id != snapshot.expenseId && it.outstandingPaise > 0 }
-                            .map { it.id to "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)} outstanding" }
+                            .map { it.id to "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)} unpaid" }
                         val retained = correctionTarget.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }
                             ?.let { it to correctionTargetLabel }
-                        Choice("Destination expense", correctionTarget, listOfNotNull(retained) + options, { selected ->
+                        Choice("Which bill", correctionTarget, listOfNotNull(retained) + options, { selected ->
                             correctionTarget = selected
                             correctionTargetLabel = (listOfNotNull(retained) + options).firstOrNull { it.first == selected }?.second.orEmpty()
                         }, allowNone = false)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton({ correctionPage-- }, Modifier.weight(1f), enabled = correctionPage > 0) { Text("Previous expenses") }
-                            OutlinedButton({ correctionPage++ }, Modifier.weight(1f), enabled = targetExpenses.size > 75) { Text("Next expenses") }
+                            OutlinedButton({ correctionPage-- }, Modifier.weight(1f), enabled = correctionPage > 0) { Text("Previous bills") }
+                            OutlinedButton({ correctionPage++ }, Modifier.weight(1f), enabled = targetExpenses.size > 75) { Text("Next bills") }
                         }
                     }
                     Button({ correctionConfirm = true }, enabled = !state.saving &&
                         runCatching { Money.parse(correctionAmount) in 1..snapshot.amountPaise }.getOrDefault(false) &&
-                        (correctionMode == "release" || loadedTargetExpenses != null && correctionTarget.isNotBlank())) { Text("Review and save correction") }
-                    TextButton({ correction = null }) { Text("Cancel correction") }
+                        (correctionMode == "release" || loadedTargetExpenses != null && correctionTarget.isNotBlank())) { Text("Review and save") }
+                    TextButton({ correction = null }) { Text("Cancel move") }
                 }
             }
                 paymentReceipts(paymentReceiptIds.mapNotNull { receiptId -> files.firstOrNull { it.id == receiptId && it.projectId == project } },
@@ -356,7 +365,8 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         "COMMITMENT" -> agreement?.let { row ->
             val schedules = orderedSchedules(plans, row.id)
             openPlans(schedules).firstOrNull()?.let { next ->
-                RecordActionBar("Pay instalment ${schedules.indexOf(next) + 1}", !state.saving) { vm.preparePayment(instalment = next, then = edit) }
+                // By name: titles are numbered as they were entered, the circles by due date.
+                RecordActionBar("Pay ${next.title}", !state.saving) { vm.preparePayment(instalment = next, then = edit) }
             }
         }
     }

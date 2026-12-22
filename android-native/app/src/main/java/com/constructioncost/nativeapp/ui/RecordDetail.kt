@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -37,17 +38,23 @@ import java.time.format.DateTimeFormatter
 
 private val longDay = DateTimeFormatter.ofPattern("d MMMM yyyy")
 private val tickDay = DateTimeFormatter.ofPattern("d MMM")
+private val tickDayAndYear = DateTimeFormatter.ofPattern("d MMM\nyyyy")
 private val changedAt = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
 
 private fun day(iso: String, format: DateTimeFormatter = longDay) =
     runCatching { LocalDate.parse(iso).format(format) }.getOrDefault(iso)
+
+/** The list key of a payment's cash card; the move form opens right after it. */
+internal const val CASH_CARD = "cash-card"
 
 /** A line under a bill's facts; [paise] is null for words only. */
 internal data class BillRow(val label: String, val paise: Long?)
 
 private fun quantityWords(quantity: String, quantityUnit: String, rate: String, rateUnit: String, multiplier: String): String {
     val price = runCatching { Money.format(Money.post(Money.decimal(rate))) }.getOrDefault("₹$rate")
-    return "$quantity $quantityUnit at $price" + (if (rateUnit != quantityUnit) " per $rateUnit" else "") +
+    val many = (quantityUnit == "unit" || quantityUnit == "tonne") &&
+        runCatching { Money.decimal(quantity).compareTo(java.math.BigDecimal.ONE) != 0 }.getOrDefault(false)
+    return "$quantity $quantityUnit${if (many) "s" else ""} at $price" + (if (rateUnit != quantityUnit) " per $rateUnit" else "") +
         (if (multiplier != "1") " × $multiplier" else "")
 }
 
@@ -136,7 +143,7 @@ internal fun orderedSchedules(plans: List<InstalmentRow>, commitmentId: String):
 
 @Composable
 private fun Hero(paise: Long?, mark: RecordKind, title: String, subtitle: String, color: Color = Color.Unspecified, notes: List<String> = emptyList()) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (paise != null) Box(Modifier.weight(1f)) { FittedAmount(paise, 42.sp, color) }
             else Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
@@ -298,7 +305,7 @@ internal fun LazyListScope.paymentRecord(row: PaymentRow, trail: CashTrail, corr
         if (row.allocatedPaise > 0) item { WebCard { MoneyRow("Taken off bills", row.allocatedPaise, bold = true) } }
         return
     }
-    item {
+    item(key = CASH_CARD) {
         WebCard {
             CardHeading("Where this cash went")
             val kept = row.amountPaise - trail.returnedPaise
@@ -360,7 +367,7 @@ internal fun LazyListScope.moneyBack(open: Boolean, refundablePaise: Long, reaso
         return
     }
     item {
-        Column(Modifier.padding(horizontal = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             CardHeading("If money came back")
             Text("A refund or reversal is a new entry. This payment stays in the book.", color = WebColors.muted,
                 style = MaterialTheme.typography.bodyMedium)
@@ -385,7 +392,8 @@ internal fun LazyListScope.contractRecord(row: CommitmentInfo, supplier: String,
             notes = listOf(day(row.date) + if (row.archived) " · Archived" else "", row.note,
                 if (row.calculationJson.isBlank()) "" else runCatching {
                     val calculation = org.json.JSONObject(row.calculationJson)
-                    "Agreed calculation: ${calculation.getString("quantity")} ${calculation.getString("quantityUnit")} × ₹${calculation.getString("rate")} per ${calculation.getString("rateUnit")} × ${calculation.getString("multiplier")}"
+                    "Agreed calculation: " + quantityWords(calculation.getString("quantity"), calculation.getString("quantityUnit"),
+                        calculation.getString("rate"), calculation.getString("rateUnit"), calculation.getString("multiplier"))
                 }.getOrDefault("")))
     }
     if (!row.archived) item { EditButton("Edit contract", click = editContract) }
@@ -413,9 +421,19 @@ internal fun LazyListScope.contractRecord(row: CommitmentInfo, supplier: String,
 
 @Composable
 private fun Progress(schedules: List<InstalmentRow>, today: LocalDate) {
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // ponytail: two dozen circles; every schedule is listed below anyway.
-        schedules.take(24).forEachIndexed { index, plan -> Tick(index + 1, plan, today) }
+    // ponytail: two dozen circles; every schedule is listed below anyway.
+    val ticks = schedules.take(24)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Equal columns, so a short last row stands under the row above it.
+        val across = (maxWidth / (60.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, ticks.size)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ticks.chunked(across).forEachIndexed { row, plans ->
+                Row(Modifier.fillMaxWidth()) {
+                    plans.forEachIndexed { index, plan -> Tick(row * across + index + 1, plan, today, Modifier.weight(1f)) }
+                    repeat(across - plans.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
     }
     if (schedules.size > 24) Text("${schedules.size - 24} more are listed below.", color = WebColors.muted,
         style = MaterialTheme.typography.bodyMedium)
@@ -435,17 +453,18 @@ private fun Progress(schedules: List<InstalmentRow>, today: LocalDate) {
 }
 
 @Composable
-private fun Tick(number: Int, plan: InstalmentRow, today: LocalDate) {
+private fun Tick(number: Int, plan: InstalmentRow, today: LocalDate, modifier: Modifier) {
     val state = planState(plan, today)
     val ink = when (state) { PlanState.LATE -> WebColors.alertText; PlanState.CANCELLED -> WebColors.muted; else -> WebColors.ink }
-    Column(Modifier.widthIn(min = 60.dp).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally,
+    val otherYear = runCatching { LocalDate.parse(plan.dueDate).year != today.year }.getOrDefault(false)
+    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.sizeIn(minWidth = 46.dp, minHeight = 46.dp).then(
             if (state == PlanState.PAID) Modifier.background(WebColors.settled, CircleShape)
             else Modifier.dashed(ink, 23.dp, if (state == PlanState.LATE) WebColors.alert else Color.Transparent)), Alignment.Center) {
             Text("$number", color = if (state == PlanState.PAID) Color.White else ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
-        Text(day(plan.dueDate, tickDay) + if (state.word.isEmpty()) "" else "\n${state.word}",
+        Text(day(plan.dueDate, if (otherYear) tickDayAndYear else tickDay) + if (state.word.isEmpty()) "" else "\n${state.word}",
             color = if (state == PlanState.LATE) WebColors.alertText else WebColors.muted,
             style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
@@ -456,8 +475,8 @@ private fun ScheduleLine(plan: InstalmentRow, today: LocalDate, divider: Boolean
     val state = planState(plan, today)
     val due = dueLabel(plan.dueDate, today)
     LedgerLine(plan.title, when {
-        state == PlanState.CANCELLED -> "Cancelled" + if (plan.paidPaise > 0) " · ${Money.format(plan.paidPaise)} paid" else ""
-        state == PlanState.PAID -> "Paid"
+        state == PlanState.CANCELLED -> "Cancelled · due ${shortDate(plan.dueDate)}" + if (plan.paidPaise > 0) " · ${Money.format(plan.paidPaise)} paid" else ""
+        state == PlanState.PAID -> "Paid · due ${shortDate(plan.dueDate)}"
         plan.paidPaise > 0 -> "${Money.format(plan.paidPaise)} of ${Money.format(plan.amountPaise)} paid · $due"
         else -> due
     }, if (state == PlanState.PAID) plan.amountPaise else plan.outstandingPaise, { DateLead(plan.dueDate) },
