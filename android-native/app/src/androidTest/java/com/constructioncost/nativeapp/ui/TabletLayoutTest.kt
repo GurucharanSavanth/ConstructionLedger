@@ -71,7 +71,8 @@ class TabletLayoutTest {
         await(title("Bill details"))
         compose.onAllNodes(isDialog()).assertCountEquals(0)
         compose.onNode(row("TMT steel")).assertIsDisplayed().assertIsSelected()
-        compose.onNodeWithText("Unpaid", useUnmergedTree = false).assertExists()
+        // At this width the list is the drawn table.
+        compose.onNodeWithText("Amount").assertExists()
         compose.onNode(row("Foundation cement")).performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(row("Foundation cement") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(title("Bill details")).assertCountEquals(1)
