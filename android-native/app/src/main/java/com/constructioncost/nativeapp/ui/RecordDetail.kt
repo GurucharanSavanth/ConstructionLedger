@@ -298,8 +298,10 @@ internal fun LazyListScope.paymentRecord(row: PaymentRow, trail: CashTrail, corr
             if (corrected) {
                 if (trail.onBillsPaise > 0) MoneyRow("Still on bills", trail.onBillsPaise)
                 Text("Allocation corrections are unavailable after a refund or reversal.", color = WebColors.muted)
-            } else allocations.take(25).forEach { allocation ->
-                Allocation(allocation, !moving && !saving) { move(allocation) }
+            } else {
+                allocations.take(25).forEach { allocation -> Allocation(allocation, !moving && !saving) { move(allocation) } }
+                // One row already is the total; several, or a later page, need it said.
+                if (allocations.size > 1 || page > 0) MoneyRow("On bills", trail.onBillsPaise, bold = true)
             }
             if (kept > 0) Text(if (trail.freePaise > 0) "${Money.format(trail.freePaise)} not on a bill" else "Nothing left to apply",
                 color = WebColors.muted)

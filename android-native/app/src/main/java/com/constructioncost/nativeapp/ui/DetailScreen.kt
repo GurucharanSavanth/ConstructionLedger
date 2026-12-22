@@ -340,7 +340,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         // What takes a record back sits after its history, away from the everyday actions.
         if (type == "EXPENSE" && expense?.revision != null && paymentExpense?.voided == false)
             item { RecordDangerButton("Delete bill") { action = "delete bill" } }
-        payment?.takeIf { type != "DOCUMENT" && it.kind == "PAYMENT" }?.let { row ->
+        payment?.takeIf { type in setOf("PAYMENT", "REVERSAL", "REFUND") && it.kind == "PAYMENT" }?.let { row ->
             val trail = cashTrail(row, payments)
             moneyBack(trail.returnedPaise < row.amountPaise, trail.onBillsPaise, reason, { reason = it }, date, { date = it },
                 refund, { refund = it }, { action = "refund" }) { action = "reverse" }
@@ -393,13 +393,13 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             { vm.command("Refund recorded") { require(reason.isNotBlank()) { "Enter a reason for the refund." }; vm.repository.refundPayment(id, Money.parse(refund), reason.trim(), date, paymentCorrectionKey); paymentCorrectionKey = newId() } }, { action = "" })
         "cancel" -> Confirm("Cancel schedule?", "Already recorded cash stays in the ledger.",
             { plan?.let { vm.command("Schedule cancelled") { vm.repository.cancelInstalment(id, it.revision) } } }, { action = "" })
-        "archive agreement" -> Confirm("Archive commitment?", "This hides the agreement from active commitments. Its schedules stay active; payments and history remain available.",
-            { agreement?.let { vm.command("Commitment archived") { vm.repository.archiveCommitment(id, it.revision) } } }, { action = "" })
-        "cancel agreement" -> Confirm("Cancel commitment and schedules?", "This cancels all its active schedules and reminders. Recorded payments, documents and change history stay available.",
+        "archive agreement" -> Confirm("Archive contract?", "This hides the contract from active contracts. Its schedules stay active; payments and history remain available.",
+            { agreement?.let { vm.command("Contract archived") { vm.repository.archiveCommitment(id, it.revision) } } }, { action = "" })
+        "cancel agreement" -> Confirm("Cancel contract and schedules?", "This cancels all its active schedules and reminders. Recorded payments, documents and change history stay available.",
             {
                 val selected = agreement
                 val revisions = plans.filter { it.commitmentId == id && !it.cancelled }.associate { it.id to it.revision }
-                selected?.let { vm.command("Commitment and schedules cancelled") { vm.repository.cancelCommitment(id, it.revision, revisions) } }
+                selected?.let { vm.command("Contract and schedules cancelled") { vm.repository.cancelCommitment(id, it.revision, revisions) } }
             }, { action = "" })
         "delete note" -> Confirm("Delete work log?", "The work log is removed; its audit history remains.",
             { note?.let { vm.command("Work log deleted") { vm.repository.deleteNote(id, it.revision) } } }, { action = "" })
