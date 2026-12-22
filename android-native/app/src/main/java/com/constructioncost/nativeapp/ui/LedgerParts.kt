@@ -508,7 +508,9 @@ internal enum class AmountStyle { PLAIN, CASH_OUT, PLANNED, LATE }
 @Composable
 internal fun DateLead(iso: String) {
     val day = runCatching { LocalDate.parse(iso) }.getOrNull()
-    Column(Modifier.widthIn(min = 40.dp)) {
+    // Room for the widest month at this text size, so every row's words start at one edge.
+    val widest = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() } * 2.2f
+    Column(Modifier.widthIn(min = maxOf(40.dp, widest))) {
         Text(day?.dayOfMonth?.toString() ?: "–", fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
         Text(day?.format(DateTimeFormatter.ofPattern("MMM")).orEmpty(), color = WebColors.muted, style = MaterialTheme.typography.labelMedium)
     }

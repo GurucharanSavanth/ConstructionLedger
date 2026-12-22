@@ -484,7 +484,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                 }
             } }
         } }
-        if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
+        if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.padding(horizontal=12.dp).fillMaxWidth()) { Text("Edit categories") } }
         if(!byNature && rows!=null) {
             if(tab !in listOf("cost","hierarchy")) item(key="chart") { WebCard(cardPad) { MonthlyCashChart(monthly) } }
             // Whole-project figures, so they stay off a drilled-in level whose total is smaller.

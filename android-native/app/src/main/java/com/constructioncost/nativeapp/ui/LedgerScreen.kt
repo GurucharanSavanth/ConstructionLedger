@@ -20,7 +20,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -278,7 +280,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
                         WebIcon("chevron", Modifier.padding(start = 6.dp).size(18.dp).rotate(90f), WebColors.ink)
                     }
                 }
-                Surface(onClick = groupBy, modifier = Modifier.heightIn(min = 48.dp), shape = CircleShape, color = WebColors.mint) {
+                Surface(onClick = groupBy, modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button }, shape = CircleShape, color = WebColors.mint) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Group by", style = MaterialTheme.typography.labelLarge)
                         WebIcon("chevron", Modifier.padding(start = 6.dp).size(18.dp).rotate(90f), WebColors.ink)
@@ -357,7 +359,7 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
             }
         }
         item(key = "apply") {
-            OutlinedButton({ navigate("allocate") }, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp)) { Text("Apply an advance to a bill") }
+            OutlinedButton({ navigate("allocate") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Apply an advance to a bill") }
         }
     }
 }
@@ -428,7 +430,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 }
             }
             item(key = "add") {
-                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp)) { Text("Add commitment and instalments") }
+                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Add commitment and instalments") }
             }
         } else {
             if (plans.isEmpty()) item(key = "empty") { EmptyPanel("Nothing planned", "A plan is not money until you pay it.") }
@@ -443,10 +445,10 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 }
             }
             item(key = "add") {
-                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton({ enter("Plan") }, Modifier.fillMaxWidth()) { Text("Add one-off plan") }
                     OutlinedButton({ actions.setReminders(true) }, Modifier.fillMaxWidth()) { Text("Enable reminders") }
-                    Text("Android can remind you about scheduled payments. Notification permission is required.", Modifier.padding(horizontal = 12.dp),
+                    Text("Android can remind you about scheduled payments. Notification permission is required.",
                         color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }

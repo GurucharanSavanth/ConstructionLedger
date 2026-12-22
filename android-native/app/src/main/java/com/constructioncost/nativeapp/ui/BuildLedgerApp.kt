@@ -269,7 +269,12 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
             Box(Modifier.size(width=58.dp,height=32.dp).background(if(selected) WebColors.mint else Color.Transparent,CircleShape),contentAlignment=Alignment.Center) {
                 WebIcon(target,Modifier.size(24.dp),if(selected) WebColors.ink else WebColors.muted,filled=selected)
             }
-            Text(label,Modifier.padding(horizontal=2.dp),fontWeight=if(selected) FontWeight.Bold else FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=with(LocalDensity.current) { 10.dp.toSp() },maxFontSize=13.sp))
+            // "Suppliers" is about 4.4 em wide and the tabs are equally wide, so this one cap keeps all four labels one size.
+            BoxWithConstraints {
+                val (small,fits)=with(LocalDensity.current) { 10.dp.toSp() to ((maxWidth-4.dp)/4.4f).toSp() }
+                Text(label,Modifier.padding(horizontal=2.dp),fontWeight=if(selected) FontWeight.Bold else FontWeight.SemiBold,maxLines=1,
+                    autoSize=TextAutoSize.StepBased(minFontSize=small,maxFontSize=maxOf(small.value,minOf(13f,fits.value)).sp))
+            }
         }
     } else Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(vertical=2.dp),shape=CircleShape,color=if(selected) WebColors.mint else Color.Transparent,contentColor=if(selected) WebColors.ink else WebColors.muted) {
         Row(Modifier.padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {

@@ -3,16 +3,22 @@ package com.constructioncost.nativeapp.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -101,6 +107,40 @@ class LedgerScreenUiTest {
         whole("Sri Balaji Steel", 30_000_000)
         view("Plans")
         whole("Electrician first instalment", 7_500_000)
+    }
+
+    @Test fun atDoubleTextTheTabLabelsAndDateColumnsKeepOneSizeAndTheControlsAreButtons() {
+        seed {
+            saveExpense(ExpenseInput(id = "may", projectId = project, description = "May bill", amountPaise = 10_000, date = "2026-05-15"))
+            saveExpense(ExpenseInput(id = "jan", projectId = project, description = "Jan bill", amountPaise = 10_000, date = "2026-01-02"))
+        }
+        start {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+            }
+        }
+        tab("Ledger")
+        await("Bills")
+        fun labelSize(name: String): TextUnit {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav")), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().layoutInput.style.fontSize
+        }
+        assertEquals(1, listOf("Today", "Ledger", "Suppliers", "Files").map(::labelSize).distinct().size)
+        fun wordsStart(title: String): Float {
+            compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText(title)) }.isSuccess }
+            return compose.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+        }
+        assertEquals(wordsStart("May bill"), wordsStart("Jan bill"), 0.5f)
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        fun isButton(node: SemanticsMatcher) {
+            compose.waitUntil(15_000) { runCatching { list().performScrollToNode(node) }.isSuccess }
+            compose.onNode(node).assert(button)
+        }
+        isButton(hasText("Group by") and hasClickAction())
+        isButton(hasContentDescription("Filters", substring = true) and hasClickAction())
     }
 
     @Test fun anOldBillOutsideTheNewest500StillShowsWhatIsDue() {

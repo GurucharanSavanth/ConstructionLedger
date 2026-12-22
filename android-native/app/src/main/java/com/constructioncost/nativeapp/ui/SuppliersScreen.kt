@@ -233,15 +233,17 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
             }
             item(key = "head") {
                 Column(Modifier.padding(top = 12.dp).cardRow(true, false)) {
-                    // At large text each figure carries its own label instead.
-                    if (!large) Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Entry" to .36f, "Billed" to .34f, "Paid" to .30f).forEachIndexed { column, (label, width) ->
-                            Box(Modifier.weight(width), contentAlignment = if (column == 0) Alignment.CenterStart else Alignment.CenterEnd) {
-                                Text(label, color = WebColors.muted, style = MaterialTheme.typography.labelMedium)
+                    // At large text each figure carries its own label instead, and the space keeps the card's round top.
+                    if (large) Spacer(Modifier.height(22.dp)) else {
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("Entry" to .36f, "Billed" to .34f, "Paid" to .30f).forEachIndexed { column, (label, width) ->
+                                Box(Modifier.weight(width), contentAlignment = if (column == 0) Alignment.CenterStart else Alignment.CenterEnd) {
+                                    Text(label, color = WebColors.muted, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
+                        HorizontalDivider(thickness = 2.dp, color = WebColors.ink)
                     }
-                    HorizontalDivider(thickness = 2.dp, color = WebColors.ink)
                 }
             }
             items(book.lines, key = { "${it.type}:${it.id}" }) { line ->

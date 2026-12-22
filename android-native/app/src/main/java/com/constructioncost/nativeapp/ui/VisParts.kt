@@ -12,7 +12,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -21,7 +23,10 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun FilterButton(active: Int, open: () -> Unit) {
     BadgedBox({ if (active > 0) Badge(containerColor = WebColors.alertInk, contentColor = Color.White) { Text("$active") } }) {
-        Surface(onClick = open, modifier = Modifier.size(48.dp).semantics { contentDescription = if (active == 0) "Filters" else "Filters, $active active" },
+        Surface(onClick = open, modifier = Modifier.size(48.dp).semantics {
+            role = Role.Button
+            contentDescription = if (active == 0) "Filters" else "Filters, $active active"
+        },
             shape = CircleShape, color = if (active == 0) Color.White else WebColors.mint) {
             Box(contentAlignment = Alignment.Center) { WebIcon("filter") }
         }
