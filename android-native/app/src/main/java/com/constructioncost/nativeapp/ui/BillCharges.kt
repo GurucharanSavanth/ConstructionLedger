@@ -65,7 +65,10 @@ internal fun ChargesSum(draft: EntryDraft, change: (String, String) -> Unit, res
 @Composable
 private fun ChargeRow(title: String, hint: String, result: String, draft: EntryDraft, change: (String, String) -> Unit,
     amountKey: String, percentKey: String, percentFirst: Boolean) {
-    var chosen by rememberSaveable(draft.id, amountKey) { mutableStateOf(percentFirst) }
+    // Starts as the bill is stored, so clearing the box to retype it cannot turn a percentage into rupees.
+    var chosen by rememberSaveable(draft.id, amountKey) {
+        mutableStateOf(chargeByPercent(draft.get(amountKey), draft.get(percentKey), percentFirst) ?: percentFirst)
+    }
     val percent = chargeByPercent(draft.get(amountKey), draft.get(percentKey), chosen)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider(color = WebColors.line)

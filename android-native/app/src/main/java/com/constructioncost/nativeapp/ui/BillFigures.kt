@@ -52,6 +52,24 @@ private fun unitFactor(from: String, to: String): BigDecimal? = when {
 
 internal fun unitsConvert(from: String, to: String) = unitFactor(from, to) != null
 
+/** "40 × ₹420", with the units and the multiplier that the amount beside it needs. Null while the rate does not parse. */
+internal fun workingNote(quantity: String, quantityUnit: String, rate: String, rateUnit: String, multiplier: String): String? {
+    val price = runCatching { Money.format(Money.parse(rate, allowZero = true)) }.getOrNull() ?: return null
+    val words = if (quantityUnit == "unit" && rateUnit == "unit") "$quantity × $price"
+        else "$quantity ${unitName(quantityUnit)} at $price per ${unitName(rateUnit)}"
+    return words + if (multiplier == "1" || multiplier.isBlank()) "" else " × $multiplier"
+}
+
+/** The quantity and rate kept beside a final amount, or null when neither is typed. */
+internal fun referenceQuantity(draft: EntryDraft): String? {
+    val from = draft.get("quantityUnit", "unit")
+    val to = draft.get("rateUnit", "unit")
+    return listOfNotNull(
+        draft.get("quantity").takeIf { it.isNotBlank() }?.let { if (from == "unit") it else "$it ${unitName(from)}" },
+        draft.get("rate").takeIf { it.isNotBlank() }?.let { "at ₹$it" + if (to == "unit") "" else " per ${unitName(to)}" },
+    ).joinToString(" ").ifBlank { null }
+}
+
 /** "850 kg is 0.85 tonne", or null when there is nothing to convert or the quantity does not parse. */
 internal fun unitHint(quantity: String, from: String, to: String): String? {
     val factor = unitFactor(from, to)?.takeIf { from != to } ?: return null
@@ -108,7 +126,7 @@ internal fun billProblem(draft: EntryDraft): BillProblem? {
     fun check(part: BillPart, run: () -> Unit): BillProblem? =
         try { run(); null } catch (error: Exception) { BillProblem(part, error.message ?: "Check the amount and date.") }
     return check(BillPart.DATE) { typedDate(draft.date) }
-        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Choose the supplier suggestion or tap Use new supplier before reviewing." } }
+        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Pick a saved supplier, or add a new one, before reviewing." } }
         ?: check(BillPart.DESCRIPTION) { require(draft.get("description").isNotBlank()) { "Enter a description." } }
         ?: check(BillPart.AMOUNT) { LedgerViewModel.amount(draft) }
         ?: check(BillPart.OTHER) { LedgerViewModel.expense(draft) }?.let { problem ->

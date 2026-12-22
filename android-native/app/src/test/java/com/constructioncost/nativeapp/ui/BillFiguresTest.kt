@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import com.constructioncost.nativeapp.domain.ExpenseLineInput
 import com.constructioncost.nativeapp.domain.Money
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -41,6 +42,19 @@ class BillFiguresTest {
         assertNull(chargeByPercent("10", "5", true))
     }
 
+    @Test fun theWorkingBesideAnAmountAddsUpToIt() {
+        val tripled = ExpenseLineInput(id = "line", description = "Blocks", amountPaise = 60_000, mode = "CALCULATED",
+            quantity = "2", rate = "100", multiplier = "3")
+        assertEquals("2 × ₹100 × 3", lineNote(tripled))
+        assertEquals("850 kg at ₹62,000 per tonne", workingNote("850", "kg", "62000", "tonne", "1"))
+        assertNull(workingNote("2", "unit", "abc", "unit", "1"))
+        // The rate's unit is said too, or 850 kg at ₹62,000 reads as fifty times the bill.
+        assertEquals("850 kg at ₹62000 per tonne",
+            referenceQuantity(draft("quantity" to "850", "quantityUnit" to "kg", "rate" to "62000", "rateUnit" to "tonne")))
+        assertEquals("40 at ₹420", referenceQuantity(draft("quantity" to "40", "rate" to "420")))
+        assertNull(referenceQuantity(draft()))
+    }
+
     @Test fun costCashAndUnpaidStaySeparate() {
         val part = billMoney(draft("amount" to "16800", "paidStatus" to "Partial", "paid" to "6800"))
         assertEquals(1_680_000L, part.costPaise)
@@ -58,7 +72,9 @@ class BillFiguresTest {
 
     @Test fun theFirstFailedCheckNamesItsField() {
         assertEquals(BillPart.DATE, billProblem(draft("date" to "tomorrow"))?.part)
-        assertEquals(BillPart.SUPPLIER, billProblem(draft("supplierName" to "Someone", "description" to "Cement", "amount" to "1"))?.part)
+        val unpicked = billProblem(draft("supplierName" to "Someone", "description" to "Cement", "amount" to "1"))
+        assertEquals(BillPart.SUPPLIER, unpicked?.part)
+        assertEquals("Pick a saved supplier, or add a new one, before reviewing.", unpicked?.message)
         assertEquals("Enter a description.", billProblem(draft("amount" to "1"))?.message)
         assertEquals(BillPart.AMOUNT, billProblem(draft("description" to "Cement", "amount" to ""))?.part)
         assertEquals(BillPart.PAID,

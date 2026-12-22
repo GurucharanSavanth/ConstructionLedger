@@ -38,7 +38,9 @@ internal fun AddList(vm: LedgerViewModel, target: (String) -> Unit, open: (Strin
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 26.dp, end = 26.dp, top = 22.dp, bottom = 28.dp)) {
             item { Text("What happened?", Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium) }
             if (draft.hasContent) item {
-                val kind = if (editing) "Edit bill" else webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: draft.kind
+                val title = webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: draft.kind
+                // A saved plan, contract or work log being changed is not a bill.
+                val kind = if (!editing) title else if (draft.kind in otherEntryKinds) "Edit: $title" else "Edit bill"
                 val amount = draftAmount(draft)?.let { ", ${Money.format(it)}" }.orEmpty()
                 Surface(onClick = { open(draft.kind) }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), shape = RoundedCornerShape(28.dp),
                     color = WebColors.mint, contentColor = WebColors.ink) {
@@ -89,6 +91,9 @@ internal fun KeepOrDiscard(vm: LedgerViewModel, target: String?) {
     val name = webEntryChoices.firstOrNull { it.kind == target }?.title
     val amount = draftAmount(draft)
     val money = if (draft.kind in otherEntryKinds) null else billMoney(draft)
+    // A draft opened from a saved record holds only the supplier's id.
+    val vendors = remember(draft.projectId) { vm.repository.vendors(draft.projectId) }.readLedger(vm).orEmpty()
+    val supplier = draft.get("supplierName").ifBlank { vendors.firstOrNull { it.id == draft.get("vendor") }?.name.orEmpty() }
     BillSheet(vm::cancelDraftReplacement) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Text("You have an unfinished entry", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
@@ -99,7 +104,7 @@ internal fun KeepOrDiscard(vm: LedgerViewModel, target: String?) {
                         Column(Modifier.weight(1f)) {
                             Text(draft.get("description").ifBlank { webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: "Saved bill" },
                                 style = MaterialTheme.typography.titleMedium, maxLines = 3)
-                            draft.get("supplierName").takeIf { it.isNotBlank() }?.let {
+                            supplier.takeIf { it.isNotBlank() }?.let {
                                 Text("From $it", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             if (largeText() && amount != null) FittedAmount(amount, 24.sp)

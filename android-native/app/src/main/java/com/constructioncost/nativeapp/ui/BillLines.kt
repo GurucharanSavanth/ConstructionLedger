@@ -25,8 +25,7 @@ internal fun lineNote(line: ExpenseLineInput): String {
     val quantity = line.quantity
     val rate = line.rate
     if (line.mode != "CALCULATED" || quantity == null || rate == null) return "Final amount"
-    val unit = if (line.quantityUnit == "unit") "" else " ${unitName(line.quantityUnit)}"
-    return "$quantity$unit × " + runCatching { Money.format(Money.parse(rate, allowZero = true)) }.getOrDefault("₹$rate")
+    return workingNote(quantity, line.quantityUnit, rate, line.rateUnit, line.multiplier) ?: "$quantity × ₹$rate"
 }
 
 /** The lines of one bill, its charges, and the editor for a line. */
@@ -132,6 +131,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
         fun remove(line: ExpenseLineInput) {
             val updated = lines.filter { it.id != line.id }
             if (LedgerViewModel.lineClasses(line).isNotEmpty()) change("classesChanged", "true")
+            LedgerViewModel.lineClasses(line).keys.forEach { change("changed$it", "true") }
             change("invoiceLines", JSONArray(updated.map { LedgerViewModel.lineJson(it) }).toString())
             if (updated.isNotEmpty()) change("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
             else { change("invoiceLines", ""); change("invoiceCharges", "false"); change("mode", "DIRECT_AMOUNT") }
@@ -149,7 +149,9 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                     }.getOrNull()
                     Column {
                         if (preview != null) FittedAmount(preview, 40.sp) else Text("—", fontSize = 40.sp)
-                        if (charges) Text("Before discount and tax", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                        val working = if (calculated && preview != null) workingNote(quantity, quantityUnit, rate, rateUnit, multiplier) else null
+                        val under = listOfNotNull(working, "before discount and tax".takeIf { charges }).joinToString(", ")
+                        if (under.isNotEmpty()) Text(under.replaceFirstChar { it.uppercase() }, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 item { StackingSwitch(listOf("DIRECT_AMOUNT" to "Final amount", "CALCULATED" to "Quantity and rate"),

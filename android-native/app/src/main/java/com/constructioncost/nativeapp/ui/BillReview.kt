@@ -31,24 +31,27 @@ private fun costNote(draft: EntryDraft, calculation: Calculation?): String {
         return "$count ${if (count == 1) "line" else "lines"}" + if (words.isEmpty()) "" else ", with $words"
     }
     if (draft.get("mode") != "CALCULATED" || calculation == null) return "Added to your bills"
-    val from = draft.get("quantityUnit", "unit")
-    val to = draft.get("rateUnit", "unit")
-    val rate = runCatching { Money.format(Money.parse(draft.get("rate"), allowZero = true)) }.getOrNull() ?: return "Added to your bills"
-    val quantity = draft.get("quantity")
-    return if (from == "unit" && to == "unit") "$quantity × $rate" else "$quantity ${unitName(from)} at $rate per ${unitName(to)}"
+    return rateNote(draft) ?: "Added to your bills"
 }
+
+private fun rateNote(draft: EntryDraft) = workingNote(draft.get("quantity"), draft.get("quantityUnit", "unit"), draft.get("rate"),
+    draft.get("rateUnit", "unit"), draft.get("multiplier", "1"))
 
 /** The review step of a bill: what will be saved, then Save entry or Back to edit. */
 @Composable
 internal fun BillSlip(draft: EntryDraft, money: BillMoney, row: ExpenseRow?, duplicates: List<ExpenseRow>,
-    facts: List<Pair<String, String>>, saving: Boolean, actionError: String?, save: () -> Unit, back: () -> Unit) {
+    facts: List<Pair<String, String>>, paths: Map<String, String>, saving: Boolean, actionError: String?, save: () -> Unit, back: () -> Unit) {
     val editing = draft.get("revision").isNotBlank()
     val cost = money.costPaise
+    val lineText = draft.get("invoiceLines")
+    val lines = remember(lineText) { if (lineText.isBlank()) emptyList() else LedgerViewModel.readLines(lineText) }
     // Lines and quantity-and-rate show how they add up; a typed final amount has nothing to add.
     val calculation = runCatching {
         when {
             draft.get("originalLines").isNotBlank() -> null
-            draft.get("invoiceLines").isNotBlank() -> Money.calculate(LedgerViewModel.invoiceDetails(draft))
+            // Charges typed and then switched off are not saved, so they are not added here either.
+            lines.isNotEmpty() -> if (draft.get("invoiceCharges") == "true") Money.calculate(LedgerViewModel.invoiceDetails(draft))
+                else Money.calculate("1", Money.input(Money.sum(lines.map { it.amountPaise })), "1")
             draft.get("mode") == "CALCULATED" -> LedgerViewModel.calculation(draft)
             else -> null
         }
@@ -99,7 +102,15 @@ internal fun BillSlip(draft: EntryDraft, money: BillMoney, row: ExpenseRow?, dup
                     if (calculation != null) Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HorizontalDivider(color = WebColors.line)
                         SmallHeading("How the cost adds up")
-                        SumRow(if (draft.get("invoiceLines").isNotBlank()) "Lines" else "Goods", Money.format(calculation.basePaise))
+                        if (lines.isEmpty()) SumRow(if (editing) rateNote(draft) ?: "Goods" else "Goods", Money.format(calculation.basePaise))
+                        else lines.forEach { line ->
+                            Column {
+                                SumRow(line.description, Money.format(line.amountPaise))
+                                val own = (listOfNotNull(line.nature.takeIf { it.isNotBlank() }?.let(::natureLabel)) +
+                                    LedgerViewModel.lineClasses(line).values.map { paths[it] ?: it }).joinToString(", ")
+                                if (own.isNotEmpty()) Text(own, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                         if (calculation.discountPaise != 0L) SumRow("Discount", "− " + Money.format(calculation.discountPaise))
                         if (calculation.taxPaise != 0L) SumRow(
                             if (chargeByPercent(draft.get("taxAmount"), draft.get("taxPercent"), true) == true) "Tax, ${draft.get("taxPercent")}%" else "Tax",
