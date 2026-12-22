@@ -1,0 +1,12 @@
+<resources>
+    <color name="widget_ground">#E9F2EE</color>
+    <color name="widget_ink">#0F241E</color>
+    <color name="widget_muted">#3F574F</color>
+    <color name="widget_green">#0B5347</color>
+    <color name="widget_mint">#BFE8DB</color>
+    <color name="widget_settled">#0A7A66</color>
+    <color name="widget_unpaid">#F2814E</color>
+    <color name="widget_peach">#FFD9C7</color>
+    <color name="widget_brick">#7A2B0C</color>
+    <color name="widget_dark">#3A1406</color>
+</resources>

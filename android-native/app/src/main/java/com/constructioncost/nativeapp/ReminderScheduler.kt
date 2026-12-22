@@ -111,7 +111,8 @@ object ReminderScheduler {
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { Log.w("ReminderScheduler", "Local reminder check failed: ${failure.javaClass.simpleName}"); !recovery.isRecoveryRequired() }
-        }
+        // A widget drawn while the lock was held is blank.
+        }.also { LedgerWidget.refresh(context) }
     }
 
     internal suspend fun notifyDue(context: Context, repository: LedgerRepository) {

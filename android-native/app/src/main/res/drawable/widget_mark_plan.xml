@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The plan mark of RecordMark. The dashes are separate arcs because a vector stroke cannot be dashed. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="48dp"
+    android:viewportWidth="44" android:viewportHeight="44">
+    <path android:pathData="M40.00,22.00A18,18 0,0 1,39.01,27.89M37.14,31.73A18,18 0,0 1,33.12,36.15M29.48,38.37A18,18 0,0 1,23.71,39.92M19.44,39.82A18,18 0,0 1,13.75,38.00M10.21,35.60A18,18 0,0 1,6.41,31.00M4.73,27.07A18,18 0,0 1,4.02,21.14M4.73,16.93A18,18 0,0 1,7.34,11.56M10.21,8.40A18,18 0,0 1,15.31,5.29M19.44,4.18A18,18 0,0 1,25.41,4.33M29.48,5.63A18,18 0,0 1,34.42,8.97M37.14,12.27A18,18 0,0 1,39.49,17.76" android:strokeColor="@color/widget_ink" android:strokeWidth="2.6" android:strokeLineCap="round" />
+    <path android:pathData="M22,13v9.5l6,4" android:strokeColor="@color/widget_ink" android:strokeWidth="2.8" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
     private var pendingPhotoProject: String? = null
     private var reminderChangePending = false
     private var pendingReminder = false
+    private val widgetShortcut = mutableStateOf<String?>(null)
     private var viewedPdf by mutableStateOf<AttachmentInfo?>(null)
     private var confirmTitle by mutableStateOf("")
     private var confirmMessage by mutableStateOf("")
@@ -244,7 +245,7 @@ class MainActivity : ComponentActivity() {
                     LedgerRecoveryState.HEALTHY_EXISTING_DATABASE -> ledgerState.SaveableStateProvider("ledger") {
                         BuildLedgerApp(repository, actions,
                             onRecoveryDiagnostic = { exportDiagnostic.launch("BuildLedger-diagnostic.txt") },
-                            onRecoveryRetry = ::retryLedger)
+                            onRecoveryRetry = ::retryLedger, shortcut = widgetShortcut)
                     }
                     else -> RecoveryScreen(state, startupError, ::retryLedger, { chooseBackupToRestore() },
                         { exportDiagnostic.launch("BuildLedger-diagnostic.txt") })
@@ -399,7 +400,8 @@ class MainActivity : ComponentActivity() {
                     startupStatus = recovery.state()
                 } finally { initializing = false }
             }
-        }
+        // A widget drawn while startup held the lock is blank, and the owner may already have left.
+        }.invokeOnCompletion { LedgerWidget.refresh(applicationContext) }
     }
 
     override fun onResume() {
@@ -422,6 +424,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Leaving the app is when the home screen, and so the widget, comes into view.
+    override fun onStop() {
+        super.onStop()
+        LedgerWidget.refresh(applicationContext)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -434,11 +442,16 @@ class MainActivity : ComponentActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val projectId = intent.getStringExtra(ReminderScheduler.PROJECT_EXTRA) ?: return
         intent.removeExtra(ReminderScheduler.PROJECT_EXTRA)
+        // A widget button also names what to open. This activity is exported, so nothing here saves anything.
+        val target = intent.getStringExtra(LedgerWidget.TARGET_EXTRA)
+        intent.removeExtra(LedgerWidget.TARGET_EXTRA)
         lifecycleScope.launch {
             val model = ViewModelProvider(this@MainActivity)[LedgerViewModel::class.java]
             model.state.first { it.ready }
-            if (repository.projects.first().any { it.id == projectId && !it.archived }) model.selectProject(projectId)
-            else message("The reminder's project is no longer available.")
+            if (repository.projects.first().any { it.id == projectId && !it.archived }) {
+                model.selectProject(projectId)
+                if (target != null) { viewedPdf = null; widgetShortcut.value = target }
+            } else message(if (target == null) "The reminder's project is no longer available." else "The widget's project is no longer available.")
         }
     }
 

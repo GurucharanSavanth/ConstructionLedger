@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.constructioncost.nativeapp.WidgetAmountsToggle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.CatalogSeeder
@@ -620,7 +621,10 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
             actions.manageRecoveryCopies?.let { SetupRow("Older originals", "Kept after a restore", "folder", click = it) }
         } }
         item { SetupHeading("App") }
-        item { SetupCard { AppUpdates(manual = true) } }
+        item { SetupCard {
+            WidgetAmountsToggle(vm)
+            AppUpdates(manual = true)
+        } }
         item { Text("Developer: Gurucharan S.", Modifier.padding(start = 12.dp, top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
     }
 }

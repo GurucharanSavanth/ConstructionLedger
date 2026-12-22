@@ -94,6 +94,7 @@ class LedgerOperations(private val app: ConstructionApplication) {
             } finally {
                 mutable.value.message?.let { recordOutcome(it) }
                 mutable.update { it.copy(busy = false) }
+                LedgerWidget.refresh(app)
             }
         }
     }
