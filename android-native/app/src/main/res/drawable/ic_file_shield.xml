@@ -1,0 +1,8 @@
+<!-- Shield with a tick, drawn for the Files screen in the Material Symbols Rounded style, Apache-2.0 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="960" android:viewportHeight="960">
+    <path android:strokeColor="#FF000000" android:strokeWidth="70" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M480,110L190,220V470C190,670 320,820 480,880C640,820 770,670 770,470V220Z" />
+    <path android:strokeColor="#FF000000" android:strokeWidth="70" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M360,490L450,580L610,410" />
+</vector>

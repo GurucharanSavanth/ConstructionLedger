@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions: UiActions,
                           edit: () -> Unit, detail: (String, String) -> Unit, showTitle: Boolean = true, onDeleted: () -> Unit = {}) {
+    if (type == "DOCUMENT") return FileDetail(vm, id, actions, detail) // Files has its own page (FilesScreen.kt)
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val payments = remember(project, type) { if (type in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND")) vm.repository.payments(project) else flowOf(emptyList()) }

@@ -256,51 +256,6 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
 }
 
 @Composable
-internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (String, String) -> Unit, backup: (() -> Unit)? = null) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val project = state.projectId
-    val documents = remember(project) { vm.repository.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    var query by rememberSaveable(project) { mutableStateOf("") }
-    var categoryFilter by rememberSaveable(project) { mutableStateOf("<all>") }
-    val categories = (com.constructioncost.nativeapp.platform.files.DocumentPolicy.categories + documents.map { it.category }).distinct().sorted()
-    var adding by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val store = remember(context, vm.repository) { AttachmentStore(context, vm.repository) }
-    val matching = remember(documents, query, categoryFilter) { documents.filter { file ->
-        (categoryFilter == "<all>" || file.category == categoryFilter) &&
-            listOf(file.name, file.mimeType, file.category, file.status, file.revisionLabel, file.work, file.place, file.notes)
-                .any { it.contains(query.trim(), ignoreCase = true) }
-    } }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { PageHeading("Project Files", "Drawings, bills, photos and agreements.") }
-        item { @OptIn(ExperimentalLayoutApi::class) FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            backup?.let { OutlinedButton(it) { Text("Backup & Restore") } }
-            Button({ adding = true }) { Text("+ Add files") }
-            actions.manageCapturedPhotos?.let { review -> OutlinedButton({ review(project) }) { Text("Kept camera photos") } }
-        } }
-        item { Field("Find drawings, bills or suppliers...", query, { query = it },showLabel=false) }
-        item { Choice("Document category", categoryFilter,
-            listOf("<all>" to "All files") + categories.map { it to it.ifBlank { "Unclassified" } },
-            { categoryFilter = it }, allowNone = false,modifier=Modifier.fillMaxWidth(.5f),showLabel=false) }
-        item { Column(Modifier.padding(horizontal = 8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("Saved documents", style = MaterialTheme.typography.titleLarge); Text("${matching.size} of ${documents.size}", color = WebColors.muted) }
-            if (matching.isEmpty()) EmptyPanel("No files found", "Add drawings, photos, receipts, CAD files or documents of any format.")
-        } }
-        items(matching, key = { it.id }, contentType = { "file" }) { file -> Box(Modifier.background(androidx.compose.ui.graphics.Color.White, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(horizontal = 14.dp)) { WebListRow(file.name,
-            (listOf(file.category, file.revisionLabel, file.status).filter { it.isNotBlank() } +
-                listOf(java.time.Instant.ofEpochMilli(file.createdAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), "${android.text.format.Formatter.formatShortFileSize(LocalContext.current, file.size)}")).joinToString(" · "), divider = false, leading = {
-                Box(Modifier.size(56.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(WebColors.blueSoft), contentAlignment = Alignment.Center) {
-                    val icon: @Composable () -> Unit = { WebIcon("documents", Modifier.size(26.dp)) }
-                    if (file.mimeType.startsWith("image/")) com.constructioncost.nativeapp.platform.files.AttachmentThumbnail(file, store, 56.dp, description = null, fallback = icon) else icon()
-                }
-            }) { detail(file.id, "DOCUMENT") } } }
-        item { Text("Originals stay private on this device, in any format. Export an encrypted backup regularly and keep it somewhere else.",
-            Modifier.padding(horizontal = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
-    }
-    if (adding) DocumentImportDialog(vm, actions, { adding = false })
-}
-
-@Composable
 internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
     val context = LocalContext.current.applicationContext
     val state by vm.state.collectAsStateWithLifecycle()
