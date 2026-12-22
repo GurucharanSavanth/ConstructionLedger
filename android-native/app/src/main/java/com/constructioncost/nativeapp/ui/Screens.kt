@@ -20,10 +20,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import android.app.NotificationManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -303,7 +308,7 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
 }
 
 @Composable
-internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
+internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val state by vm.state.collectAsStateWithLifecycle()
     val projects = remember(vm.repository) { vm.repository.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -338,7 +343,8 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
             Text(CREATE_PROJECT_MESSAGE, color = WebColors.muted)
             Text(if (projects.isEmpty()) "Give it a name to begin. You can add a budget now or later." else "Select an active project or create a new one.", color = WebColors.muted)
         } }
-        item { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty()) {
+        // Keyed, so that asking for a new project opens the form even when this screen is already showing.
+        item { key(addNew) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || addNew) {
             Field("Project name", name, { name = it })
             Field("Budget (₹, optional)", budget, { budget = it }, numeric = true)
             Toggle("Archived project", archived, { archived = it })
@@ -359,7 +365,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
                 id = ""; name = ""; budget = ""; archived = false; newProjectId = newId()
             } }, enabled = !state.saving) { Text(if (projects.isEmpty()) "Create Project" else "Save project") }
             if (id.isNotBlank()) TextButton({ id = ""; name = ""; budget = ""; archived = false }, enabled = !state.saving) { Text("Cancel edit") }
-        } }
+        } } }
         if (projects.isNotEmpty()) item { Field("Search projects", search, { search = it }) }
         items(visible, key = { it.id }) { project ->
             RecordCard(project.name, "${if (project.id == state.projectId) "Selected" else if (project.archived) "Archived" else "Tap to select"} · ID ${project.id.take(8)}",
@@ -550,10 +556,12 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
                         Text("Every entry and every original file, in one locked file. Keep it off this phone.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                OnDarkField("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, hint = "At least 10 characters")
+                val wrongLength = backupPassword.length !in 10..1024
+                val refusal = if (!backupPasswordError) null else if (wrongLength) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match."
+                OnDarkField("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, hint = "At least 10 characters", error = refusal.takeIf { wrongLength })
                 // A mistyped password can't be recovered, so the backup would never restore.
-                OnDarkField("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, imeAction = ImeAction.Done)
-                if (backupPasswordError) Text(if (backupPassword.length !in 10..1024) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match.",
+                OnDarkField("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, imeAction = ImeAction.Done, error = refusal.takeIf { !wrongLength })
+                if (refusal != null) Text(refusal, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = WebColors.alert, style = MaterialTheme.typography.labelLarge)
                 Text("Nobody can recover this password. Keep it somewhere safe.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton({
@@ -610,7 +618,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
                 }
                 var editing by rememberSaveable { mutableStateOf(false) }
                 SetupRow("Name and budget", "${selected.name}, ${selected.budgetPaise?.let(Money::format) ?: "no budget set"}", "home", divider = false,
-                    modifier = Modifier.semantics { stateDescription = if (editing) "Expanded" else "Collapsed" },
+                    state = if (editing) "Expanded" else "Collapsed",
                     trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (editing) 90f else 0f), WebColors.muted) }) { editing = !editing }
                 if (editing) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("Project name", name, { name = it })
@@ -632,23 +640,32 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
         } }
         item { SetupHeading("Reminders") }
         item { SetupCard {
-            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Android 13 and newer ask first; older ones can still have the app's notifications switched off.
+            val allowed = LocalContext.current.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            // The whole row is the switch, so its state line is read with it.
+            Row(Modifier.fillMaxWidth().toggleable(state.reminders, role = Role.Switch, onValueChange = actions.setReminders).heightIn(min = 60.dp).padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 SetupIcon("bell")
-                Column(Modifier.weight(1f)) {
-                    Toggle("Remind me before a payment is due", state.reminders, actions.setReminders)
-                    Text(if (state.reminders) "On. It is a daily check, so it can arrive a little late." else "Off", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Remind me before a payment is due", style = MaterialTheme.typography.titleMedium)
+                    Text(when {
+                        !state.reminders -> "Off"
+                        allowed -> "Allowed by Android. It is a daily check, so it can arrive a little late."
+                        else -> "On, but Android has this app's notifications turned off."
+                    }, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
+                Switch(state.reminders, onCheckedChange = null, colors = switchColors())
             }
         } }
         item { SetupHeading("Keep it safe") }
         item { SetupCard {
             // There with no project too: a restore is how an empty install gets its ledger back.
             backupAction?.let { SetupRow("Backup and restore", "One file, locked with your password", "shield", divider = false, click = it) }
-            actions.manageCapturedPhotos?.let { review -> SetupRow("Kept camera photos", "Photos not yet added to Files", "camera", enabled = state.hasActiveProject) { review(project) } }
+            actions.manageCapturedPhotos?.let { review -> SetupRow("Kept camera photos", "Check for photos not yet added to Files", "camera", enabled = state.hasActiveProject) { review(project) } }
             actions.manageRecoveryCopies?.let { SetupRow("Older originals", "Kept after a restore", "folder", click = it) }
         } }
         item { SetupHeading("App") }
-        item { SetupCard { Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { AppUpdates(manual = true) } } }
+        item { SetupCard { AppUpdates(manual = true) } }
         item { Text("Developer: Gurucharan S.", Modifier.padding(start = 12.dp, top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
     }
 }

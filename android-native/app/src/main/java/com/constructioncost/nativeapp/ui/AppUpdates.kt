@@ -179,24 +179,19 @@ internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) 
     }
     // Only a check that finished counts: a rotation cancels the one in flight, and the new screen starts it again.
     LaunchedEffect(Unit) { if (!manual && !checked) check(false) }
-    if (manual) OutlinedButton({ check(true) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !busy) { WebIcon("download"); Spacer(Modifier.width(12.dp)); Text(if (busy) "Checking updates…" else "Check for updates") }
     if (manual) {
-        Text("Installed version: ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}", style = MaterialTheme.typography.bodyMedium)
+        SetupRow(if (busy) "Checking updates…" else "Check for updates", "Installed version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}",
+            "down", enabled = !busy, divider = false) { check(true) }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             if (checkJob?.isActive == true) TextButton({ checkJob?.cancel() }) { Text("Cancel check") }
         }
-        Text("Checks download and verify the latest APK before installation.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton({
+        SetupRow("Share the app", icon = "up") {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, "Get BuildLedger: https://github.com/GurucharanSavanth/ConstructionLedger/releases/latest")
             }
             context.startActivity(Intent.createChooser(send, "Share BuildLedger"))
-        }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            WebIcon("share")
-            Spacer(Modifier.width(12.dp))
-            Text("Share app")
         }
     }
     release?.let { update -> AlertDialog(

@@ -90,6 +90,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     if (current != null) SideEffect { screen = page }
     var lastTab by rememberSaveable { mutableStateOf("home") }
     var projectSheet by rememberSaveable { mutableStateOf(false) }
+    var addingProject by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
     val activeTab = when { route in listOf("entry-form",ALLOCATE) -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
@@ -99,6 +100,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     // restore: only tab-bar taps bring back a tab's earlier sub-screens; in-content links open the destination fresh.
     fun navigate(target: String, restore: Boolean = false) {
         if (!state.ready || state.recoveryRequired) return
+        addingProject = false
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
         // On a wide screen the rail stays beside a statement; saving and restoring the tab would only bring it back.
         if (destination == "vendors" && nav.currentDestination?.route == STATEMENT) { nav.popBackStack(); return }
@@ -213,7 +215,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable(STATEMENT, arguments = listOf(navArgument("supplier") { defaultValue = "" })) { entry -> ProjectContent { key(state.projectId) {
                                     SupplierStatement(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, { nav.navigateUp() }, ::activity, ::detail, ::navigate)
                                 } } }
-                                composable("projects") { ProjectsScreen(vm,actions) }
+                                composable("projects") { ProjectsScreen(vm,actions,addingProject) }
                                 dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup and restore",{nav.navigateUp()},back=true) {
                                     BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))
                                 } }
@@ -234,7 +236,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
             }
         }
         if (projectSheet && state.ready && !state.recoveryRequired) ProjectSheet(vm, projects, state.projectId, { projectSheet = false },
-            select = { id -> projectSheet = false; vm.selectProject(id) }, manage = { projectSheet = false; navigate("projects") })
+            select = { id -> projectSheet = false; vm.selectProject(id) }, manage = { projectSheet = false; navigate("projects") },
+            create = { projectSheet = false; navigate("projects"); addingProject = true })
         if (state.pendingDraftReplacement) AlertDialog(onDismissRequest = vm::cancelDraftReplacement,
             title = { Text("Discard current draft?") },
             text = { Text("The current entry has unsaved changes. Start another entry?") },

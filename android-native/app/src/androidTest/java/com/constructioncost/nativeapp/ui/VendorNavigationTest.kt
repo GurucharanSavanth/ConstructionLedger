@@ -90,6 +90,7 @@ class VendorNavigationTest {
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Manage projects").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Add project", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add project", substring = true).performClick()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().performTextInput("South house")
         compose.onNodeWithText("Save project", substring = false).performScrollTo().performClick()

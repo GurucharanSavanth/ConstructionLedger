@@ -158,11 +158,16 @@ internal fun classificationPaths(nodes: List<ClassificationInfo>): Map<String, S
 
 @Composable
 internal fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = change), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Switch, onValueChange = change), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(vertical = 12.dp))
-        Switch(checked, onCheckedChange = null)
+        Switch(checked, onCheckedChange = null, colors = switchColors())
     }
 }
+
+/** The board's off switch. The default one all but vanishes on white. */
+@Composable
+internal fun switchColors() = SwitchDefaults.colors(uncheckedTrackColor = WebColors.fieldBorder, uncheckedBorderColor = WebColors.fieldBorder,
+    uncheckedThumbColor = androidx.compose.ui.graphics.Color.White)
 
 @Composable
 internal fun RecordCard(title: String, subtitle: String, amount: String? = null, click: (() -> Unit)? = null) {

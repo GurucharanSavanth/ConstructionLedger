@@ -1,7 +1,11 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.Density
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,6 +16,7 @@ import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -65,6 +70,7 @@ class SetupScreensS8Test {
         compose.onNodeWithContentDescription("Options for Structure").performClick()
         compose.onNodeWithText("Reassign expenses only").assertExists()
         compose.onNodeWithText("Merge into another cost head").assertDoesNotExist()
+        compose.onNodeWithText("Move up or down").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         compose.onNodeWithText("Edit name").performClick()
         compose.onNodeWithText("Cancel").performClick()
 
@@ -90,7 +96,8 @@ class SetupScreensS8Test {
         }
         val picked = mutableListOf<String>()
         var managed = 0
-        compose.setContent { WebTheme { ProjectSheet(vm, projects, project, {}, { picked += it }, { managed++ }) } }
+        var created = 0
+        compose.setContent { WebTheme { ProjectSheet(vm, projects, project, {}, { picked += it }, { managed++ }, { created++ }) } }
         await(hasText("${Money.format(12_345)} billed"))
         compose.onNodeWithText("Over budget by ${Money.format(2_345)}", substring = true).assertExists()
         compose.onNode(hasText("Riverside house") and isSelectable()).assertIsSelected()
@@ -101,7 +108,8 @@ class SetupScreensS8Test {
         compose.onNodeWithText("Manage projects").performClick()
         compose.runOnIdle {
             assertEquals(listOf("shop"), picked)
-            assertEquals(2, managed)
+            assertEquals(1, managed)
+            assertEquals(1, created)
         }
     }
 
@@ -115,11 +123,43 @@ class SetupScreensS8Test {
             }
         }
         await(hasText("Name and budget"))
+        compose.onNodeWithText("Name and budget").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+        compose.onNode(hasText("Remind me before a payment is due") and hasText("Off") and isToggleable()).assertExists()
         for (row in listOf("Categories", "Manage projects", "Manage suppliers", "Backup and restore", "Kept camera photos", "Older originals")) {
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(row))
             compose.onNodeWithText(row).performClick()
         }
         compose.runOnIdle { assertEquals(listOf("categories", "projects", "suppliers", "backup", "photos:$project", "originals"), reached) }
+    }
+
+    @Test fun newProjectOpensTheAddFormAndManageProjectsDoesNot() {
+        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        runBlocking { repository.ensureDefaultProject() }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        await(hasTestTag("today"))
+        fun fromSheet(button: String) {
+            compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+            await(hasText(button))
+            compose.onNodeWithText(button).performClick()
+            await(hasText("Add project", substring = true))
+        }
+        fromSheet("Manage projects")
+        compose.onNodeWithText("Project name").assertDoesNotExist()
+        // Already on the projects screen: the form still has to open.
+        fromSheet("New project")
+        compose.onNodeWithText("Project name").assertExists()
+    }
+
+    @Test fun categoryAmountMovesUnderTheNameFromTextSizeOnePointThree() {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 1.3f)) {
+                WebTheme { CategoryLine("Reinforcement", 1, "1 bill", "Amount", false, true, "Reinforcement", {}, {}) }
+            }
+        }
+        val name = compose.onNodeWithText("Reinforcement", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val amount = compose.onNodeWithText("Amount", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("$amount should be under $name", amount.top >= name.bottom)
     }
 
     @Test fun restorePasswordIsSubmittedOnlyOnceTyped() {

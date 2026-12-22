@@ -15,6 +15,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -30,7 +32,10 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -60,6 +65,7 @@ private val setupIcons = mapOf(
     "pen" to listOf("M4 20l1-4.5L16 4.5l3.5 3.5L8.5 19z"),
     "swap" to listOf("M4 9h15l-4-4M20 15H5l4 4"),
     "up" to listOf("M7 17L17 7M9 7h8v8"),
+    "down" to listOf("M17 7L7 17M15 17H7V9"),
     "check" to listOf("M5 12.5l4.5 4.5L19 7.5"),
     "more" to listOf("M12 6v.01M12 12v.01M12 18v.01"))
 
@@ -88,11 +94,13 @@ internal fun SetupCard(modifier: Modifier = Modifier, content: @Composable Colum
 /** One line of a setup card. A row without [click] only states something; a disabled one stays in the list but cannot be used. */
 @Composable
 internal fun SetupRow(title: String, subtitle: String = "", icon: String? = null, enabled: Boolean = true, divider: Boolean = true,
-    modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = { WebIcon("chevron", Modifier.size(20.dp), WebColors.muted) }, click: (() -> Unit)? = null) {
+    modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = { WebIcon("chevron", Modifier.size(20.dp), WebColors.muted) }, state: String? = null, click: (() -> Unit)? = null) {
     Column(modifier) {
         if (divider) HorizontalDivider(color = WebColors.line)
         Row(Modifier.fillMaxWidth()
             .then(if (click == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(enabled, role = Role.Button, onClick = click))
+            // On the row that is pressed, so that it is read with the button.
+            .then(if (state == null) Modifier else Modifier.semantics { stateDescription = state })
             .alpha(if (enabled) 1f else .5f).heightIn(min = 60.dp).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             if (icon != null) SetupIcon(icon)
@@ -123,15 +131,18 @@ internal fun RestorePasswordDialog(submit: (String) -> Unit, cancel: () -> Unit)
 
 /** A password box for the dark card: its label is white and it may carry a hint. */
 @Composable
-internal fun OnDarkField(label: String, value: String, change: (String) -> Unit, hint: String? = null, imeAction: ImeAction = ImeAction.Next) {
-    BasicTextField(value, change, Modifier.fillMaxWidth(), singleLine = true,
+internal fun OnDarkField(label: String, value: String, change: (String) -> Unit, hint: String? = null, imeAction: ImeAction = ImeAction.Next, error: String? = null) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    BasicTextField(value, change, Modifier.fillMaxWidth().then(if (error == null) Modifier else Modifier.semantics { error(error) }), singleLine = true,
+        interactionSource = interaction,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink), cursorBrush = SolidColor(WebColors.blue),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, capitalization = KeyboardCapitalization.None, imeAction = imeAction),
         visualTransformation = PasswordVisualTransformation(),
         decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(Color.White, RoundedCornerShape(16.dp))
-                .border(1.dp, WebColors.fieldBorder, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
+                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> WebColors.alert; focused -> WebColors.mint; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
                 if (value.isEmpty() && hint != null) Text(hint, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                 input()
             }
@@ -145,7 +156,7 @@ internal fun OnDarkField(label: String, value: String, change: (String) -> Unit,
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProjectSheet(vm: LedgerViewModel, projects: List<ProjectInfo>, selectedId: String, dismiss: () -> Unit,
-    select: (String) -> Unit, manage: () -> Unit) {
+    select: (String) -> Unit, manage: () -> Unit, create: () -> Unit) {
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -157,7 +168,7 @@ internal fun ProjectSheet(vm: LedgerViewModel, projects: List<ProjectInfo>, sele
                     Text("Archived. Open it from Manage projects.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             } }
-            val buttons: List<Pair<String, () -> Unit>> = listOf("New project" to manage, "Manage projects" to manage)
+            val buttons: List<Pair<String, () -> Unit>> = listOf("New project" to create, "Manage projects" to manage)
             Spacer(Modifier.height(2.dp))
             if (largeText()) buttons.forEach { (label, click) -> OutlinedButton(click, Modifier.fillMaxWidth()) { Text(label) } }
             else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -173,7 +184,7 @@ private fun ProjectChoice(vm: LedgerViewModel, project: ProjectInfo, selected: B
     // No budget, or a budget of zero, is "not set": nothing to measure against, so no bar.
     val budget = project.budgetPaise?.takeIf { it > 0 }
     Surface(selected = selected, onClick = click, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
-        color = if (selected) WebColors.blueSoft else WebColors.soft, border = if (selected) BorderStroke(2.dp, WebColors.blue) else null) {
+        color = if (selected) WebColors.blueSoft else WebColors.soft, contentColor = WebColors.ink, border = if (selected) BorderStroke(2.dp, WebColors.blue) else null) {
         Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(project.name, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -198,6 +209,8 @@ private fun ProjectChoice(vm: LedgerViewModel, project: ProjectInfo, selected: B
 @Composable
 internal fun CategoryLine(name: String, depth: Int, note: String, amount: String?, divider: Boolean, enabled: Boolean, ownName: String,
     edit: () -> Unit, options: () -> Unit) {
+    // The board's 1.3 counts here: beside an amount, a long name already breaks in the middle of a word.
+    val stacked = LocalDensity.current.fontScale >= 1.3f
     Column {
         if (divider) HorizontalDivider(color = WebColors.line)
         Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = (minOf(depth, 3) * 24).dp), verticalAlignment = Alignment.CenterVertically,
@@ -208,9 +221,9 @@ internal fun CategoryLine(name: String, depth: Int, note: String, amount: String
                 Text(name, style = if (depth > 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 if (note.isNotBlank()) Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 // At very large text the figure moves under the name, so neither is squeezed.
-                if (largeText() && amount != null) Text(amount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (stacked && amount != null) Text(amount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
-            if (!largeText() && amount != null) Text(amount, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (!stacked && amount != null) Text(amount, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             IconButton(options, Modifier.size(48.dp).semantics { contentDescription = "Options for $ownName" }, enabled = enabled) { SetupIcon("more", tint = WebColors.ink, strokeWidth = 3.4f) }
         }
     }
@@ -230,7 +243,8 @@ internal fun CategoryOptionsSheet(name: String, kindWord: String, archived: Bool
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
             Text("Options for $name", Modifier.padding(bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             SetupRow("Edit name", icon = "pen", divider = false, click = edit)
-            SetupRow("Move up or down", icon = "swap", trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (moving) 90f else 0f), WebColors.muted) }) { moving = !moving }
+            SetupRow("Move up or down", icon = "swap", trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (moving) 90f else 0f), WebColors.muted) },
+                state = if (moving) "Expanded" else "Collapsed") { moving = !moving }
             if (moving) listOf("Move up" to "up", "Move down" to "down", "Move to top" to "first", "Move to bottom" to "last").forEach { (label, direction) ->
                 SetupRow(label, modifier = Modifier.padding(start = 38.dp), trailing = null) { move(direction) }
             }

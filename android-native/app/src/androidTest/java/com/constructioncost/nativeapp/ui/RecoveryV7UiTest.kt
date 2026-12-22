@@ -82,6 +82,7 @@ class RecoveryV7UiTest {
                 }
             }
         }
+        compose.onNodeWithText("The ledger file looks damaged").assertExists()
         compose.onNodeWithText("Recovery instructions").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retry").performScrollTo().assertIsDisplayed().performClick()
         compose.onNodeWithText("Save the report").performScrollTo().assertIsDisplayed().performClick()

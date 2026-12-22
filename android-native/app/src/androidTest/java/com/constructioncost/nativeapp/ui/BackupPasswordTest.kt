@@ -4,6 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -58,7 +61,9 @@ class BackupPasswordTest {
         compose.onNodeWithText("Password").performTextInput("correct horse battery")
         compose.onNodeWithText("Password again").performTextInput("correct horse batery")
         compose.onNodeWithText("Make a backup").performScrollTo().performClick()
-        compose.onNodeWithText("The two passwords do not match.").assertExists()
+        compose.onNodeWithText("The two passwords do not match.").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.LiveRegion))
+        compose.onNodeWithText("Password again").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+        compose.onNodeWithText("Password").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
         assertEquals(emptyList<String?>(), captured)
         compose.onNodeWithText("Password again").performTextClearance()
         compose.onNodeWithText("Password again").performTextInput("correct horse battery")
