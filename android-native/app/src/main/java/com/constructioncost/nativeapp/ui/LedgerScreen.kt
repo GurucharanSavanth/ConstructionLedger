@@ -20,13 +20,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.catch
@@ -232,7 +235,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val verified = totals.takeIf { error == null }
                 if (verified == null) {
                     if (error == null) Text("Loading bill totals", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
@@ -244,19 +247,19 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
                             Headline(if (owing) verified.outstandingPaise else verified.recordedPaise)
                             if (owing) Text("still to pay", Modifier.padding(bottom = 4.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                         }
-                        Text("${verified.count} ${if (verified.count == 1) "bill" else "bills"}", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+                        Text("${verified.count} ${if (verified.count == 1) "bill" else "bills"}", color = WebColors.muted, fontSize = 15.sp, style = MaterialTheme.typography.bodyLarge)
                     }
                     SplitBar(verified.settledPaise, verified.recordedPaise, height = 12.dp)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${Money.format(verified.settledPaise)} settled", Modifier.padding(end = 10.dp), color = WebColors.settled, style = MaterialTheme.typography.titleSmall)
-                        Text("${Money.format(verified.outstandingPaise)} unpaid", color = WebColors.alertText, style = MaterialTheme.typography.titleSmall)
+                        Text("${Money.format(verified.settledPaise)} settled", Modifier.padding(end = 10.dp), color = WebColors.settled, style = MaterialTheme.typography.labelLarge)
+                        Text("${Money.format(verified.outstandingPaise)} unpaid", color = WebColors.alertText, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
         }
         item(key = "chips") {
             ChipStrip {
-                PickChip("Filters", false, icon = "filter") { sheet = true }
+                FilterButton(pills.size) { sheet = true }
                 billChips.forEach { (status, label) -> PickChip(label, asked.status == status) { setFilter(filter.copy(status = status)) } }
             }
         }
@@ -277,7 +280,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
                         WebIcon("chevron", Modifier.padding(start = 6.dp).size(18.dp).rotate(90f), WebColors.ink)
                     }
                 }
-                Surface(onClick = groupBy, modifier = Modifier.heightIn(min = 48.dp), shape = CircleShape, color = WebColors.mint) {
+                Surface(onClick = groupBy, modifier = Modifier.heightIn(min = 48.dp).semantics { role = Role.Button }, shape = CircleShape, color = WebColors.mint) {
                     Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Group by", style = MaterialTheme.typography.labelLarge)
                         WebIcon("chevron", Modifier.padding(start = 6.dp).size(18.dp).rotate(90f), WebColors.ink)
@@ -325,7 +328,7 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Headline(lines.firstOrNull()?.totalPaise ?: 0L)
                 Text(when (chip) { "FREE" -> "Paid, not on a bill"; "REFUNDS" -> "Refunds and reversals"; else -> "Money paid out, less refunds" },
                     color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
@@ -356,27 +359,31 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
             }
         }
         item(key = "apply") {
-            OutlinedButton({ navigate("allocate") }, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp)) { Text("Apply an advance to a bill") }
+            OutlinedButton({ navigate("allocate") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Apply an advance to a bill") }
         }
     }
+}
+
+/** "On Bricks and sand", with "and more" for a second bill; null when the payment is on no bill. */
+internal suspend fun LedgerRepository.onBills(paymentId: String): String? {
+    // The payment can go away under a restore or a project deletion; that is not a storage failure.
+    val applied = try { paymentAllocationStates(paymentId, 2) } catch (missing: IllegalArgumentException) { emptyList() }
+    return applied.firstOrNull()?.let { "On ${it.expenseDescription}" + if (applied.size > 1) " and more" else "" }
 }
 
 @Composable
 private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: Long?, modifier: Modifier, open: () -> Unit) {
     val payment = line.payment
     // Only a visible row with money on bills asks which ones.
-    val applied = if (payment.kind == "PAYMENT" && payment.allocatedPaise > 0) ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) {
-        // The payment can go away under a restore or a project deletion; that is not a storage failure.
-        try { vm.repository.paymentAllocationStates(payment.id, 2) } catch (missing: IllegalArgumentException) { emptyList() }
-    }?.value.orEmpty() else emptyList()
+    val onBills = if (payment.kind == "PAYMENT" && payment.allocatedPaise > 0)
+        ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) { vm.repository.onBills(payment.id) }?.value else null
     val where = when {
         payment.kind != "PAYMENT" -> eventLabel(payment.kind)
         payment.allocatedPaise == 0L -> if (free == 0L) "Advance, returned" else "Advance, not on a bill"
-        applied.isEmpty() -> ""
-        else -> listOfNotNull("On ${applied.first().expenseDescription}" + if (applied.size > 1) " and more" else "",
-            free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
+        onBills == null -> ""
+        else -> listOfNotNull(onBills, free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
     }
-    LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(payment.reference, where).filter(String::isNotBlank).joinToString(", "), line.paise,
+    LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(where, plainReference(payment.reference)).filter(String::isNotBlank).joinToString(", "), line.paise,
         lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open,
         statusDescription = "Total so far ${Money.format(line.totalPaise)}")
 }
@@ -405,7 +412,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
-            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Headline(Money.sum(openPlans(plans).map { it.outstandingPaise }))
                 Text("Promised, not paid. Not part of cost or cash.", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                 if (buckets.any { it.plans.isNotEmpty() }) Box(Modifier.padding(top = 8.dp)) { DuePegs(buckets) { peg = it } }
@@ -423,7 +430,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 }
             }
             item(key = "add") {
-                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp)) { Text("Add commitment and instalments") }
+                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Add commitment and instalments") }
             }
         } else {
             if (plans.isEmpty()) item(key = "empty") { EmptyPanel("Nothing planned", "A plan is not money until you pay it.") }
@@ -438,10 +445,10 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 }
             }
             item(key = "add") {
-                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton({ enter("Plan") }, Modifier.fillMaxWidth()) { Text("Add one-off plan") }
                     OutlinedButton({ actions.setReminders(true) }, Modifier.fillMaxWidth()) { Text("Enable reminders") }
-                    Text("Android can remind you about scheduled payments. Notification permission is required.", Modifier.padding(horizontal = 12.dp),
+                    Text("Android can remind you about scheduled payments. Notification permission is required.",
                         color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
             }

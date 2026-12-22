@@ -100,7 +100,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                 Text(month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,textAlign=TextAlign.Center)
                 IconButton({displayMonth=month.plusMonths(1).toString()}) {WebIcon("chevron",Modifier.semantics{contentDescription="Next month"},WebColors.ink)}
             }
-            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelSmall,textAlign=TextAlign.Center)}}
+            Row(Modifier.fillMaxWidth()) {listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun").forEach {Text(it,Modifier.weight(1f),color=WebColors.muted,style=MaterialTheme.typography.labelMedium,textAlign=TextAlign.Center)}}
             Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
                 repeat(weeks) {week-> Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(2.dp)) {
                     repeat(7) {weekday->

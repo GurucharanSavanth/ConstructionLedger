@@ -11,6 +11,13 @@ import org.junit.Test
 import java.time.LocalDate
 
 class LedgerScreenTest {
+    @Test fun aStoredReferenceReadsWithoutItsLabels() {
+        assertEquals("UPI, 1234", plainReference("Method: UPI · Reference: 1234"))
+        assertEquals("UPI", plainReference("Method: UPI"))
+        assertEquals("1234", plainReference("Reference: 1234"))
+        assertEquals("Cheque 55", plainReference("Cheque 55"))
+    }
+
     private fun cash(id: String, paise: Long, kind: String = "PAYMENT", vendor: String? = null, allocated: Long = 0, original: String? = null) =
         PaymentRow(id, "p", paise, "2026-03-01", vendorId = vendor, kind = kind, allocatedPaise = allocated, originalPaymentId = original)
 

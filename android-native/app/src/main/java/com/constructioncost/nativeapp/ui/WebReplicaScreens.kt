@@ -47,6 +47,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.AttachmentThumbnail
 import kotlinx.coroutines.launch
@@ -69,6 +70,9 @@ internal fun dueLabel(due:String,today:LocalDate):String {
 
 internal fun shortDate(iso:String):String = runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(iso)
 
+/** A reference as it reads; the form stores "Method: UPI · Reference: 1234", either part alone or neither. */
+internal fun plainReference(reference:String)=reference.removePrefix("Method: ").replace(" · Reference: ",", ").removePrefix("Reference: ")
+
 @Composable
 private fun DateTile(iso:String) {
     val day=runCatching { LocalDate.parse(iso) }.getOrNull()
@@ -87,13 +91,13 @@ internal fun Eyebrow(label:String) { Text(label,color=WebColors.muted,style=Mate
 internal fun CostBar(label:String,amount:Long,total:Long,click:()->Unit) {
     val fraction=if(total>0) (amount.toDouble()/total).toFloat().coerceIn(0f,1f) else 0f
     val share:@Composable ()->Unit={ if(total>0) Text("${insightSharePercent(amount,total)}%",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium) }
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(WebColors.soft).clickable(onClick=click)) {
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(WebColors.soft).clickable(role=Role.Button,onClick=click)) {
         Box(Modifier.matchParentSize()) { Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(WebColors.mint,RoundedCornerShape(18.dp))) }
         if(largeText()) Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Text(label,style=MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement=Arrangement.spacedBy(10.dp),itemVerticalAlignment=Alignment.CenterVertically) { Text(Money.format(amount),style=MaterialTheme.typography.titleMedium); share() }
-        } else Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+        } else Row(Modifier.fillMaxWidth().heightIn(min=56.dp).padding(horizontal=14.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontSize=15.sp)
             share()
             Text(Money.format(amount),style=MaterialTheme.typography.titleMedium)
         }
@@ -229,6 +233,11 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
     val held = remember(project) { arrayOfNulls<Map<String,ExpenseRow?>>(1) }
     ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.let { held[0]=it.value }
     val bills = held[0].orEmpty()
+    // A payment saved without a reference is titled by the bill it went to.
+    val unnamed = journalRows.filter { it.event.type=="PAYMENT" && it.event.title==it.event.type }.map { it.event.id }
+    val heldOn = remember(project) { arrayOfNulls<Map<String,String?>>(1) }
+    ledgerLookup(vm, unnamed, revision) { unnamed.associateWith { vm.repository.onBills(it) } }?.let { heldOn[0]=it.value }
+    val onBills = heldOn[0].orEmpty()
     // A work log's timed duration is kept at the end of its note.
     val notes = remember(project) { vm.repository.notes(project) }.readLedger(vm).orEmpty()
     val notesById = remember(notes) { notes.associateBy { it.id } }
@@ -249,12 +258,7 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=24.dp)) {
         item(key="books") { header() }
         item(key="chips") { ChipStrip {
-            BadgedBox({ if(active>0) Badge(containerColor=WebColors.alertInk,contentColor=Color.White) { Text("$active") } }) {
-                Surface(onClick={ showFilters=true },modifier=Modifier.size(48.dp).semantics { contentDescription=if(active==0) "Filters" else "Filters, $active active" },
-                    shape=CircleShape,color=if(active==0) Color.White else WebColors.mint) {
-                    Box(contentAlignment=Alignment.Center) { WebIcon("filter") }
-                }
-            }
+            FilterButton(active) { showFilters=true }
             journalChips.forEach { (key,label) -> PickChip(label,selectedType==key) { choose(key) } }
         } }
         if(active>0) item(key="active") { FlowRow(Modifier.fillMaxWidth().padding(horizontal=14.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -290,7 +294,8 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
                     } } else null
                     // Today's lines name only the payee; here the kind is said too.
                     val says=when(row.type) { "PAYMENT" -> "Payment, ${row.party.ifBlank { "no supplier" }}"; "NOTE" -> workSays(notesById[row.id]?.note); else -> null }
-                    EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
+                    EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file,
+                        paidOn=if(row.type=="PAYMENT") onBills[row.id] else null) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
                 }
             }
         }
@@ -458,6 +463,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                         border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
                 }
             }
+            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             when {
                 byNature -> {
                     if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
@@ -476,9 +482,9 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                         Text("Show ${unbilled.size} cost ${if(unbilled.size==1) "head" else "heads"} with no bills")
                     }
                 }
-            }
+            } }
         } }
-        if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.fillMaxWidth()) { Text("Edit categories") } }
+        if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.padding(horizontal=12.dp).fillMaxWidth()) { Text("Edit categories") } }
         if(!byNature && rows!=null) {
             if(tab !in listOf("cost","hierarchy")) item(key="chart") { WebCard(cardPad) { MonthlyCashChart(monthly) } }
             // Whole-project figures, so they stay off a drilled-in level whose total is smaller.

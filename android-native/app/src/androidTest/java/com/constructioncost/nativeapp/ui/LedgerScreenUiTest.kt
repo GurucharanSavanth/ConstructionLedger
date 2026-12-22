@@ -3,16 +3,22 @@ package com.constructioncost.nativeapp.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -103,6 +109,40 @@ class LedgerScreenUiTest {
         whole("Electrician first instalment", 7_500_000)
     }
 
+    @Test fun atDoubleTextTheTabLabelsAndDateColumnsKeepOneSizeAndTheControlsAreButtons() {
+        seed {
+            saveExpense(ExpenseInput(id = "may", projectId = project, description = "May bill", amountPaise = 10_000, date = "2026-05-15"))
+            saveExpense(ExpenseInput(id = "jan", projectId = project, description = "Jan bill", amountPaise = 10_000, date = "2026-01-02"))
+        }
+        start {
+            compose.setContent {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+            }
+        }
+        tab("Ledger")
+        await("Bills")
+        fun labelSize(name: String): TextUnit {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav")), useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            return layouts.single().layoutInput.style.fontSize
+        }
+        assertEquals(1, listOf("Today", "Ledger", "Suppliers", "Files").map(::labelSize).distinct().size)
+        fun wordsStart(title: String): Float {
+            compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText(title)) }.isSuccess }
+            return compose.onNodeWithText(title, useUnmergedTree = true).getUnclippedBoundsInRoot().left.value
+        }
+        assertEquals(wordsStart("May bill"), wordsStart("Jan bill"), 0.5f)
+        val button = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        fun isButton(node: SemanticsMatcher) {
+            compose.waitUntil(15_000) { runCatching { list().performScrollToNode(node) }.isSuccess }
+            compose.onNode(node).assert(button)
+        }
+        isButton(hasText("Group by") and hasClickAction())
+        isButton(hasContentDescription("Filters", substring = true) and hasClickAction())
+    }
+
     @Test fun anOldBillOutsideTheNewest500StillShowsWhatIsDue() {
         seed {
             repeat(501) { saveExpense(ExpenseInput(id = "recent-$it", projectId = project, description = "Paid bill $it", amountPaise = 100, paidPaise = 100, date = "2026-01-01")) }
@@ -115,6 +155,22 @@ class LedgerScreenUiTest {
         await("Old part paid bill")
         await("${Money.format(7_500)} due")
         compose.onNode(hasText("Old part paid bill") and hasText("${Money.format(7_500)} due")).assertExists()
+    }
+
+    @Test fun aPaymentWithoutAReferenceIsTitledByItsBillInTheJournal() {
+        seed {
+            saveVendor(VendorInfo("cement", project, "Ramesh Cement Traders"))
+            saveExpense(ExpenseInput(id = "bricks", projectId = project, description = "Bricks and river sand", amountPaise = 18_250_000, date = "2026-01-02", vendorId = "cement"))
+            savePayment(PaymentInput(id = "part", projectId = project, amountPaise = 8_250_000, date = "2026-01-03", vendorId = "cement",
+                allocations = listOf(PaymentAllocationInput("bricks", 8_250_000))))
+            savePayment(PaymentInput(id = "ahead", projectId = project, amountPaise = 5_000, date = "2026-01-04", vendorId = "cement", reference = "Method: UPI · Reference: 77"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("All")
+        val paid = hasText("Payment, Ramesh Cement Traders")
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("On Bricks and river sand") and paid).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Payment, UPI, 77") and paid).assertExists()
     }
 
     @Test fun aTabTapAfterManageSuppliersDoesNotBringSettingsBack() {
@@ -164,7 +220,7 @@ class LedgerScreenUiTest {
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(owed) }.isSuccess }
         compose.onNode(owed).performClick()
         await("Binding wire")
-        compose.onNode(hasText("Filters") and hasClickAction()).performClick()
+        compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick()
         await("Filter bills")
         compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...").performTextInput("rods")
         compose.onNodeWithText("Show results").performScrollTo().performClick()
@@ -323,9 +379,9 @@ class LedgerScreenUiTest {
         fun line(vararg words: String) = compose.onNode(words.drop(1).fold(hasText(words[0])) { found, word -> found and hasText(word) })
         fun awaitLine(vararg words: String) = compose.waitUntil(15_000) { runCatching { line(*words).assertExists() }.isSuccess }
         // 13,440,000, then 14,140,000, then 19,140,000, then 18,140,000 after the refund.
-        awaitLine("Sri Balaji Steel", "Returned by Balaji, Refund", Money.format(-1_000_000), Money.format(18_140_000))
+        awaitLine("Sri Balaji Steel", "Refund, Returned by Balaji", Money.format(-1_000_000), Money.format(18_140_000))
         awaitLine("Sri Balaji Steel", "On Steel rods, ${Money.format(3_000_000)} not on a bill", Money.format(5_000_000), Money.format(19_140_000))
-        awaitLine("No supplier", "Binding wire, Advance, not on a bill", Money.format(700_000), Money.format(14_140_000))
+        awaitLine("No supplier", "Advance, not on a bill, Binding wire", Money.format(700_000), Money.format(14_140_000))
         awaitLine("Ramesh Cement", "On Foundation cement", Money.format(13_440_000))
         compose.onNode(hasContentDescription("Total so far ${Money.format(18_140_000)}")).assertExists()
         // The headline is the newest line's total, so the figure is there twice.

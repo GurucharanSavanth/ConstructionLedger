@@ -170,10 +170,10 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
                     .filter(String::isNotBlank).joinToString(", "), it.settledPaise, AmountStyle.PLAIN) }
             // Refunds and reversals count against cash, so the list adds up to cash out.
             "cash" -> payments?.map { FigureRow(it.id, it.kind, it.date, it.vendorName.ifBlank { "No supplier" },
-                listOf(eventLabel(it.kind), it.reference).filter(String::isNotBlank).joinToString(", "),
+                listOf(eventLabel(it.kind), plainReference(it.reference)).filter(String::isNotBlank).joinToString(", "),
                 if (it.kind == "PAYMENT") it.amountPaise else Math.negateExact(it.amountPaise), AmountStyle.CASH_OUT) }
             "free" -> payments?.mapNotNull { payment -> balances[payment.id]?.takeIf { it != 0L }?.let { free ->
-                FigureRow(payment.id, payment.kind, payment.date, payment.vendorName.ifBlank { "No supplier" }, payment.reference.ifBlank { "Payment" }, free, AmountStyle.CASH_OUT) } }
+                FigureRow(payment.id, payment.kind, payment.date, payment.vendorName.ifBlank { "No supplier" }, plainReference(payment.reference).ifBlank { "Payment" }, free, AmountStyle.CASH_OUT) } }
             "due" -> dueSoon.map { planRow(it, today) }
             "overdue" -> overdue.map { planRow(it, today) }
             else -> bucket?.plans.orEmpty().map { planRow(it, today) }
@@ -255,7 +255,7 @@ private fun LineCard(title: String, lines: @Composable ColumnScope.() -> Unit) {
 /** A record as it was entered: its shape says bill, cash, plan or work. */
 @Composable
 internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, modifier: Modifier = Modifier, divider: Boolean = true,
-    says: String? = null, lead: (@Composable () -> Unit)? = null, open: () -> Unit) {
+    says: String? = null, lead: (@Composable () -> Unit)? = null, paidOn: String? = null, open: () -> Unit) {
     val amount = row.amountPaise
     // Ids can repeat across tables, so only a bill's own line reads a bill's standing.
     val standing = bill?.takeIf { row.type == "EXPENSE" }
@@ -287,7 +287,12 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
     }
     // The words beside this mark do not say what the shape says, so TalkBack is told.
     val mark = if (kind == RecordKind.CASH && says == null) "Payment" else null
-    LedgerLine(if (row.title == row.type) eventLabel(row.type) else row.title, subtitle, amount, lead = lead ?: { RecordMark(kind, description = mark) }, modifier = modifier, status = status,
+    val title = when {
+        row.title == row.type -> paidOn ?: eventLabel(row.type)
+        cash && row.title != plainReference(row.title) -> "${eventLabel(row.type)}, ${plainReference(row.title)}"
+        else -> row.title
+    }
+    LedgerLine(title, subtitle, amount, lead = lead ?: { RecordMark(kind, description = mark) }, modifier = modifier, status = status,
         warn = late || standing != null && !standing.voided && standing.outstandingPaise > 0,
         style = when { late -> AmountStyle.LATE; row.type == "INSTALMENT" || row.type == "COMMITMENT" -> AmountStyle.PLANNED
             cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, divider = divider, click = open)
