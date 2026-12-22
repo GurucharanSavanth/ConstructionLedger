@@ -17,8 +17,11 @@ import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.local.PreservingSQLiteOpenHelperFactory
 import com.constructioncost.nativeapp.domain.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -50,8 +53,12 @@ internal fun statementOrder(lines: List<SupplierLine>): List<SupplierLine> {
 }
 
 /** ORDER BY terms for a stored date. As text "+10000-01-01" sorts before "2026": order by the year as a number, then month and day. */
-// ponytail: an expression cannot use the date indexes, so each Bills page sorts every matching row; needs a stored sort key if that ever shows.
+// ponytail: an expression cannot use the date indexes, so a list sorted this way sorts every matching row; Bills does so only for a project with such a date.
 private fun byDate(column: String, direction: String = "") = "CAST($column AS INTEGER)$direction,substr($column,-5)$direction"
+
+/** From and To filters on a stored date. A restored "+10000-…" date is later than any typed date, though as text it sorts first. */
+private fun fromBound(column: String, bound: String) = if (bound.startsWith("+")) "$column>=?" else "($column>=? OR $column LIKE '+%')"
+private fun toBound(column: String, bound: String) = if (bound.startsWith("+")) "$column<=?" else "($column<=? AND $column NOT LIKE '+%')"
 
 private fun likeNeedle(value: String) = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
@@ -304,8 +311,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             conditions += "(e.description LIKE ? ESCAPE '!' OR e.note LIKE ? ESCAPE '!' OR e.invoiceNumber LIKE ? ESCAPE '!' OR v.name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id AND (l.description LIKE ? ESCAPE '!' OR l.legacyJson LIKE ? ESCAPE '!' OR l.nature LIKE ? ESCAPE '!')) OR EXISTS(SELECT 1 FROM classification_allocations a JOIN classifications c ON c.id=a.classificationId WHERE a.expenseId=e.id AND c.name LIKE ? ESCAPE '!'))"
             repeat(8) { args += likeNeedle(filter.query) }
         }
-        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += "e.date>=?"; args += filter.fromDate }
-        if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += "e.date<=?"; args += filter.toDate }
+        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += fromBound("e.date", filter.fromDate); args += filter.fromDate }
+        if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += toBound("e.date", filter.toDate); args += filter.toDate }
         filter.vendorId?.let { conditions += "e.vendorId=?"; args += it }
         if (filter.missingVendor) conditions += "e.vendorId IS NULL"
         if (filter.postedOnly) conditions += "NOT e.voided"
@@ -326,11 +333,15 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val tree = if (filter.classificationId == null || filter.directClassification) "" else ", tree(id) AS (SELECT id FROM classifications WHERE id=? UNION ALL SELECT c.id FROM classifications c JOIN tree t ON c.parentId=t.id)"
         return ExpenseWhere(tree, conditions.joinToString(" AND "), listOf<Any?>(projectId) + args)
     }
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun expenses(projectId: String, filter: ExpenseFilter = ExpenseFilter(), limit: Int = 75, offset: Int = 0): Flow<List<ExpenseRow>> {
         require(limit > 0 && offset >= 0)
         val where = expenseWhere(projectId, filter)
-        val order = when (filter.sort) { "DATE_DESC" -> byDate("e.date", " DESC") + ",e.id"; "DATE_ASC" -> byDate("e.date") + ",e.id"; "AMOUNT_DESC" -> "e.amountPaise DESC,e.id"; "AMOUNT_ASC" -> "e.amountPaise,e.id"; else -> error("Unknown sort") }
-        return dao.expenses(query("${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${where.tree} SELECT e.id,e.projectId,e.description,e.amountPaise,e.date,e.vendorId,COALESCE(v.name,'') vendorName,COALESCE(s.amount,0) settledPaise,e.amountPaise-COALESCE(s.amount,0) outstandingPaise,e.note,e.mode,e.revision,e.voided,e.invoiceNumber FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${where.clause} ORDER BY $order LIMIT ? OFFSET ?", *(where.args + limit + offset).toTypedArray()))
+        fun page(order: String) = dao.expenses(query("${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${where.tree} SELECT e.id,e.projectId,e.description,e.amountPaise,e.date,e.vendorId,COALESCE(v.name,'') vendorName,COALESCE(s.amount,0) settledPaise,e.amountPaise-COALESCE(s.amount,0) outstandingPaise,e.note,e.mode,e.revision,e.voided,e.invoiceNumber FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${where.clause} ORDER BY $order LIMIT ? OFFSET ?", *(where.args + limit + offset).toTypedArray()))
+        // Text order follows the (projectId,date) index. Years outside 0000 to 9999 start with '+' or '-', which both sort before '0'.
+        fun dated(direction: String) = dao.datesOutsideRange(query("SELECT EXISTS(SELECT 1 FROM expenses WHERE projectId=? AND date<'0')", projectId))
+            .distinctUntilChanged().flatMapLatest { outside -> page(if (outside == 0L) "e.date$direction,e.id" else byDate("e.date", direction) + ",e.id") }
+        return when (filter.sort) { "DATE_DESC" -> dated(" DESC"); "DATE_ASC" -> dated(""); "AMOUNT_DESC" -> page("e.amountPaise DESC,e.id"); "AMOUNT_ASC" -> page("e.amountPaise,e.id"); else -> error("Unknown sort") }
     }
     fun filteredExpenseSummary(projectId: String, filter: ExpenseFilter = ExpenseFilter()): Flow<ExpenseSummary> {
         val where = expenseWhere(projectId, filter)
@@ -394,7 +405,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             UNION ALL SELECT c.id,'COMMITMENT',c.title,c.date,c.amountPaise,COALESCE(v.name,''),${recorded("commitments", "c")}
                 FROM commitments c LEFT JOIN vendors v ON v.id=c.vendorId WHERE c.projectId=?
             UNION ALL SELECT d.id,'ATTACHMENT',d.name,date(d.createdAt/1000,'unixepoch','localtime'),NULL,'',${recorded("attachments", "d")} FROM attachments d WHERE d.projectId=?
-            ) event WHERE (?='' OR event.date>=?) AND (?='' OR event.date<=?)
+            ) event WHERE (?='' OR ${fromBound("event.date", fromDate)}) AND (?='' OR ${toBound("event.date", toDate)})
                 AND (?='' OR event.title LIKE ? ESCAPE '!' OR event.vendorName LIKE ? ESCAPE '!' OR event.type LIKE ? ESCAPE '!'
                     OR (event.type='NOTE' AND EXISTS(SELECT 1 FROM activity_entries n WHERE n.id=event.id AND n.note LIKE ? ESCAPE '!'))
                     OR (event.type IN ('PAYMENT','REFUND','REVERSAL') AND EXISTS(SELECT 1 FROM payments p WHERE p.id=event.id AND p.note LIKE ? ESCAPE '!'))
