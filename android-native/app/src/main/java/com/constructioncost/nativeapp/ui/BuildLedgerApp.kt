@@ -46,6 +46,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
+import com.constructioncost.nativeapp.openWidgetShortcut
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
@@ -65,7 +66,7 @@ internal fun NavController.navigateIfGraphReady(route: String, optionsBuilder: N
 
 @Composable
 fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences: DataStore<Preferences>? = null,
-    onRecoveryDiagnostic: () -> Unit = {}, onRecoveryRetry: (() -> Unit)? = null) {
+    onRecoveryDiagnostic: () -> Unit = {}, onRecoveryRetry: (() -> Unit)? = null, shortcut: MutableState<String?>? = null) {
     val context = LocalContext.current.applicationContext
     AppUpdates()
     val vm: LedgerViewModel = viewModel(factory = remember(repository) {
@@ -124,6 +125,13 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     @Composable fun Ledger(root: Boolean) = ProjectContent { key(state.projectId) {
         LedgerScreen(vm, ledger.forProject(state.projectId), { ledger = it }, ::activity, ::detail, ::navigate, actions, root)
     } }
+    // A home-screen widget button, run once the ledger and the graph exist.
+    LaunchedEffect(shortcut?.value, current != null, state.ready) {
+        val target = shortcut?.value ?: return@LaunchedEffect
+        if (current == null || !state.ready) return@LaunchedEffect
+        openWidgetShortcut(vm, target) { navigate(it) }
+        shortcut.value = null
+    }
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(state.message) { state.message?.let { haptics.performHapticFeedback(HapticFeedbackType.Confirm); snackbar.showSnackbar(it); vm.dismissMessage() } }
     LaunchedEffect(state.actionError) { if (state.actionError != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.constructioncost.nativeapp.WidgetAmountsToggle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.CatalogSeeder
@@ -617,6 +618,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
             Text("Preferences", style = MaterialTheme.typography.titleMedium)
             actions.manageRecoveryCopies?.let { TextButton(it) { Text("Manage retained originals") } }
             Toggle("Local schedule reminders", state.reminders, actions.setReminders)
+            WidgetAmountsToggle(vm)
             Toggle("Show archived categories", state.showArchived, { vm.settings(showArchived = it) })
             projectsAction?.let { TextButton(it) {Text("Manage projects")} }
             suppliersAction?.let { TextButton(it, enabled = state.hasActiveProject) {Text("Manage suppliers")} }

@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import android.app.Application
 import android.content.Context
+import com.constructioncost.nativeapp.LedgerWidget
 import com.constructioncost.nativeapp.ReminderScheduler
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -20,6 +21,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -318,6 +321,15 @@ class LedgerViewModel(
         }) unreadableSettings = false }
     }
 
+    /** Kept apart from the "settings" JSON, so backups are unchanged. Hidden unless it can be read as on. */
+    val widgetAmounts = preferenceStore.data.map { it[LedgerWidget.AMOUNTS] == true }.catch { emit(false) }
+
+    fun setWidgetAmounts(on: Boolean) {
+        viewModelScope.launch { if (persistPreference("The widget setting was not saved. Change it again to retry.") {
+            preferenceStore.edit { it[LedgerWidget.AMOUNTS] = on }
+        }) LedgerWidget.refresh(context) }
+    }
+
     /** The ViewModel survives Activity recreation while a permission result is waiting for DataStore. */
     internal fun applyReminderPermissionResult(enabled: Boolean) {
         viewModelScope.launch {
@@ -404,6 +416,7 @@ class LedgerViewModel(
             try {
                 action()
                 ReminderScheduler.refreshPosted(context, repository)
+                LedgerWidget.refresh(context)
                 mutable.value = mutable.value.copy(saving = false, message = success)
                 onSuccess()
             } catch (error: CancellationException) { throw error
