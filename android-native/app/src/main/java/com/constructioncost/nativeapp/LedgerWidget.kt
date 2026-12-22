@@ -225,7 +225,7 @@ object LedgerWidget {
         views.setTextViewText(R.id.widget_late, beside?.late.orEmpty())
         views.setViewVisibility(R.id.widget_late, if (beside?.late == null) View.GONE else View.VISIBLE)
         views.setInt(R.id.widget_stack, "setMaxLines", if (money?.late == null) 2 else 3)
-        views.setTextViewText(R.id.widget_stack, if (stacked) stack(context, money!!) else "")
+        views.setTextViewText(R.id.widget_stack, if (stacked) stack(context, money) else "")
         val share = money?.settledPerMille.takeUnless { large }
         views.setProgressBar(R.id.widget_split, 1000, share ?: 0, false)
         views.setContentDescription(R.id.widget_split, if (share == null) "" else money!!.spoken)
