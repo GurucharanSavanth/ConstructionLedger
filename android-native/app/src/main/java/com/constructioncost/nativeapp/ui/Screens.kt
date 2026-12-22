@@ -192,69 +192,6 @@ internal fun advanceBalances(payments: List<PaymentRow>): Map<String, Long> {
     }
 }
 
-
-/**
- * Applying an advance to a bill. A set [amountPaise] means a supplier's Apply opened it: only that supplier's advances
- * ([supplier] null is no supplier named) are offered, with the amount that button showed.
- */
-@Composable
-internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amountPaise: Long? = null) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val project = state.projectId
-    val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val balances = remember(payments) { advanceBalances(payments) }
-    fun available(payment: PaymentRow): Long = balances[payment.id] ?: 0L
-    val advances = payments.filter { it.kind == "PAYMENT" && available(it) > 0 && (amountPaise == null || it.vendorId == supplier) }
-    // The most one advance can cover; the total on a supplier's button can be more than any single advance holds.
-    fun prefill(id: String, whole: Long) = Money.input(minOf(whole, balances[id] ?: whole))
-    var expenseQuery by rememberSaveable(project) { mutableStateOf("") }
-    var expensePage by rememberSaveable(project) { mutableIntStateOf(0) }
-    val loadedExpenses = remember(project, expenseQuery, expensePage) {
-        vm.repository.expenses(project, ExpenseFilter(query = expenseQuery.trim(), status = "OUTSTANDING"), 76, expensePage * 75)
-    }.readLedger(vm)
-    val expenses = loadedExpenses.orEmpty()
-    // A supplier's lone advance is already chosen.
-    var source by rememberSaveable(project) { mutableStateOf(if (amountPaise == null) "" else advances.singleOrNull()?.id.orEmpty()) }
-    var target by rememberSaveable(project) { mutableStateOf("") }
-    var targetLabel by rememberSaveable(project) { mutableStateOf("") }
-    var amount by rememberSaveable(project) { mutableStateOf(amountPaise?.let { prefill(source, it) }.orEmpty()) }
-    // Survives process death so a retried "Apply advance" replays instead of posting a second allocation.
-    var advanceKey by rememberSaveable(project) { mutableStateOf(newId()) }
-    val selected = payments.firstOrNull { it.id == source }
-    val available = selected?.let(::available) ?: 0
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { PageHeading("Apply an advance", "Use existing advance on a bill") }
-        item { Section("Apply an advance", expandedInitially=true) {
-            Text("This applies existing cash to a cost. It does not post another payment.")
-            Choice("Payment with available advance", source, advances
-                .map { it.id to "${it.date} · ${it.vendorName} · ${Money.format(available(it))} available" },
-                { source = it; target = ""; targetLabel = ""; expensePage = 0; if (amountPaise != null) amount = prefill(it, amountPaise) })
-            Field("Search unpaid expenses", expenseQuery, { expenseQuery = it; expensePage = 0 })
-            if (loadedExpenses == null) Text("Loading unpaid expenses")
-            // Before a source is chosen, a supplier's Apply already limits the bills to that supplier's and unnamed ones.
-            val owner = if (selected != null) selected.vendorId else if (amountPaise != null) supplier else null
-            val options = expenses.take(75).filter { owner == null || it.vendorId == null || owner == it.vendorId }
-                .map { it.id to "${it.description} · ${Money.format(it.outstandingPaise)} due" }
-            val retained = target.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }?.let { it to targetLabel }
-            val choices = listOfNotNull(retained) + options
-            Choice("Unpaid cost", target, choices, { target = it; targetLabel = choices.firstOrNull { option -> option.first == it }?.second.orEmpty() })
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ expensePage-- }, Modifier.weight(1f), enabled = expensePage > 0) { Text("Previous expenses") }
-                OutlinedButton({ expensePage++ }, Modifier.weight(1f), enabled = expenses.size > 75) { Text("Next expenses") }
-            }
-            Field("Amount to apply (₹)", amount, { amount = it }, numeric = true)
-            Button({
-                vm.command("Advance applied") {
-                    val paise = Money.parse(amount)
-                    require(source.isNotBlank() && target.isNotBlank() && paise <= available) { "Choose a payment, expense and amount within the available advance." }
-                    vm.repository.allocateAdvance(source, target, paise, advanceKey)
-                    source = ""; target = ""; targetLabel = ""; amount = ""; advanceKey = newId()
-                }
-            }, enabled = !state.saving && loadedExpenses != null) { Text("Apply advance") }
-        } }
-    }
-}
-
 @Composable
 internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (String, String) -> Unit, backup: (() -> Unit)? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
