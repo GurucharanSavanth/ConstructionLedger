@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -56,12 +57,12 @@ class BackupPasswordTest {
         compose.setContent { BackupScreen(model, actions) }
         compose.onNodeWithText("Password").performTextInput("correct horse battery")
         compose.onNodeWithText("Password again").performTextInput("correct horse batery")
-        compose.onNodeWithText("Make a backup").performClick()
+        compose.onNodeWithText("Make a backup").performScrollTo().performClick()
         compose.onNodeWithText("The two passwords do not match.").assertExists()
         assertEquals(emptyList<String?>(), captured)
         compose.onNodeWithText("Password again").performTextClearance()
         compose.onNodeWithText("Password again").performTextInput("correct horse battery")
-        compose.onNodeWithText("Make a backup").performClick()
+        compose.onNodeWithText("Make a backup").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(listOf("correct horse battery"), captured) }
     }
 
