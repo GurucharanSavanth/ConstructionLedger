@@ -111,7 +111,8 @@ class BillEntryS5aTest {
         compose.onNodeWithContentDescription("Paid already: In full").performClick()
         compose.onNodeWithText("Review").performClick()
         await(hasText("Review entry"))
-        compose.onNode(hasText("Cash out") and hasText(Money.format(1_680_000))).assertExists()
+        // The note tells the slip row apart from the same figure in the bar behind it.
+        compose.onNode(hasText("Cash out") and hasText("Paid now", substring = true) and hasText(Money.format(1_680_000))).assertExists()
         compose.onNodeWithText("Nothing paid yet").assertDoesNotExist()
         compose.onNodeWithText("Save entry").performClick()
         val ledger = repository!!

@@ -54,7 +54,7 @@ internal fun BillSlip(draft: EntryDraft, money: BillMoney, row: ExpenseRow?, dup
         }
     }.getOrNull()
     Dialog({ if (!saving) back() }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Column(Modifier.fillMaxSize().background(WebColors.ink).padding(horizontal = 20.dp, vertical = 16.dp),
+        Column(Modifier.fillMaxSize().background(WebColors.ink).safeDrawingPadding().padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.weight(1f).widthIn(max = 600.dp), contentAlignment = Alignment.BottomCenter) {
                 TornSlip(Modifier.verticalScroll(rememberScrollState())) {

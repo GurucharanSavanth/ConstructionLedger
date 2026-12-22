@@ -36,7 +36,7 @@ import androidx.compose.ui.window.DialogProperties
 @Composable
 internal fun BillSheet(dismiss: () -> Unit, tapOutsideCloses: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().pointerInput(tapOutsideCloses) { detectTapGestures { if (tapOutsideCloses) dismiss() } }.padding(top = 24.dp),
+        Box(Modifier.fillMaxSize().pointerInput(tapOutsideCloses) { detectTapGestures { if (tapOutsideCloses) dismiss() } }.safeDrawingPadding().padding(top = 24.dp),
             contentAlignment = Alignment.BottomCenter) {
             Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } },
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp), color = Color.White, contentColor = WebColors.ink) {

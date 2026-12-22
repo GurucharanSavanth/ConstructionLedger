@@ -72,7 +72,8 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     val before = if (editing) ledgerLookup(vm, "bill", draft.id) { repo.expense(draft.id) }?.value else null
     val row = if (editing) ledgerLookup(vm, "row", draft.id) { repo.expenseRow(draft.id) }?.value else null
 
-    var opened by rememberSaveable(draft.id) { mutableStateOf("") }
+    // An other expense asks what kind of cost it was straight away; every other detail waits for its chip.
+    var opened by rememberSaveable(draft.id) { mutableStateOf(if (draft.kind == "Other cost" && !editing) "nature" else "") }
     var picking by rememberSaveable(draft.id) { mutableStateOf("") }
     var linesTab by rememberSaveable(draft.id) { mutableStateOf(false) }
     var multiplierOpen by rememberSaveable(draft.id) { mutableStateOf(false) }
@@ -155,8 +156,12 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         Detail("note", "Note", "Note", draft.get("note").ifBlank { null }),
     ).associateBy { it.key }
     val fromBill = if (draft.kind == "Received bill" && !editing) listOf("number", "receipt") else emptyList()
-    val order = if (draft.kind == "Labour") listOf("contract", "plan", "WORK", "COST", "PLACE", "nature", "receipt", "number", "quantity", "note")
-        else listOf("receipt", "number", "COST", "WORK", "PLACE", "nature", "quantity", "plan", "contract", "note")
+    val order = when (draft.kind) {
+        "Labour" -> listOf("contract", "plan", "WORK", "COST", "PLACE", "nature", "receipt", "number", "quantity", "note")
+        "Other cost" -> listOf("nature", "receipt", "COST", "WORK", "PLACE", "number", "quantity", "plan", "contract", "note")
+        "Received bill" -> listOf("receipt", "number", "COST", "WORK", "PLACE", "nature", "plan", "contract", "quantity", "note")
+        else -> listOf("receipt", "number", "COST", "WORK", "PLACE", "nature", "quantity", "plan", "contract", "note")
+    }
     val details = order.filter { it !in fromBill }.mapNotNull(byKey::get)
 
     val figures = buildList {
