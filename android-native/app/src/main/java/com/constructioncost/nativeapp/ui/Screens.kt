@@ -458,7 +458,9 @@ internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (close != null) IconButton(close, Modifier.semantics { contentDescription = "Close" }) { WebIcon("back", tint = WebColors.ink) }
-            Text("Categories", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            // One line beside its two buttons: it shrinks at very large text instead of breaking inside the word.
+            Text("Categories", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 21.sp))
             IconButton({ searchOpen = !searchOpen; if (!searchOpen) catalogSearch = "" }, Modifier.semantics { contentDescription = "Find a category" }) { WebIcon("search", tint = WebColors.ink) }
             IconButton({ openEditor(null) }, Modifier.semantics { contentDescription = "Add a category" }, enabled = !state.saving) { WebIcon("add", tint = WebColors.ink) }
         }
