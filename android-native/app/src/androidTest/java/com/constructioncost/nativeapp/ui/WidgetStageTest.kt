@@ -3,15 +3,25 @@ package com.constructioncost.nativeapp.ui
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.LayerDrawable
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.TextView
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +34,7 @@ import com.constructioncost.nativeapp.LedgerWidget
 import com.constructioncost.nativeapp.LedgerWidgetProvider
 import com.constructioncost.nativeapp.R
 import com.constructioncost.nativeapp.WidgetModel
+import com.constructioncost.nativeapp.WidgetMoney
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
@@ -43,6 +54,7 @@ import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.time.LocalDate
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class WidgetStageTest {
@@ -72,16 +84,132 @@ class WidgetStageTest {
 
     /** Every text and description handed to the launcher, hidden views included. */
     private fun words(model: WidgetModel, small: Boolean = false): List<String> {
-        val words = mutableListOf<String>()
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            fun walk(view: View) {
-                view.contentDescription?.let { words += it.toString() }
-                if (view is TextView && view.text.isNotEmpty()) words += view.text.toString()
-                if (view is ViewGroup) (0 until view.childCount).forEach { walk(view.getChildAt(it)) }
-            }
-            walk(LedgerWidget.views(context, model, small).apply(context, FrameLayout(context)))
-        }
+        var words = emptyList<String>()
+        main { words = words(LedgerWidget.views(context, model, small).apply(context, FrameLayout(context))) }
         return words
+    }
+
+    private fun words(view: View): List<String> = listOfNotNull(view.contentDescription?.toString()?.ifEmpty { null },
+        (view as? TextView)?.text?.toString()?.ifEmpty { null }) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { words(view.getChildAt(it)) } else emptyList()
+
+    private fun shown(view: View): List<View> = if (view.visibility != View.VISIBLE) emptyList()
+        else listOf(view) + if (view is ViewGroup) (0 until view.childCount).flatMap { shown(view.getChildAt(it)) } else emptyList()
+
+    private fun main(block: () -> Unit) = InstrumentationRegistry.getInstrumentation().runOnMainSync(block)
+
+    private fun px(dp: Int) = (dp * context.resources.displayMetrics.density).toInt()
+
+    private fun scaled(fontScale: Float) = ContextThemeWrapper(context.createConfigurationContext(
+        Configuration(context.resources.configuration).also { it.fontScale = fontScale }), android.R.style.Theme_Material_Light)
+
+    /** The widget at a size in dp, as a launcher would lay it out. Call on the main thread. */
+    private fun laidOut(model: WidgetModel, small: Boolean, width: Int, height: Int, fontScale: Float): View {
+        val scaled = scaled(fontScale)
+        val view = LedgerWidget.views(scaled, model, small, width).apply(scaled, FrameLayout(scaled))
+        view.measure(View.MeasureSpec.makeMeasureSpec(px(width), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(px(height), View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, px(width), px(height))
+        return view
+    }
+
+    /** No line past the limit, no word broken and nothing below the edge. */
+    private fun assertWhole(view: TextView) {
+        val text = view.text
+        val layout = view.layout
+        assertTrue("$text wraps", layout.lineCount <= view.maxLines)
+        assertTrue("$text breaks a word", (0 until layout.lineCount - 1).all { text[layout.getLineEnd(it) - 1].isWhitespace() })
+        assertTrue("$text is cut", layout.height <= view.height - view.paddingTop - view.paddingBottom)
+    }
+
+    private val late = WidgetModel(project, "late", "Masonry work 1", "4 days overdue", "4 days overdue", true,
+        WidgetMoney("₹3,23,800.50", "₹75,000 late", 634, "₹5,61,900 settled, ₹3,23,800.50 unpaid"))
+    private val calm = WidgetModel(project, null, "No payments planned", "Nothing due", "Nothing due", false,
+        WidgetMoney("₹0", null, null, "₹0 settled, ₹0 unpaid"))
+
+    @Test fun aReusedViewKeepsNothingFromTheLastDraw() = main {
+        fun views(model: WidgetModel, small: Boolean = false, fontScale: Float = 1f) =
+            scaled(fontScale).let { LedgerWidget.views(it, model, small) }
+        val wide = views(late).apply(scaled(1f), FrameLayout(context))
+        fun visibility(id: Int) = wide.findViewById<View>(id).visibility
+        assertTrue(wide.findViewById<View>(R.id.widget_pay) is Button)
+        assertTrue(wide.findViewById<View>(R.id.widget_add) is ImageButton)
+        assertEquals(View.VISIBLE, visibility(R.id.widget_late))
+        assertEquals(View.VISIBLE, visibility(R.id.widget_split))
+        views(calm).reapply(scaled(1f), wide)
+        assertEquals(View.GONE, visibility(R.id.widget_late))
+        assertEquals(View.GONE, visibility(R.id.widget_split))
+        views(late).reapply(scaled(1f), wide)
+        views(late.copy(money = null)).reapply(scaled(1f), wide)
+        assertFalse(words(wide).any { "₹" in it })
+        views(late, fontScale = 1.5f).reapply(scaled(1.5f), wide)
+        assertEquals(px(12), wide.paddingTop)
+        views(calm).reapply(scaled(1f), wide)
+        assertEquals(px(20), wide.paddingTop)
+        assertEquals(2, wide.findViewById<TextView>(R.id.widget_title).maxLines)
+
+        val small = views(late, small = true).apply(scaled(1f), FrameLayout(context))
+        views(calm, small = true).reapply(scaled(1f), small)
+        assertEquals(context.getColor(R.color.widget_ink), small.findViewById<TextView>(R.id.widget_day).currentTextColor)
+    }
+
+    @Test fun aNarrowWidgetShowsEveryFigureWhole() = main {
+        val money = WidgetMoney("₹1,23,45,678.50", "₹12,34,567.50 late", 634, "spoken")
+        for ((width, fontScale) in listOf(250 to 1f, 250 to 1.3f, 250 to 2f, 360 to 1f)) {
+            val texts = shown(laidOut(late.copy(money = money), false, width, 196, fontScale)).filterIsInstance<TextView>()
+            for (figure in listOf(money.unpaid, money.late!!)) {
+                val holder = texts.single { figure in it.text }
+                assertWhole(holder)
+            }
+        }
+    }
+
+    @Test fun theSmallWidgetNeverBreaksAWord() = main {
+        for (fontScale in listOf(1f, 2f)) for (day in listOf("Wednesday", "Due tomorrow", "4 days overdue")) {
+            assertWhole(laidOut(late.copy(day = day), true, 110, 196, fontScale).findViewById(R.id.widget_day))
+        }
+    }
+
+    @Test fun theBarFitsTheShortestWidgetAtLargerText() {
+        val info = AppWidgetManager.getInstance(context).getInstalledProvidersForPackage(context.packageName, null).single()
+        val height = (info.minResizeHeight / context.resources.displayMetrics.density).roundToInt()
+        main {
+            val view = laidOut(late.copy(money = late.money!!.copy(late = null)), false, 360, height, 1.3f) as ViewGroup
+            val bar = view.findViewById<View>(R.id.widget_split)
+            assertEquals(View.VISIBLE, bar.visibility)
+            val bounds = Rect().also { bar.getDrawingRect(it); view.offsetDescendantRectToMyCoords(bar, it) }
+            assertTrue(bounds.height() > 0 && bounds.bottom <= (view.findViewById<View>(R.id.widget_pay).parent as View).top)
+        }
+    }
+
+    @Test fun theBarShowsTheCardBetweenItsTwoParts() {
+        val bar = context.getDrawable(R.drawable.widget_split)!!.mutate() as LayerDrawable
+        val bitmap = Bitmap.createBitmap(400, 40, Bitmap.Config.ARGB_8888)
+        bar.setBounds(0, 0, 400, 40)
+        bar.findDrawableByLayerId(android.R.id.progress).level = 5000
+        bar.draw(Canvas(bitmap))
+        assertEquals(context.getColor(R.color.widget_settled), bitmap.getPixel(100, 20))
+        assertEquals(context.getColor(R.color.widget_ground), bitmap.getPixel(199, 20))
+        assertEquals(context.getColor(R.color.widget_unpaid), bitmap.getPixel(300, 20))
+    }
+
+    @Test fun aPaymentFromTheWidgetClosesTheReviewLeftOpen() {
+        seed()
+        val model = LedgerViewModel(context, repository, SavedStateHandle(), store)
+        val plan = runBlocking {
+            withTimeout(10_000) { model.state.first { it.ready } }
+            repository.instalments(project).first().single()
+        }
+        compose.runOnUiThread { model.preparePayment(instalment = plan) }
+        compose.setContent { WebTheme { EntryScreen(model, actions, {}, {}) } }
+        compose.waitUntil(15_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Review and save"))
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Review and save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Review and save").performClick()
+        compose.onNodeWithText("Review entry").assertExists()
+        compose.runOnUiThread { model.preparePayment(instalment = plan); model.confirmDraftReplacement() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Review entry").assertDoesNotExist()
     }
 
     @Test fun noAmountReachesTheWidgetUntilItIsSwitchedOn() {

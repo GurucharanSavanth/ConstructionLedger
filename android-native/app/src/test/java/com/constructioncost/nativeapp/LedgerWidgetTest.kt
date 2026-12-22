@@ -8,6 +8,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class LedgerWidgetTest {
     private val today = LocalDate.of(2026, 12, 21) // a Monday
@@ -36,6 +38,11 @@ class LedgerWidgetTest {
         val model = widgetModel("house", LedgerSummary(), emptyList(), today, amounts = true)
         assertEquals(WidgetModel("house", null, "No payments planned", "Nothing due", "Nothing due", false, model.money), model)
         assertEquals(WidgetMoney(Money.format(0L), null, null, "${Money.format(0L)} settled, ${Money.format(0L)} unpaid"), model.money)
+    }
+
+    @Test fun theNextDrawIsAtTheNextLocalMidnight() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        assertEquals(ZonedDateTime.of(2026, 12, 22, 0, 0, 0, 0, zone).toInstant().toEpochMilli(), nextMidnight(today, zone))
     }
 
     @Test fun aWeekdayOnlyWhileItCanMeanOneDay() {
