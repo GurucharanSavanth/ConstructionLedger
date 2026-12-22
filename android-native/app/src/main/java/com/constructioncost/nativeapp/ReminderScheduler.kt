@@ -24,6 +24,8 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.ReminderAlert
+import com.constructioncost.nativeapp.domain.coveredIds
+import com.constructioncost.nativeapp.domain.encodeMembers
 import com.constructioncost.nativeapp.domain.planReminders
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +48,7 @@ object ReminderScheduler {
     private const val CHANNEL = "local_instalments"
     internal const val OVERFLOW_TAG = "instalment-overflow"
     internal const val INDIVIDUAL_LIMIT = 20
-    private const val COVERED_KEY = "coveredSchedules"
+    private const val COVERED_KEY = "coveredScheduleDigests"
 
     internal fun permissionGranted(context: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -149,15 +151,16 @@ object ReminderScheduler {
             }
         }
         // The summary records which schedules it covers, so a refresh can tell a new schedule from a covered one.
-        // Hashes keep the notification small; a summary posted before this has none.
-        val coveredHashes = active.firstOrNull { it.tag == OVERFLOW_TAG }?.notification?.extras?.getIntArray(COVERED_KEY)?.toSet()
-        val covered = coveredHashes?.let { hashes -> eligible.filter { it.id.hashCode() in hashes }.mapTo(HashSet()) { it.id } }
+        val summary = active.firstOrNull { it.tag == OVERFLOW_TAG }
+        val covered = coveredIds(summary?.notification?.extras?.getByteArray(COVERED_KEY), eligible.map { it.id })
+        // One that recorded none (an older build posted it) cannot be rebuilt by a refresh; the daily run rewrites it.
+        val keepSummary = postedOnly && summary != null && covered == null
         // Whatever date the saved history is from still marks what was sent, so a save before the daily run keeps its slots.
         val sent = saved.optJSONObject("entries")?.keys()?.asSequence()?.toSet().orEmpty()
         val plan = planReminders(eligible, postedIds, sent, OVERFLOW_TAG in postedIds, covered, postedOnly, INDIVIDUAL_LIMIT)
         val notifications = plan.individual.toMutableList()
         val overflow = plan.overflow
-        if (overflow.isNotEmpty()) {
+        if (overflow.isNotEmpty() && !keepSummary) {
             val projectCount = overflow.map { it.projectId }.distinct().size
             val text = "${overflow.size} more payment reminders across $projectCount project(s). " +
                 "Open the app and review Calendar for each project.\n" + overflow.take(10).joinToString("\n") { it.text } +
@@ -167,7 +170,7 @@ object ReminderScheduler {
             val contentKey = digest.digest().joinToString("") { "%02x".format(it) }
             notifications.add(ReminderAlert(OVERFLOW_TAG, overflow.first().projectId, text, contentKey))
         }
-        val liveIds = notifications.map { it.id }.toSet()
+        val liveIds = notifications.map { it.id }.toSet() + listOfNotNull(OVERFLOW_TAG.takeIf { keepSummary })
         // Cancel old individual notifications before posting the bounded replacement set.
         // What the app withdraws here was not dismissed, so it may post again when its slot comes back.
         active.filter { it.tag !in liveIds }.forEach { manager.cancel(it.tag, it.id); delivered.remove(it.tag) }
@@ -196,7 +199,7 @@ object ReminderScheduler {
                 .setContentTitle(if (reminder.id == OVERFLOW_TAG) "More construction payment reminders" else "Construction payment reminder")
                 .setContentText(reminder.text).setStyle(NotificationCompat.BigTextStyle().bigText(reminder.text))
                 .setContentIntent(intent).setOnlyAlertOnce(true).setAutoCancel(true)
-                .addExtras(Bundle().apply { if (reminder.id == OVERFLOW_TAG) putIntArray(COVERED_KEY, overflow.map { it.id.hashCode() }.toIntArray()) })
+                .addExtras(Bundle().apply { if (reminder.id == OVERFLOW_TAG) putByteArray(COVERED_KEY, encodeMembers(overflow.map { it.id })) })
                 // On a locked screen show only that a reminder is due; amounts and project names stay hidden.
                 .setPublicVersion(NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_ledger)
                     .setContentTitle("Construction payment reminder").setContentText("Unlock to see the details").build())
