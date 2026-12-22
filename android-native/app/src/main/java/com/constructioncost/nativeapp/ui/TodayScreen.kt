@@ -255,7 +255,7 @@ private fun LineCard(title: String, lines: @Composable ColumnScope.() -> Unit) {
 /** A record as it was entered: its shape says bill, cash, plan or work. */
 @Composable
 internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, modifier: Modifier = Modifier, divider: Boolean = true,
-    says: String? = null, lead: (@Composable () -> Unit)? = null, paidOn: String? = null, open: () -> Unit) {
+    says: String? = null, lead: (@Composable () -> Unit)? = null, paidOn: String? = null, selected: Boolean = false, open: () -> Unit) {
     val amount = row.amountPaise
     // Ids can repeat across tables, so only a bill's own line reads a bill's standing.
     val standing = bill?.takeIf { row.type == "EXPENSE" }
@@ -295,7 +295,7 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
     LedgerLine(title, subtitle, amount, lead = lead ?: { RecordMark(kind, description = mark) }, modifier = modifier, status = status,
         warn = late || standing != null && !standing.voided && standing.outstandingPaise > 0,
         style = when { late -> AmountStyle.LATE; row.type == "INSTALMENT" || row.type == "COMMITMENT" -> AmountStyle.PLANNED
-            cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, divider = divider, click = open)
+            cash -> AmountStyle.CASH_OUT; else -> AmountStyle.PLAIN }, divider = divider, selected = selected, click = open)
 }
 
 /** The records behind one figure; its total is the sum of the lines listed. */

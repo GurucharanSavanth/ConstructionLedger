@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -523,7 +524,7 @@ internal fun DateLead(iso: String) {
 @Composable
 internal fun LedgerLine(title: String, subtitle: String, paise: Long?, lead: @Composable () -> Unit, modifier: Modifier = Modifier,
     status: String = "", warn: Boolean = false, style: AmountStyle = AmountStyle.PLAIN, bar: Pair<Long, Long>? = null,
-    divider: Boolean = true, statusDescription: String? = null, click: () -> Unit) {
+    divider: Boolean = true, statusDescription: String? = null, selected: Boolean = false, click: () -> Unit) {
     val large = largeText()
     val figures: @Composable () -> Unit = {
         if (paise != null) {
@@ -537,9 +538,9 @@ internal fun LedgerLine(title: String, subtitle: String, paise: Long?, lead: @Co
         if (status.isNotBlank()) Text(status, if (statusDescription == null) Modifier else Modifier.semantics { contentDescription = statusDescription },
             color = if (warn) WebColors.alertText else WebColors.muted, style = MaterialTheme.typography.bodyMedium)
     }
-    Column(modifier) {
+    Column(modifier.chosen(selected)) {
         if (divider) HorizontalDivider(color = WebColors.line)
-        Row(Modifier.fillMaxWidth().clickable(onClick = click).heightIn(min = 60.dp).padding(vertical = 8.dp),
+        Row(Modifier.fillMaxWidth().clickable(onClick = click).semantics { if (selected) this.selected = true }.heightIn(min = 60.dp).padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             lead()
             WordsAndFigures(Modifier.weight(1f), words = {

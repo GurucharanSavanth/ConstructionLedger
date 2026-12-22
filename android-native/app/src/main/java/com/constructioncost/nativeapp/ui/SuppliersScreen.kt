@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
     val rows = sorted(supplierRows(vendors, books), sort)
     val largest = rows.maxOfOrNull { maxOf(it.money.recordedPaise, it.money.cashPaise) } ?: 0L
 
+    val chosen = LocalOpen.current
     LazyColumn(Modifier.fillMaxSize().testTag("suppliers"), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "owed") {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp).semantics(mergeDescendants = true) { heading() },
@@ -100,7 +102,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
         itemsIndexed(rows, key = { _, row -> row.id?.let { "v:$it" } ?: "unnamed" }) { index, row ->
             Column(Modifier.cardRow(index == 0, index == rows.lastIndex)) {
                 if (index > 0) HorizontalDivider(color = WebColors.line)
-                SupplierEntry(row, largest) { open(row.id) }
+                SupplierEntry(row, largest, chosen == "@${row.id.orEmpty()}") { open(row.id) }
             }
         }
         if (rows.isNotEmpty()) item(key = "legend") {
@@ -122,13 +124,14 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
 }
 
 @Composable
-private fun SupplierEntry(row: SupplierRow, largestPaise: Long, open: () -> Unit) {
+private fun SupplierEntry(row: SupplierRow, largestPaise: Long, selected: Boolean, open: () -> Unit) {
     val money = row.money
     val owing = money.unpaidPaise > 0
     val ahead = "${Money.format(money.notOnBillPaise)} paid, not on a bill".takeIf { money.notOnBillPaise > 0 }
     val said = listOfNotNull(row.name, "unpaid ${Money.format(money.unpaidPaise)}", "billed ${Money.format(money.recordedPaise)}",
         "paid ${Money.format(money.cashPaise)}", ahead).joinToString(", ")
-    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Open statement", onClick = open).semantics { contentDescription = said }
+    Column(Modifier.fillMaxWidth().chosen(selected).clickable(onClickLabel = "Open statement", onClick = open)
+        .semantics { contentDescription = said; if (selected) this.selected = true }
         .padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(row.name, Modifier.padding(end = 12.dp), style = MaterialTheme.typography.titleMedium, fontSize = 17.sp, fontWeight = FontWeight.Bold)

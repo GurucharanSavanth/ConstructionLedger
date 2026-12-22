@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -232,6 +233,11 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
             .let(::addAll)
     }
     var sheet by rememberSaveable(project) { mutableStateOf(false) }
+    val twoPane = LocalTwoPane.current
+    val open = LocalOpen.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // The drawn table, only on a wide screen whose list has room for its four columns at this text size.
+    val table = twoPane && !largeText() && maxWidth >= billTableWidth * maxOf(1f, LocalDensity.current.fontScale)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item(key = "books") { header() }
         item(key = "totals") {
@@ -297,15 +303,19 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
             }
             else -> {
                 val shown = rows.take(75 * pages)
+                if (table) item(key = "columns") { BillTableHead(Modifier.cardRow(true, false)) }
                 itemsIndexed(shown, key = { _, bill -> "bill-${bill.id}" }) { index, bill ->
                     val partly = bill.settledPaise > 0 && bill.outstandingPaise > 0
-                    LedgerLine(bill.description, bill.vendorName.ifBlank { "No supplier" }, bill.amountPaise, lead = { DateLead(bill.date) },
+                    val selected = open == "EXPENSE/${bill.id}"
+                    if (table) BillTableRow(bill, Modifier.cardRow(false, index == shown.lastIndex), selected, divider = index > 0) { detail(bill.id, "EXPENSE") }
+                    else LedgerLine(bill.description, bill.vendorName.ifBlank { "No supplier" }, bill.amountPaise, lead = { DateLead(bill.date) },
                         modifier = Modifier.cardRow(index == 0, index == shown.lastIndex), status = billState(bill), warn = bill.outstandingPaise > 0,
-                        bar = if (partly) bill.settledPaise to bill.amountPaise else null, divider = index > 0) { detail(bill.id, "EXPENSE") }
+                        bar = if (partly) bill.settledPaise to bill.amountPaise else null, divider = index > 0, selected = selected) { detail(bill.id, "EXPENSE") }
                 }
                 if (rows.size > 75 * pages) item(key = "more") { OutlinedButton({ pages++ }, Modifier.fillMaxWidth().padding(16.dp)) { Text("Show 75 more") } }
             }
         }
+    }
     }
     // The sheet's search keeps the supplier, material or cost head the list is narrowed to.
     if (sheet) FilterSheet("Filter bills", filter, classes, error, today, setFilter, { sheet = false }) {
@@ -384,7 +394,7 @@ private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: 
         else -> listOfNotNull(onBills, free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
     }
     LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(where, plainReference(payment.reference)).filter(String::isNotBlank).joinToString(", "), line.paise,
-        lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open,
+        lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open, selected = LocalOpen.current == "${payment.kind}/${payment.id}",
         statusDescription = "Total so far ${Money.format(line.totalPaise)}")
 }
 
@@ -403,6 +413,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
         CalendarScreen(vm, { navigate("entry-form") }, detail) { Column { header(); switches() } }
         return
     }
+    val open = LocalOpen.current
     var peg by rememberSaveable(project) { mutableIntStateOf(-1) }
     val plans = remember(project) { vm.repository.instalments(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val contracts = remember(project) { vm.repository.commitments(project) }.readLedger(vm) ?: return LedgerLoading(header)
@@ -426,7 +437,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 itemsIndexed(contracts, key = { _, contract -> "contract-${contract.id}" }) { index, contract ->
                     LedgerLine(contract.title, vendors.firstOrNull { it.id == contract.vendorId }?.name.orEmpty(), contract.amountPaise,
                         lead = { DateLead(contract.date) }, modifier = Modifier.cardRow(index == 0, index == contracts.lastIndex),
-                        style = AmountStyle.PLANNED, divider = index > 0) { detail(contract.id, "COMMITMENT") }
+                        style = AmountStyle.PLANNED, divider = index > 0, selected = open == "COMMITMENT/${contract.id}") { detail(contract.id, "COMMITMENT") }
                 }
             }
             item(key = "add") {
@@ -441,7 +452,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                     LedgerLine(plan.title, scheduleNote(plan, today, state.reminders), if (closed) plan.amountPaise else plan.outstandingPaise,
                         lead = { DateLead(plan.dueDate) }, modifier = Modifier.cardRow(index == 0, index == rows.lastIndex),
                         style = when { closed -> AmountStyle.PLAIN; epochDay(plan.dueDate) < today.toEpochDay() -> AmountStyle.LATE; else -> AmountStyle.PLANNED },
-                        divider = index > 0) { detail(plan.id, "INSTALMENT") }
+                        divider = index > 0, selected = open == "INSTALMENT/${plan.id}") { detail(plan.id, "INSTALMENT") }
                 }
             }
             item(key = "add") {

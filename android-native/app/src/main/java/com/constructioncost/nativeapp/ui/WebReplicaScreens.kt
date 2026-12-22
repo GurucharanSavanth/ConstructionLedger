@@ -295,7 +295,7 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
                     // Today's lines name only the payee; here the kind is said too.
                     val says=when(row.type) { "PAYMENT" -> "Payment, ${row.party.ifBlank { "no supplier" }}"; "NOTE" -> workSays(notesById[row.id]?.note); else -> null }
                     EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file,
-                        paidOn=if(row.type=="PAYMENT") onBills[row.id] else null) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
+                        paidOn=if(row.type=="PAYMENT") onBills[row.id] else null,selected=LocalOpen.current=="${row.type}/${row.id}") { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
                 }
             }
         }
