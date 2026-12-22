@@ -37,6 +37,11 @@ class WorkLogLifecycleTest {
     @Test fun deletedSourceKeepsEditedInputsThroughRestorationAndRejectedUiSave() = exercise(false)
     @Test fun restoredAwaySourceKeepsPersistedDraftThroughViewModelRestartAndRejectedUiSave() = exercise(true)
 
+    private fun showWhatWasDone() {
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("pay-form").performScrollToNode(hasText("What was done?"))
+    }
+
     private fun exercise(restore: Boolean) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         repository = LedgerRepository.inMemory(context)
@@ -59,8 +64,8 @@ class WorkLogLifecycleTest {
         val restoration = StateRestorationTester(compose)
         var successfulSaves = 0
         restoration.setContent { MaterialTheme { EntryScreen(vm, actions, { successfulSaves++ }, {}) } }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Description").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Description").performTextReplacement("Retained site edit")
+        showWhatWasDone()
+        compose.onNodeWithText("What was done?").performTextReplacement("Retained site edit")
         val retained = vm.state.value.draft
         compose.waitUntil(10_000) {
             runBlocking { preferences.preferences.store.data.first()[androidx.datastore.preferences.core.stringPreferencesKey("entry_draft")] == retained.json() }
@@ -77,19 +82,18 @@ class WorkLogLifecycleTest {
             compose.waitUntil(10_000) { vm.state.value.ready }
         }
         restoration.emulateSavedInstanceStateRestore()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Description").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Description").assertTextContains("Retained site edit")
+        showWhatWasDone()
+        compose.onNodeWithText("What was done?").assertTextContains("Retained site edit")
         assertEquals(retained, vm.state.value.draft)
         val beforeSave = runBlocking { repository.exportRecords().toString() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review changes"))
         compose.onNodeWithText("Review changes").performClick()
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(10_000) { !vm.state.value.saving && vm.state.value.actionError != null }
         assertEquals("Note changed or missing; reload this record", vm.state.value.actionError)
         compose.onNode(hasText("Note changed or missing; reload this record") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         compose.onNodeWithText("Back to edit").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Description"))
-        compose.onNodeWithText("Description").assertTextContains("Retained site edit")
+        showWhatWasDone()
+        compose.onNodeWithText("What was done?").assertTextContains("Retained site edit")
         assertEquals(retained, vm.state.value.draft)
         assertEquals(0, successfulSaves)
         assertEquals(beforeSave, runBlocking { repository.exportRecords().toString() })
