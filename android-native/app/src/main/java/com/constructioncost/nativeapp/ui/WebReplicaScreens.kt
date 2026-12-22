@@ -70,8 +70,8 @@ internal fun dueLabel(due:String,today:LocalDate):String {
 
 internal fun shortDate(iso:String):String = runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(iso)
 
-/** A reference as it reads; the form stores its payment method as "Method: UPI". */
-internal fun plainReference(reference:String)=reference.removePrefix("Method: ")
+/** A reference as it reads; the form stores "Method: UPI · Reference: 1234", either part alone or neither. */
+internal fun plainReference(reference:String)=reference.removePrefix("Method: ").replace(" · Reference: ",", ").removePrefix("Reference: ")
 
 @Composable
 private fun DateTile(iso:String) {
@@ -233,6 +233,11 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
     val held = remember(project) { arrayOfNulls<Map<String,ExpenseRow?>>(1) }
     ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.let { held[0]=it.value }
     val bills = held[0].orEmpty()
+    // A payment saved without a reference is titled by the bill it went to.
+    val unnamed = journalRows.filter { it.event.type=="PAYMENT" && it.event.title==it.event.type }.map { it.event.id }
+    val heldOn = remember(project) { arrayOfNulls<Map<String,String?>>(1) }
+    ledgerLookup(vm, unnamed, revision) { unnamed.associateWith { vm.repository.onBills(it) } }?.let { heldOn[0]=it.value }
+    val onBills = heldOn[0].orEmpty()
     // A work log's timed duration is kept at the end of its note.
     val notes = remember(project) { vm.repository.notes(project) }.readLedger(vm).orEmpty()
     val notesById = remember(notes) { notes.associateBy { it.id } }
@@ -289,7 +294,8 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
                     } } else null
                     // Today's lines name only the payee; here the kind is said too.
                     val says=when(row.type) { "PAYMENT" -> "Payment, ${row.party.ifBlank { "no supplier" }}"; "NOTE" -> workSays(notesById[row.id]?.note); else -> null }
-                    EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
+                    EnteredLine(row,bills[row.id],null,date.today,place,divider=index>0,says=says,lead=file,
+                        paidOn=if(row.type=="PAYMENT") onBills[row.id] else null) { detail(row.id,if(row.type=="ATTACHMENT") "DOCUMENT" else row.type) }
                 }
             }
         }

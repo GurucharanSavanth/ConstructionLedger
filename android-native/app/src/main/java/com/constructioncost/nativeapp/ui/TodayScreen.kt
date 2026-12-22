@@ -255,7 +255,7 @@ private fun LineCard(title: String, lines: @Composable ColumnScope.() -> Unit) {
 /** A record as it was entered: its shape says bill, cash, plan or work. */
 @Composable
 internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Long?, today: LocalDate, modifier: Modifier = Modifier, divider: Boolean = true,
-    says: String? = null, lead: (@Composable () -> Unit)? = null, open: () -> Unit) {
+    says: String? = null, lead: (@Composable () -> Unit)? = null, paidOn: String? = null, open: () -> Unit) {
     val amount = row.amountPaise
     // Ids can repeat across tables, so only a bill's own line reads a bill's standing.
     val standing = bill?.takeIf { row.type == "EXPENSE" }
@@ -288,7 +288,7 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
     // The words beside this mark do not say what the shape says, so TalkBack is told.
     val mark = if (kind == RecordKind.CASH && says == null) "Payment" else null
     val title = when {
-        row.title == row.type -> eventLabel(row.type)
+        row.title == row.type -> paidOn ?: eventLabel(row.type)
         cash && row.title != plainReference(row.title) -> "${eventLabel(row.type)}, ${plainReference(row.title)}"
         else -> row.title
     }

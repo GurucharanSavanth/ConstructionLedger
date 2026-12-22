@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.catch
@@ -361,20 +362,24 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
     }
 }
 
+/** "On Bricks and sand", with "and more" for a second bill; null when the payment is on no bill. */
+internal suspend fun LedgerRepository.onBills(paymentId: String): String? {
+    // The payment can go away under a restore or a project deletion; that is not a storage failure.
+    val applied = try { paymentAllocationStates(paymentId, 2) } catch (missing: IllegalArgumentException) { emptyList() }
+    return applied.firstOrNull()?.let { "On ${it.expenseDescription}" + if (applied.size > 1) " and more" else "" }
+}
+
 @Composable
 private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: Long?, modifier: Modifier, open: () -> Unit) {
     val payment = line.payment
     // Only a visible row with money on bills asks which ones.
-    val applied = if (payment.kind == "PAYMENT" && payment.allocatedPaise > 0) ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) {
-        // The payment can go away under a restore or a project deletion; that is not a storage failure.
-        try { vm.repository.paymentAllocationStates(payment.id, 2) } catch (missing: IllegalArgumentException) { emptyList() }
-    }?.value.orEmpty() else emptyList()
+    val onBills = if (payment.kind == "PAYMENT" && payment.allocatedPaise > 0)
+        ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) { vm.repository.onBills(payment.id) }?.value else null
     val where = when {
         payment.kind != "PAYMENT" -> eventLabel(payment.kind)
         payment.allocatedPaise == 0L -> if (free == 0L) "Advance, returned" else "Advance, not on a bill"
-        applied.isEmpty() -> ""
-        else -> listOfNotNull("On ${applied.first().expenseDescription}" + if (applied.size > 1) " and more" else "",
-            free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
+        onBills == null -> ""
+        else -> listOfNotNull(onBills, free?.takeIf { it > 0 }?.let { "${Money.format(it)} not on a bill" }).joinToString(", ")
     }
     LedgerLine(payment.vendorName.ifBlank { "No supplier" }, listOf(where, plainReference(payment.reference)).filter(String::isNotBlank).joinToString(", "), line.paise,
         lead = { DateLead(payment.date) }, modifier = modifier, status = Money.format(line.totalPaise), style = AmountStyle.CASH_OUT, click = open,

@@ -117,6 +117,22 @@ class LedgerScreenUiTest {
         compose.onNode(hasText("Old part paid bill") and hasText("${Money.format(7_500)} due")).assertExists()
     }
 
+    @Test fun aPaymentWithoutAReferenceIsTitledByItsBillInTheJournal() {
+        seed {
+            saveVendor(VendorInfo("cement", project, "Ramesh Cement Traders"))
+            saveExpense(ExpenseInput(id = "bricks", projectId = project, description = "Bricks and river sand", amountPaise = 18_250_000, date = "2026-01-02", vendorId = "cement"))
+            savePayment(PaymentInput(id = "part", projectId = project, amountPaise = 8_250_000, date = "2026-01-03", vendorId = "cement",
+                allocations = listOf(PaymentAllocationInput("bricks", 8_250_000))))
+            savePayment(PaymentInput(id = "ahead", projectId = project, amountPaise = 5_000, date = "2026-01-04", vendorId = "cement", reference = "Method: UPI · Reference: 77"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        view("All")
+        val paid = hasText("Payment, Ramesh Cement Traders")
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("On Bricks and river sand") and paid).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Payment, UPI, 77") and paid).assertExists()
+    }
+
     @Test fun aTabTapAfterManageSuppliersDoesNotBringSettingsBack() {
         seed {}
         start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
