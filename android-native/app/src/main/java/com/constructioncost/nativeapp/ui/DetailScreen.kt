@@ -7,12 +7,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
+import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,14 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
     val classifications = remember(project, type) { if (type == "DOCUMENT") vm.repository.classifications(project) else flowOf(emptyList()) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val billClassifications = remember(project, type) { if (type == "EXPENSE") vm.repository.classifications(project) else flowOf(emptyList()) }
+        .readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val vendors = remember(project, type) { if (type in setOf("INSTALMENT", "COMMITMENT")) vm.repository.vendors(project) else flowOf(emptyList()) }
+        .readLedger(vm) ?: return StartupScreen("Loading saved records")
+    val today = rememberLedgerDate().today
+    val context = LocalContext.current
+    val store = remember { AttachmentStore(context, vm.repository) }
+    val recordTypes = setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "INSTALMENT", "COMMITMENT", "NOTE")
     val auditTable = when (type) {
         "EXPENSE" -> "expenses"
         "PAYMENT", "REVERSAL", "REFUND" -> "payments"
@@ -137,157 +147,91 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     if (fetchedExpense == null || fetchedPaymentExpense == null || receiptSnapshot == null ||
         allocationSnapshot == null || linkSnapshot == null)
         return StartupScreen("Loading saved entry")
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (showTitle) item { Title("Entry detail") }
         when (type) {
             "EXPENSE" -> {
                 if (expense == null) item { Text("Expense is unavailable in the selected project.") }
                 expense?.let { row ->
-                    item { RecordCard(row.description, "${row.date} · ${if (row.revision == null) "" else "Revision ${row.revision}"}", Money.format(row.amountPaise)) }
-                    item { Text(listOf(if (row.mode == "CALCULATED") "Calculated from quantity and rate" else "Entered as a final amount", row.note).filter { it.isNotBlank() }.joinToString(" · ")) }
-                    items(row.lines, key = { it.id }) { line -> RecordCard(line.description, line.mode, Money.format(line.amountPaise)) }
-                    item { Text("Classifications: ${row.classifications.size} · linked documents: ${row.attachmentIds.size}") }
-                    if (paymentExpense?.voided == true) item { Text("Voided expense") }
-                    if (paymentExpense?.voided == false) item { Button({ vm.editExpense(row.id, edit) }) { Text("Edit expense") } }
-                    paymentExpense?.takeIf { !it.voided && it.outstandingPaise > 0 }?.let { unpaid -> item {
-                        OutlinedButton({ vm.preparePayment(expense = unpaid, then = edit) }) { Text("Record payment of ${Money.format(unpaid.outstandingPaise)}") }
-                    } }
-                    if (row.revision != null && paymentExpense?.voided == false) item { OutlinedButton({ action = "delete bill" }, colors = ButtonDefaults.outlinedButtonColors(containerColor = WebColors.alert, contentColor = WebColors.alertInk)) { Text("Delete bill") } }
-                    items(row.attachmentIds, key = { it }) { attachmentId ->
-                        files.firstOrNull { it.id == attachmentId && it.projectId == project }?.let { linked -> TextButton({ detail(linked.id, "DOCUMENT") }) { Text("Open ${linked.name}") } }
-                    }
+                    billRecord(row, paymentExpense, billClassifications,
+                        row.attachmentIds.mapNotNull { attachmentId -> files.firstOrNull { it.id == attachmentId && it.projectId == project } },
+                        store, { vm.editExpense(row.id, edit) }) { detail(it.id, "DOCUMENT") }
                 }
             }
-            "PAYMENT", "REVERSAL", "REFUND" -> {
-                payment?.let { row ->
-                    item { RecordCard(row.reference.ifBlank { row.kind }, "${row.date} · ${row.vendorName} · ${row.kind}", Money.format(row.amountPaise)) }
-                    item { Text("Allocated ${Money.format(row.allocatedPaise)} · ${row.note}") }
-                    if (paymentReceiptIds.isNotEmpty()) item { Title("Linked receipts") }
-                    items(paymentReceiptIds, key = { it }) { receiptId ->
-                        files.firstOrNull { it.id == receiptId && it.projectId == project }?.let { receipt ->
-                            RecordCard(receipt.name, "${receipt.mimeType} · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, receipt.size)}") { actions.viewDocument(receipt) }
+            "PAYMENT", "REVERSAL", "REFUND" -> payment?.let { row ->
+                val hasRefundOrReversal = payments.any { it.originalPaymentId == row.id && it.kind in setOf("REFUND", "REVERSAL") }
+                paymentRecord(row, cashTrail(row, payments), hasRefundOrReversal, allocationRows, allocationPage, { allocationPage += it },
+                    state.saving, correctionLoading,
+                    editPayment = { vm.command("Payment loaded for editing") {
+                        paymentEdit = vm.repository.paymentEditState(row.id)
+                        paymentEditId = paymentEdit?.payment?.id.orEmpty()
+                        paymentEditFingerprint = paymentEdit?.fingerprint.orEmpty()
+                    } },
+                    viewOriginal = { detail(it, "PAYMENT") }) { allocation ->
+                        correctionLoading = true
+                        scope.launch {
+                            try {
+                                val snapshot = vm.repository.allocationCorrectionState(allocation.allocationId)
+                                    ?: error("Allocation no longer exists")
+                                correction = snapshot
+                                correctionAmount = Money.input(snapshot.amountPaise)
+                                correctionMode = "release"
+                                correctionTarget = ""
+                                correctionTargetLabel = ""
+                                correctionQuery = ""
+                                correctionPage = 0
+                                correctionKey = UUID.randomUUID().toString()
+                            } catch (cancelled: CancellationException) { throw cancelled
+                            } catch (failure: Exception) {
+                                if (failure is android.database.sqlite.SQLiteException) vm.storageFailure(failure)
+                                else vm.showError(failure.message ?: "Allocation could not be opened.")
+                            } finally { correctionLoading = false }
                         }
                     }
-                    row.originalPaymentId?.let { original -> item { TextButton({ detail(original, "PAYMENT") }) { Text("View original payment") } } }
-                    if (row.kind == "PAYMENT") {
-                        val hasRefundOrReversal = payments.any { it.originalPaymentId == row.id && it.kind in setOf("REFUND", "REVERSAL") }
-                        if (!hasRefundOrReversal) item {
-                            OutlinedButton({ vm.command("Payment loaded for editing") {
-                                paymentEdit = vm.repository.paymentEditState(row.id)
-                                paymentEditId = paymentEdit?.payment?.id.orEmpty()
-                                paymentEditFingerprint = paymentEdit?.fingerprint.orEmpty()
-                            } }, enabled = !state.saving) { Text("Edit payment") }
+            if (row.kind == "PAYMENT" && !hasRefundOrReversal && correction != null) item {
+                Section("Correct allocation", true) {
+                    val snapshot = correction!!
+                    Text("Current allocation: ${Money.format(snapshot.amountPaise)} to ${allocationNames[snapshot.expenseId] ?: snapshot.expenseId}")
+                    Text("Recorded cash stays unchanged. The corrected amount leaves this expense and becomes an advance or moves to another unpaid expense.")
+                    Field("Amount to correct (₹)", correctionAmount, { correctionAmount = it }, numeric = true)
+                    Choice("Destination", correctionMode, listOf("release" to "Release to advance", "transfer" to "Transfer to expense"),
+                        { correctionMode = it }, allowNone = false)
+                    if (correctionMode == "transfer") {
+                        Field("Search unpaid destination expenses", correctionQuery, { correctionQuery = it; correctionPage = 0 })
+                        if (loadedTargetExpenses == null) Text("Loading destination expenses")
+                        val options = targetExpenses.take(75).filter { it.id != snapshot.expenseId && it.outstandingPaise > 0 }
+                            .map { it.id to "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)} outstanding" }
+                        val retained = correctionTarget.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }
+                            ?.let { it to correctionTargetLabel }
+                        Choice("Destination expense", correctionTarget, listOfNotNull(retained) + options, { selected ->
+                            correctionTarget = selected
+                            correctionTargetLabel = (listOfNotNull(retained) + options).firstOrNull { it.first == selected }?.second.orEmpty()
+                        }, allowNone = false)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ correctionPage-- }, Modifier.weight(1f), enabled = correctionPage > 0) { Text("Previous expenses") }
+                            OutlinedButton({ correctionPage++ }, Modifier.weight(1f), enabled = targetExpenses.size > 75) { Text("Next expenses") }
                         }
-                        if (hasRefundOrReversal) item { Text("Allocation corrections are unavailable after a refund or reversal.") }
-                        if (!hasRefundOrReversal && allocationRows.isNotEmpty()) item { Title("Payment allocations") }
-                        if (!hasRefundOrReversal) items(allocationRows.take(25), key = { it.allocationId }) { allocation ->
-                            RecordCard(allocationNames[allocation.expenseId] ?: allocation.expenseId,
-                                "Allocated to expense", Money.format(allocation.amountPaise))
-                            OutlinedButton({
-                                correctionLoading = true
-                                scope.launch {
-                                    try {
-                                        val snapshot = vm.repository.allocationCorrectionState(allocation.allocationId)
-                                            ?: error("Allocation no longer exists")
-                                        correction = snapshot
-                                        correctionAmount = Money.input(snapshot.amountPaise)
-                                        correctionMode = "release"
-                                        correctionTarget = ""
-                                        correctionTargetLabel = ""
-                                        correctionQuery = ""
-                                        correctionPage = 0
-                                        correctionKey = UUID.randomUUID().toString()
-                                    } catch (cancelled: CancellationException) { throw cancelled
-                                    } catch (failure: Exception) {
-                                        if (failure is android.database.sqlite.SQLiteException) vm.storageFailure(failure)
-                                        else vm.showError(failure.message ?: "Allocation could not be opened.")
-                                    } finally { correctionLoading = false }
-                                }
-                            }, modifier = Modifier.semantics {
-                                contentDescription = "Correct ${Money.format(allocation.amountPaise)} allocation to ${allocationNames[allocation.expenseId] ?: allocation.expenseId}"
-                            }, enabled = !correctionLoading && !state.saving) { Text("Correct allocation") }
-                        }
-                        if (!hasRefundOrReversal && allocationRows.isNotEmpty()) item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton({ allocationPage-- }, Modifier.weight(1f), enabled = allocationPage > 0) { Text("Previous allocations") }
-                                OutlinedButton({ allocationPage++ }, Modifier.weight(1f), enabled = allocationRows.size > 25) { Text("Next allocations") }
-                            }
-                        }
-                        if (!hasRefundOrReversal && correction != null) item {
-                            Section("Correct allocation", true) {
-                                val snapshot = correction!!
-                                Text("Current allocation: ${Money.format(snapshot.amountPaise)} to ${allocationNames[snapshot.expenseId] ?: snapshot.expenseId}")
-                                Text("Recorded cash stays unchanged. The corrected amount leaves this expense and becomes an advance or moves to another unpaid expense.")
-                                Field("Amount to correct (₹)", correctionAmount, { correctionAmount = it }, numeric = true)
-                                Choice("Destination", correctionMode, listOf("release" to "Release to advance", "transfer" to "Transfer to expense"),
-                                    { correctionMode = it }, allowNone = false)
-                                if (correctionMode == "transfer") {
-                                    Field("Search unpaid destination expenses", correctionQuery, { correctionQuery = it; correctionPage = 0 })
-                                    if (loadedTargetExpenses == null) Text("Loading destination expenses")
-                                    val options = targetExpenses.take(75).filter { it.id != snapshot.expenseId && it.outstandingPaise > 0 }
-                                        .map { it.id to "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)} outstanding" }
-                                    val retained = correctionTarget.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }
-                                        ?.let { it to correctionTargetLabel }
-                                    Choice("Destination expense", correctionTarget, listOfNotNull(retained) + options, { selected ->
-                                        correctionTarget = selected
-                                        correctionTargetLabel = (listOfNotNull(retained) + options).firstOrNull { it.first == selected }?.second.orEmpty()
-                                    }, allowNone = false)
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        OutlinedButton({ correctionPage-- }, Modifier.weight(1f), enabled = correctionPage > 0) { Text("Previous expenses") }
-                                        OutlinedButton({ correctionPage++ }, Modifier.weight(1f), enabled = targetExpenses.size > 75) { Text("Next expenses") }
-                                    }
-                                }
-                                Button({ correctionConfirm = true }, enabled = !state.saving &&
-                                    runCatching { Money.parse(correctionAmount) in 1..snapshot.amountPaise }.getOrDefault(false) &&
-                                    (correctionMode == "release" || loadedTargetExpenses != null && correctionTarget.isNotBlank())) { Text("Review and save correction") }
-                                TextButton({ correction = null }) { Text("Cancel correction") }
-                            }
-                        }
-                        val correctedCash = Money.sum(payments.filter { it.originalPaymentId == row.id }.map { it.amountPaise })
-                        if (correctedCash < row.amountPaise) {
-                            item { Field("Refund or reversal reason", reason, { reason = it }) }
-                            item { DateField("Refund or reversal date", date, { date = it }) }
-                            item { OutlinedButton({ action = "reverse" }) { Text("Reverse payment") } }
-                            // The repository refunds only money still allocated to bills; an unapplied advance can only be reversed.
-                            val refundable = row.allocatedPaise - Money.sum(payments.filter { it.originalPaymentId == row.id }.map { it.allocatedPaise })
-                            if (refundable > 0) {
-                                item { Field("Refund amount (₹)", refund, { refund = it }, numeric = true) }
-                                item { OutlinedButton({ action = "refund" }) { Text("Refund settled funds") } }
-                            }
-                        } else item { Text("This payment has been fully reversed or refunded. Its history remains available.") }
                     }
+                    Button({ correctionConfirm = true }, enabled = !state.saving &&
+                        runCatching { Money.parse(correctionAmount) in 1..snapshot.amountPaise }.getOrDefault(false) &&
+                        (correctionMode == "release" || loadedTargetExpenses != null && correctionTarget.isNotBlank())) { Text("Review and save correction") }
+                    TextButton({ correction = null }) { Text("Cancel correction") }
                 }
+            }
+                paymentReceipts(paymentReceiptIds.mapNotNull { receiptId -> files.firstOrNull { it.id == receiptId && it.projectId == project } },
+                    store) { actions.viewDocument(it) }
             }
             "INSTALMENT" -> plan?.let { row ->
-                item { RecordCard(row.title, "${row.dueDate} · ${if (row.cancelled) "Cancelled" else if (row.outstandingPaise == 0L) "Paid" else "Due"}", Money.format(row.outstandingPaise)) }
-                item { Text("Scheduled ${Money.format(row.amountPaise)} · paid ${Money.format(row.paidPaise)}") }
-                if (row.note.isNotBlank()) item { Text(row.note) }
-                if (!row.cancelled) {
-                    if (row.outstandingPaise > 0) item { Button({ vm.preparePayment(instalment = row, then = edit) }) { Text("Record payment") } }
-                    item { OutlinedButton({ vm.editInstalment(row, edit) }) { Text("Edit schedule") } }
-                    item { OutlinedButton({ action = "cancel" }) { Text("Cancel future schedule") } }
-                }
+                planRecord(row, vendors.firstOrNull { it.id == row.vendorId }?.name.orEmpty(), today, state.saving,
+                    { vm.editInstalment(row, edit) }) { action = "cancel" }
             }
             "COMMITMENT" -> agreement?.let { row ->
-                item { RecordCard(row.title, "${row.date}${if (row.archived) " · Archived" else ""}", Money.format(row.amountPaise)) }
-                if (row.note.isNotBlank()) item { Text(row.note) }
-                if (row.calculationJson.isNotBlank()) item {
-                    val calculation = org.json.JSONObject(row.calculationJson)
-                    Text("Agreed calculation: ${calculation.getString("quantity")} ${calculation.getString("quantityUnit")} × ₹${calculation.getString("rate")} per ${calculation.getString("rateUnit")} × ${calculation.getString("multiplier")}")
-                }
-                if (!row.archived) item { OutlinedButton({ vm.editCommitment(row, edit) }) { Text("Edit commitment") } }
-                if (!row.archived) item { OutlinedButton({ action = "archive agreement" }) { Text("Archive commitment") } }
-                if (!row.archived) item { OutlinedButton({ action = "cancel agreement" }) { Text("Cancel commitment and schedules") } }
-                items(plans.filter { it.commitmentId == row.id }, key = { it.id }) { schedule ->
-                    RecordCard(schedule.title, schedule.dueDate, Money.format(schedule.outstandingPaise)) { detail(schedule.id, "INSTALMENT") }
-                }
+                contractRecord(row, vendors.firstOrNull { it.id == row.vendorId }?.name.orEmpty(), orderedSchedules(plans, row.id), today,
+                    { vm.editCommitment(row, edit) }, { detail(it, "INSTALMENT") },
+                    { action = "archive agreement" }) { action = "cancel agreement" }
             }
-            "NOTE" -> note?.let { row ->
-                item { RecordCard(row.title, "${row.date} · work log") }
-                item { Text(row.note) }
-                item { OutlinedButton({ vm.editNote(row, edit) }) { Text("Edit work log") } }
-                item { OutlinedButton({ action = "delete note" }) { Text("Delete work log") } }
-            }
+            "NOTE" -> note?.let { row -> noteRecord(row, { vm.editNote(row, edit) }) { action = "delete note" } }
             "DOCUMENT" -> file?.let { row ->
                 item { RecordCard(row.name, "${row.mimeType} · ${row.size} bytes · ${row.referenceCount} linked records") }
                 item(key = "document-details-${row.id}") {
@@ -385,12 +329,37 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             Text("This record type has no detail view: $type")
         }
         state.actionError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        item { Title("Change history") }
-        items(audits, key = { it.id }) { row ->
-            Section("${changeTitle(row.action, row.recordType)} · ${java.time.Instant.ofEpochMilli(row.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") {
-                AuditChanges(row)
+        if (type == "DOCUMENT" || type !in recordTypes) {
+            item { Title("Change history") }
+            items(audits, key = { it.id }) { row ->
+                Section("${changeTitle(row.action, row.recordType)} · ${java.time.Instant.ofEpochMilli(row.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") {
+                    AuditChanges(row)
+                }
+            }
+        } else recordHistory(audits)
+        // What takes a record back sits after its history, away from the everyday actions.
+        if (type == "EXPENSE" && expense?.revision != null && paymentExpense?.voided == false)
+            item { RecordDangerButton("Delete bill") { action = "delete bill" } }
+        payment?.takeIf { type != "DOCUMENT" && it.kind == "PAYMENT" }?.let { row ->
+            val trail = cashTrail(row, payments)
+            moneyBack(trail.returnedPaise < row.amountPaise, trail.onBillsPaise, reason, { reason = it }, date, { date = it },
+                refund, { refund = it }, { action = "refund" }) { action = "reverse" }
+        }
+    }
+    when (type) {
+        "EXPENSE" -> paymentExpense?.takeIf { expense != null && !it.voided && it.outstandingPaise > 0 }?.let { unpaid ->
+            RecordActionBar("Record payment of ${Money.format(unpaid.outstandingPaise)}", !state.saving) { vm.preparePayment(expense = unpaid, then = edit) }
+        }
+        "INSTALMENT" -> plan?.takeIf { !it.cancelled && it.outstandingPaise > 0 }?.let { due ->
+            RecordActionBar("Record payment", !state.saving) { vm.preparePayment(instalment = due, then = edit) }
+        }
+        "COMMITMENT" -> agreement?.let { row ->
+            val schedules = orderedSchedules(plans, row.id)
+            openPlans(schedules).firstOrNull()?.let { next ->
+                RecordActionBar("Pay instalment ${schedules.indexOf(next) + 1}", !state.saving) { vm.preparePayment(instalment = next, then = edit) }
             }
         }
+    }
     }
     paymentEdit?.let { snapshot -> PaymentEditDialog(vm, snapshot,
         { paymentEdit = null; paymentEditId = ""; paymentEditFingerprint = "" }, { detail(it, "PAYMENT") }) }
