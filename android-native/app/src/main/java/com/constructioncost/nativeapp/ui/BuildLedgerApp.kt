@@ -193,7 +193,13 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable("home") { ProjectContent { key(state.projectId) { WebHomeScreen(vm,::activity,::detail,::navigate) } } }
                                 composable("entry") { ProjectContent { EntryChoices(vm) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
                                 composable(ALLOCATE, arguments = listOf(navArgument("supplier") { defaultValue = "" }, navArgument("amount") { defaultValue = "" })) { entry ->
-                                    ProjectContent { PaymentsScreen(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, entry.arguments?.getString("amount")?.toLongOrNull()) }
+                                    // A supplier's Apply belongs to the project it was tapped in; another project gets a plain form of its own.
+                                    val openedFor = rememberSaveable { state.projectId }
+                                    ProjectContent { key(state.projectId) {
+                                        val carried = openedFor == state.projectId
+                                        PaymentsScreen(vm, entry.arguments?.getString("supplier")?.ifBlank { null }.takeIf { carried },
+                                            entry.arguments?.getString("amount")?.toLongOrNull().takeIf { carried })
+                                    } }
                                 }
                                 composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("allocate") }) } }
                                 composable("activity") { Ledger(root = true) }

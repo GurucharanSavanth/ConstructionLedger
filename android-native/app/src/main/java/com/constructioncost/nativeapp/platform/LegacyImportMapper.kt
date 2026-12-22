@@ -45,11 +45,11 @@ class LegacyImportMapper(private val context: Context) {
         val savedCatalog = state.optJSONObject("settings")?.optJSONArray("costCatalog")?.objects().orEmpty()
         val mergedCatalog = linkedMapOf<String, JSONObject>()
         defaultCatalog.getJSONArray("costCatalog").objects().forEach { mergedCatalog[it.getString("id")] = it }
-        savedCatalog.forEach { mergedCatalog[it.getString("id")] = it }
+        savedCatalog.forEach { mergedCatalog[it.requiredId("id")] = it }
         mergedCatalog.values.forEach { node ->
             val kind = when (node.getString("type")) { "head" -> "COST_HEAD"; "subhead" -> "COST_SUBHEAD"; "detail" -> "COST_DETAIL"; else -> error("Invalid cost category type") }
             category("cost:${node.getString("id")}", node.getString("label"), kind,
-                node.optionalString("parentId")?.let { "legacy:cost:$it" },
+                node.optionalId("parentId")?.let { "legacy:cost:$it" },
                 node.optInt("order"), !node.optBoolean("active", true))
         }
         val stages = defaultCatalog.getJSONArray("workStages").objectsOrStrings()
@@ -79,7 +79,7 @@ class LegacyImportMapper(private val context: Context) {
         val payments = source.getValue("payments").associateBy { it.requiredId("id") }
         fun plannedClassification(type: String, item: JSONObject) {
             val id = item.requiredId("id")
-            val rawCost = listOf("costDetailId", "costSubheadId", "costHeadId").firstNotNullOfOrNull { item.optionalString(it) }
+            val rawCost = item.costId()
             val cost = rawCost?.let { raw ->
                 require(classifications.containsKey("legacy:cost:$raw")) { "Unknown legacy planning cost classification" }
                 "legacy:cost:$raw"
@@ -133,6 +133,7 @@ class LegacyImportMapper(private val context: Context) {
             val amounts = Money.proportional(total, weights)
             val description = bill.optString("title").ifBlank { originalLines.first().optString("label", "Imported expense") }
             val request = JSONObject().put("legacy", true).put("sourceId", legacyId)
+            val billCost = bill.costId()
             record("expenses", billId, "projectId" to projectId, "description" to description,
                 "amountPaise" to total, "date" to date(bill, "date", "recordedAt"), "vendorId" to vendor(bill.optString("vendor")),
                 "note" to bill.optString("notes"), "mode" to "DIRECT_AMOUNT", "calculationJson" to "", "revision" to 0L,
@@ -141,6 +142,7 @@ class LegacyImportMapper(private val context: Context) {
             val allocations = mutableMapOf<Pair<String, String>, Long>()
             originalLines.forEachIndexed { index, line ->
                 val amount = amounts[index]
+                val lineCost = line.costId()
                 val label = line.optString("label").ifBlank { description }
                 record("expense_lines", "$billId:line:$index", "expenseId" to billId, "description" to label,
                     "amountPaise" to amount, "mode" to if (line.optString("mode") == "calculated") "CALCULATED" else "DIRECT_AMOUNT",
@@ -150,9 +152,7 @@ class LegacyImportMapper(private val context: Context) {
                     "nature" to (line.optionalString("costNature") ?: bill.optionalString("costNature").orEmpty()))
                 if (amount == 0L) return@forEachIndexed
                 val work = workNode(line.optString("work", bill.optString("work")), line.optString("substage", bill.optString("substage")), label)
-                val costRaw = listOf("costDetailId", "costSubheadId", "costHeadId").firstNotNullOfOrNull { key -> line.optionalString(key) }
-                    ?: listOf("costDetailId", "costSubheadId", "costHeadId").firstNotNullOfOrNull { key -> bill.optionalString(key) }
-                val cost = costRaw?.let { "legacy:cost:$it" }?.takeIf { classifications.containsKey(it) }
+                val cost = (lineCost ?: billCost)?.let { "legacy:cost:$it" }?.takeIf { classifications.containsKey(it) }
                 val place = line.optString("place", bill.optString("place")).takeIf { it.isNotBlank() }?.let { category("place:${UUID.nameUUIDFromBytes(it.lowercase().toByteArray())}", it, "PLACE") }
                 listOf("WORK" to work, "COST" to cost, "PLACE" to place).forEach { (dimension, id) ->
                     val target = id ?: category("unclassified:$dimension", "Unclassified / Legacy", when (dimension) { "WORK" -> "STAGE"; "COST" -> "COST_HEAD"; else -> "PLACE" })
@@ -243,6 +243,8 @@ class LegacyImportMapper(private val context: Context) {
         require(value == null || value == JSONObject.NULL || value is String) { "Legacy record has an identifier that is not text" }
         return (value as? String)?.takeIf { it.isNotBlank() }
     }
+    /** The narrowest cost category named; every one of the three must be text. */
+    private fun JSONObject.costId(): String? = listOf("costDetailId", "costSubheadId", "costHeadId").mapNotNull { optionalId(it) }.firstOrNull()
     private fun integer(row: JSONObject, key: String): Long {
         val value = row.get(key)
         require(value is Int || value is Long) { "Invalid legacy $key" }

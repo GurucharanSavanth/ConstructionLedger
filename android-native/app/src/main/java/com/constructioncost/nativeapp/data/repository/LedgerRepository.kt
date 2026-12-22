@@ -17,8 +17,11 @@ import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.local.PreservingSQLiteOpenHelperFactory
 import com.constructioncost.nativeapp.domain.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -48,6 +51,16 @@ internal fun statementOrder(lines: List<SupplierLine>): List<SupplierLine> {
     val days = lines.mapTo(HashSet()) { it.date }.associateWith(::epochDay)
     return lines.sortedWith(compareBy<SupplierLine> { days.getValue(it.date) }.thenBy { it.type != "EXPENSE" }.thenBy(sqliteBinaryTextOrder) { it.id })
 }
+
+/** ORDER BY terms for a stored date. As text "+10000-01-01" sorts before "2026": order by the year as a number, then month and day. */
+// ponytail: an expression cannot use the date indexes, so a list sorted this way sorts every matching row; Bills does so only for a project with such a date.
+private fun byDate(column: String, direction: String = "") = "CAST($column AS INTEGER)$direction,substr($column,-5)$direction"
+
+/** From and To filters on a stored date. A restored "+10000-…" date is later than any typed date, though as text it sorts first. */
+// A four-digit To already leaves such dates out, so From stays plain then and the date index serves both ends.
+private fun fromBound(column: String, bound: String, to: String) =
+    if (bound.startsWith("+") || to.isNotBlank() && !to.startsWith("+")) "$column>=?" else "($column>=? OR $column LIKE '+%')"
+private fun toBound(column: String, bound: String) = if (bound.startsWith("+")) "$column<=?" else "($column<=? AND $column NOT LIKE '+%')"
 
 private fun likeNeedle(value: String) = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
@@ -284,7 +297,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         ) GROUP BY vendorId,type,id,date,title,planned
         HAVING vendorId IS NOT NULL OR SUM(billedPaise)<>0 OR SUM(settledPaise)<>0 OR SUM(freePaise)<>0
         ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId)).map { statementOrder(it) }
-    fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY date DESC,id", projectId, if (includeArchived) 1 else 0))
+    fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY ${byDate("date", " DESC")},id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),
         costs AS (SELECT COALESCE(SUM(e.amountPaise),0) total,COALESCE(SUM(COALESCE(s.amount,0)),0) settled,COUNT(*) bills,COALESCE(SUM(COALESCE(s.amount,0)<e.amountPaise),0) openBills FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE e.projectId=? AND NOT e.voided)
@@ -300,8 +313,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             conditions += "(e.description LIKE ? ESCAPE '!' OR e.note LIKE ? ESCAPE '!' OR e.invoiceNumber LIKE ? ESCAPE '!' OR v.name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id AND (l.description LIKE ? ESCAPE '!' OR l.legacyJson LIKE ? ESCAPE '!' OR l.nature LIKE ? ESCAPE '!')) OR EXISTS(SELECT 1 FROM classification_allocations a JOIN classifications c ON c.id=a.classificationId WHERE a.expenseId=e.id AND c.name LIKE ? ESCAPE '!'))"
             repeat(8) { args += likeNeedle(filter.query) }
         }
-        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += "e.date>=?"; args += filter.fromDate }
-        if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += "e.date<=?"; args += filter.toDate }
+        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += fromBound("e.date", filter.fromDate, filter.toDate); args += filter.fromDate }
+        if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += toBound("e.date", filter.toDate); args += filter.toDate }
         filter.vendorId?.let { conditions += "e.vendorId=?"; args += it }
         if (filter.missingVendor) conditions += "e.vendorId IS NULL"
         if (filter.postedOnly) conditions += "NOT e.voided"
@@ -322,11 +335,15 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val tree = if (filter.classificationId == null || filter.directClassification) "" else ", tree(id) AS (SELECT id FROM classifications WHERE id=? UNION ALL SELECT c.id FROM classifications c JOIN tree t ON c.parentId=t.id)"
         return ExpenseWhere(tree, conditions.joinToString(" AND "), listOf<Any?>(projectId) + args)
     }
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun expenses(projectId: String, filter: ExpenseFilter = ExpenseFilter(), limit: Int = 75, offset: Int = 0): Flow<List<ExpenseRow>> {
         require(limit > 0 && offset >= 0)
         val where = expenseWhere(projectId, filter)
-        val order = when (filter.sort) { "DATE_DESC" -> "e.date DESC,e.id"; "DATE_ASC" -> "e.date,e.id"; "AMOUNT_DESC" -> "e.amountPaise DESC,e.id"; "AMOUNT_ASC" -> "e.amountPaise,e.id"; else -> error("Unknown sort") }
-        return dao.expenses(query("${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${where.tree} SELECT e.id,e.projectId,e.description,e.amountPaise,e.date,e.vendorId,COALESCE(v.name,'') vendorName,COALESCE(s.amount,0) settledPaise,e.amountPaise-COALESCE(s.amount,0) outstandingPaise,e.note,e.mode,e.revision,e.voided,e.invoiceNumber FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${where.clause} ORDER BY $order LIMIT ? OFFSET ?", *(where.args + limit + offset).toTypedArray()))
+        fun page(order: String) = dao.expenses(query("${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${where.tree} SELECT e.id,e.projectId,e.description,e.amountPaise,e.date,e.vendorId,COALESCE(v.name,'') vendorName,COALESCE(s.amount,0) settledPaise,e.amountPaise-COALESCE(s.amount,0) outstandingPaise,e.note,e.mode,e.revision,e.voided,e.invoiceNumber FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${where.clause} ORDER BY $order LIMIT ? OFFSET ?", *(where.args + limit + offset).toTypedArray()))
+        // Text order follows the (projectId,date) index. Years outside 0000 to 9999 start with '+' or '-', which both sort before '0'.
+        fun dated(direction: String) = dao.datesOutsideRange(query("SELECT EXISTS(SELECT 1 FROM expenses WHERE projectId=? AND date<'0')", projectId))
+            .distinctUntilChanged().flatMapLatest { outside -> page(if (outside == 0L) "e.date$direction,e.id" else byDate("e.date", direction) + ",e.id") }
+        return when (filter.sort) { "DATE_DESC" -> dated(" DESC"); "DATE_ASC" -> dated(""); "AMOUNT_DESC" -> page("e.amountPaise DESC,e.id"); "AMOUNT_ASC" -> page("e.amountPaise,e.id"); else -> error("Unknown sort") }
     }
     fun filteredExpenseSummary(projectId: String, filter: ExpenseFilter = ExpenseFilter()): Flow<ExpenseSummary> {
         val where = expenseWhere(projectId, filter)
@@ -347,8 +364,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             FROM matching m JOIN expenses e ON e.id=m.id LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id ORDER BY e.date DESC,e.id""", projectId, vendorId, invoiceNumber.trim(), excludeId).map(::expenseRow)
             .sortedWith(compareByDescending<ExpenseRow> { epochDay(it.date) }.thenBy(sqliteBinaryTextOrder) { it.id })
     }
-    fun payments(projectId: String): Flow<List<PaymentRow>> = dao.payments(query("SELECT p.id,p.projectId,p.amountPaise,p.date,p.vendorId,COALESCE(v.name,'') vendorName,p.reference,p.kind,p.originalPaymentId,COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0) allocatedPaise,p.instalmentId,p.note FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE p.projectId=? ORDER BY p.date DESC,p.id", projectId))
-    fun instalments(projectId: String): Flow<List<InstalmentRow>> = dao.instalments(query("WITH paid AS (SELECT instalmentId,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) total FROM payments WHERE projectId=? AND instalmentId IS NOT NULL GROUP BY instalmentId) SELECT i.id,i.projectId,i.title,i.amountPaise,i.dueDate,i.commitmentId,i.vendorId,COALESCE(p.total,0) paidPaise,i.amountPaise-COALESCE(p.total,0) outstandingPaise,i.cancelled,i.remind,i.revision,i.note AS note,COALESCE(r.leadDays,3) reminderDays FROM instalments i LEFT JOIN paid p ON p.instalmentId=i.id LEFT JOIN reminders r ON r.instalmentId=i.id WHERE i.projectId=? ORDER BY i.dueDate,i.id", projectId, projectId))
+    fun payments(projectId: String): Flow<List<PaymentRow>> = dao.payments(query("SELECT p.id,p.projectId,p.amountPaise,p.date,p.vendorId,COALESCE(v.name,'') vendorName,p.reference,p.kind,p.originalPaymentId,COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0) allocatedPaise,p.instalmentId,p.note FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE p.projectId=? ORDER BY ${byDate("p.date", " DESC")},p.id", projectId))
+    fun instalments(projectId: String): Flow<List<InstalmentRow>> = dao.instalments(query("WITH paid AS (SELECT instalmentId,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) total FROM payments WHERE projectId=? AND instalmentId IS NOT NULL GROUP BY instalmentId) SELECT i.id,i.projectId,i.title,i.amountPaise,i.dueDate,i.commitmentId,i.vendorId,COALESCE(p.total,0) paidPaise,i.amountPaise-COALESCE(p.total,0) outstandingPaise,i.cancelled,i.remind,i.revision,i.note AS note,COALESCE(r.leadDays,3) reminderDays FROM instalments i LEFT JOIN paid p ON p.instalmentId=i.id LEFT JOIN reminders r ON r.instalmentId=i.id WHERE i.projectId=? ORDER BY ${byDate("i.dueDate")},i.id", projectId, projectId))
     fun attachments(projectId: String): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,(SELECT COUNT(*) FROM attachment_links l WHERE l.attachmentId=a.id) referenceCount FROM attachments a WHERE a.projectId=? ORDER BY a.createdAt DESC", projectId))
     /** Newest image files, metadata only; reference counts are not read. */
     fun photos(projectId: String, limit: Int = Int.MAX_VALUE): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,0 referenceCount FROM attachments a WHERE a.projectId=? AND a.mimeType LIKE 'image/%' ORDER BY a.createdAt DESC,a.id LIMIT ?", projectId, limit))
@@ -366,7 +383,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             "(SELECT MIN(a.createdAt) FROM audit_records a WHERE a.recordId=$alias.id AND a.recordType='$table' AND a.action='SAVE')"
             else "NULL"
         val recordedTime = "COALESCE(event.recordedAt,CAST(strftime('%s',event.date) AS INTEGER)*1000)"
-        val order = if (sortByRecordedTime) "$recordedTime DESC,event.type,event.id" else "event.date DESC,event.id,event.type"
+        val order = if (sortByRecordedTime) "$recordedTime DESC,event.type,event.id" else byDate("event.date", " DESC") + ",event.id,event.type"
         val cursorCondition = if (before == null) "" else " AND ($recordedTime<? OR ($recordedTime=? AND (event.type>? OR (event.type=? AND event.id>?))))"
         val cursorArgs = before?.let { listOf<Any?>(it.recordedAt,it.recordedAt,it.type,it.type,it.id) }.orEmpty()
         val needle = likeNeedle(query.trim())
@@ -390,7 +407,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             UNION ALL SELECT c.id,'COMMITMENT',c.title,c.date,c.amountPaise,COALESCE(v.name,''),${recorded("commitments", "c")}
                 FROM commitments c LEFT JOIN vendors v ON v.id=c.vendorId WHERE c.projectId=?
             UNION ALL SELECT d.id,'ATTACHMENT',d.name,date(d.createdAt/1000,'unixepoch','localtime'),NULL,'',${recorded("attachments", "d")} FROM attachments d WHERE d.projectId=?
-            ) event WHERE (?='' OR event.date>=?) AND (?='' OR event.date<=?)
+            ) event WHERE (?='' OR ${fromBound("event.date", fromDate, toDate)}) AND (?='' OR ${toBound("event.date", toDate)})
                 AND (?='' OR event.title LIKE ? ESCAPE '!' OR event.vendorName LIKE ? ESCAPE '!' OR event.type LIKE ? ESCAPE '!'
                     OR (event.type='NOTE' AND EXISTS(SELECT 1 FROM activity_entries n WHERE n.id=event.id AND n.note LIKE ? ESCAPE '!'))
                     OR (event.type IN ('PAYMENT','REFUND','REVERSAL') AND EXISTS(SELECT 1 FROM payments p WHERE p.id=event.id AND p.note LIKE ? ESCAPE '!'))

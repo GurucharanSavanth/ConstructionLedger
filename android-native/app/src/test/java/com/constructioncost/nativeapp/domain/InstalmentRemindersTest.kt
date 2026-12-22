@@ -56,4 +56,17 @@ class InstalmentRemindersTest {
         assertEquals(due(0..9), plain.individual.map { it.id })
         assertTrue(plain.overflow.isEmpty())
     }
+
+    @Test fun aNewScheduleWithTheSameHashAsACoveredOneIsNotCovered() {
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        assertEquals(setOf("BB"), coveredIds(encodeMembers(listOf("BB")), listOf("Aa", "BB")))
+        assertEquals(due(20..24).toSet(), coveredIds(encodeMembers(due(20..24)), due(0..24)))
+        assertNull(coveredIds(null, due(0..24)))
+    }
+
+    @Test fun aSummaryThatRecordedNoMembersAdmitsNothingNew() {
+        val saved = refresh(due(0..24) + "due-00a", due(0..19).toSet(), summary = true, covered = null)
+        assertEquals(due(0..19), saved.individual.map { it.id })
+        assertTrue(saved.overflow.isEmpty())
+    }
 }

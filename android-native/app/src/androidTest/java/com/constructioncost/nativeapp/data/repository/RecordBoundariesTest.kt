@@ -9,6 +9,7 @@ import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.domain.ActivityNote
 import com.constructioncost.nativeapp.domain.CommitmentInput
+import com.constructioncost.nativeapp.domain.ExpenseFilter
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.Money
@@ -71,6 +72,49 @@ class RecordBoundariesTest {
             assertEquals("2026-12-17", after.single { it.id == replacement }.date)
             assertEquals(over, after.single { it.originalPaymentId == "old" }.date)
         } finally { repository.close(); root.deleteRecursively() }
+    }
+
+    @Test fun listsOrderRestoredFiveDigitYearsByTheCalendar() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            // Each pair is saved in range; a restore then moves one far ahead, where text order puts it before 2026.
+            for (id in listOf("near", "far")) {
+                repository.saveExpense(ExpenseInput(id = "bill-$id", projectId = "house", description = "Bill", amountPaise = 100, date = "2026-01-01"))
+                repository.savePayment(PaymentInput(id = "cash-$id", projectId = "house", amountPaise = 100, date = "2026-01-01"))
+                repository.saveCommitment(CommitmentInput(id = "contract-$id", projectId = "house", title = "Contract", amountPaise = 100, date = "2026-01-01"))
+                repository.saveInstalment(InstalmentInput(id = "plan-$id", projectId = "house", title = "Plan", amountPaise = 100, dueDate = "2026-01-01"))
+            }
+            val records = repository.exportRecords()
+            for ((table, key) in listOf("expenses" to "date", "payments" to "date", "commitments" to "date", "instalments" to "dueDate")) {
+                val rows = records.getJSONArray(table)
+                (0 until rows.length()).map(rows::getJSONObject).single { it.getString("id").endsWith("-far") }.put(key, "+10000-01-01")
+            }
+            repository.replaceRecords(records)
+            assertEquals(listOf("bill-far", "bill-near"), repository.expenses("house").first().map { it.id })
+            assertEquals(listOf("bill-near", "bill-far"), repository.expenses("house", ExpenseFilter(sort = "DATE_ASC")).first().map { it.id })
+            assertEquals(listOf("cash-far", "cash-near"), repository.payments("house").first().map { it.id })
+            assertEquals(listOf("contract-far", "contract-near"), repository.commitments("house").first().map { it.id })
+            assertEquals(listOf("plan-near", "plan-far"), repository.instalments("house").first().map { it.id })
+            assertEquals(List(4) { true } + List(4) { false }, repository.activity("house").first().map { it.id.endsWith("-far") })
+
+            // The From and To filters follow the calendar too, in the rows and in the totals.
+            val upTo = ExpenseFilter(toDate = "2026-12-31")
+            val since = ExpenseFilter(fromDate = "2026-01-01")
+            assertEquals(listOf("bill-near"), repository.expenses("house", upTo).first().map { it.id })
+            assertEquals(100L, repository.filteredExpenseSummary("house", upTo).first().recordedPaise)
+            assertEquals(100L, repository.filteredExpenseSummary("house", upTo).first().outstandingPaise)
+            assertEquals(listOf("bill-far", "bill-near"), repository.expenses("house", since).first().map { it.id })
+            assertEquals(200L, repository.filteredExpenseSummary("house", since).first().recordedPaise)
+            assertEquals(200L, repository.filteredExpenseSummary("house", since).first().outstandingPaise)
+            assertEquals(List(4) { false }, repository.activity("house", toDate = "2026-12-31").first().map { it.id.endsWith("-far") })
+            assertEquals(List(4) { true } + List(4) { false }, repository.activity("house", fromDate = "2026-01-01").first().map { it.id.endsWith("-far") })
+            val within = ExpenseFilter(fromDate = "2026-01-01", toDate = "2026-12-31")
+            assertEquals(listOf("bill-near"), repository.expenses("house", within).first().map { it.id })
+            assertEquals(100L, repository.filteredExpenseSummary("house", within).first().recordedPaise)
+            // A day picked on the calendar is both ends, and may itself be past year 9999.
+            assertEquals(List(4) { true }, repository.activity("house", fromDate = "+10000-01-01", toDate = "+10000-01-01").first().map { it.id.endsWith("-far") })
+        } finally { repository.close() }
     }
 
     @Test fun crossProjectTotalsRemainValidThroughStartupAndBackupRestore() = runBlocking<Unit> {
