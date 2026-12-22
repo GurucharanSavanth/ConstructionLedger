@@ -146,8 +146,8 @@ class NativeReplicaTest {
             runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Edit test bill")); true }.getOrDefault(false)
         }
         compose.onNodeWithText("Edit test bill").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit expense").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Edit expense").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit bill").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Edit bill").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit direct cost").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Description").performTextClearance()
         compose.onNodeWithText("Description").performTextInput("Updated bill")

@@ -239,8 +239,8 @@ class ReleaseScreenTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Payment details").fetchSemanticsNodes().isNotEmpty() }
         val modalList = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
         compose.waitUntil(10_000) { compose.onAllNodes(modalList).fetchSemanticsNodes().size == 1 }
-        compose.onNode(modalList).performScrollToNode(hasText("Reverse payment"))
-        compose.onNode(hasText("Reverse payment") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNode(modalList).performScrollToNode(hasText("Reverse it all"))
+        compose.onNode(hasText("Reverse it all") and hasAnyAncestor(isDialog())).performClick()
         compose.onAllNodesWithText("Reverse payment").onLast().performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Action failed").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Action failed").assertIsDisplayed()
@@ -335,10 +335,12 @@ class ReleaseScreenTest {
         compose.setContent { MaterialTheme { DetailScreen(vm, "contract", "COMMITMENT", actions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Foundation contract").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Foundation contract").assertExists()
-        compose.onNodeWithText("2026-01-01 · Archived").assertExists()
-        compose.onNodeWithText("Foundation instalment").performScrollTo().assertExists()
-        compose.onNodeWithText("Edit commitment").assertDoesNotExist()
-        compose.onNodeWithText("Archive commitment").assertDoesNotExist()
+        compose.onNodeWithText("1 January 2026 · Archived").assertExists()
+        compose.onNodeWithText("Edit contract").assertDoesNotExist()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Foundation instalment"))
+        compose.onNodeWithText("Foundation instalment").assertExists()
+        compose.onNodeWithText("Archive").assertDoesNotExist()
+        compose.onNodeWithText("Cancel contract").assertDoesNotExist()
     }
 
     @Test fun deleteBillRefreshesVisibleStatusAndActions() {
@@ -346,14 +348,18 @@ class ReleaseScreenTest {
         runBlocking { repository.saveExpense(ExpenseInput(id = "cost", projectId = "default-project", description = "Cost to void",
             amountPaise = 10_000, date = "2026-01-01")) }
         compose.setContent { MaterialTheme { DetailScreen(vm, "cost", "EXPENSE", actions, {}, { _, _ -> }) } }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete bill").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Delete bill").performScrollTo().performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Cost to void").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete bill"))
+        compose.onNodeWithText("Delete bill").performClick()
         compose.onNode(hasText("Delete bill") and hasAnyAncestor(isDialog())).performClick()
         compose.waitUntil(5_000) { runBlocking { repository.expenseRow("cost")?.voided == true } }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Voided", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Edit expense").assertDoesNotExist()
-        compose.onNodeWithText("Delete bill").assertDoesNotExist()
-        compose.onNodeWithText("Record payment of", substring = true).assertDoesNotExist()
+        // The page was scrolled to the delete button; the status is back at the top.
+        compose.waitUntil(5_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Voided", substring = true)) }.isSuccess }
+        compose.onNodeWithText("Edit bill").assertDoesNotExist()
         compose.onNodeWithText("Cost to void").assertExists()
+        compose.onNodeWithText("Record payment of", substring = true).assertDoesNotExist()
+        // The delete button sits after the history, so look at the end of the page.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Saved bill"))
+        compose.onNodeWithText("Delete bill").assertDoesNotExist()
     }
 }

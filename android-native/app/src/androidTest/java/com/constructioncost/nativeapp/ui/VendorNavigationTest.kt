@@ -274,8 +274,9 @@ class VendorNavigationTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Add commitment and instalments").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Foundation agreement"))
         compose.onNodeWithText("Foundation agreement").performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Archive commitment").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Archive commitment").assertExists()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Edit contract").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Archive"))
+        compose.onNodeWithText("Archive").assertExists()
     }
 
     @Test fun calendarMarksEventDaysAndLabelsFullyPaidInstalments() {
