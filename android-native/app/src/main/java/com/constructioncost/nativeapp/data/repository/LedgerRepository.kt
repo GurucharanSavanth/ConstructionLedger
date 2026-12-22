@@ -50,6 +50,7 @@ internal fun statementOrder(lines: List<SupplierLine>): List<SupplierLine> {
 }
 
 /** ORDER BY terms for a stored date. As text "+10000-01-01" sorts before "2026": order by the year as a number, then month and day. */
+// ponytail: an expression cannot use the date indexes, so each Bills page sorts every matching row; needs a stored sort key if that ever shows.
 private fun byDate(column: String, direction: String = "") = "CAST($column AS INTEGER)$direction,substr($column,-5)$direction"
 
 private fun likeNeedle(value: String) = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"

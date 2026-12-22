@@ -484,14 +484,14 @@ class ReminderDeliveryTest {
         manager.notify(summary.tag, summary.id, Notification.Builder(context, summary.notification.channelId)
             .setSmallIcon(R.drawable.ic_stat_ledger).setContentText("Older summary").setOnlyAlertOnce(true).build())
         withTimeout(10_000) { while (summaryText() != "Older summary") delay(50) }
+        val before = posted()
         repository.saveInstalment(InstalmentInput(id = "due-00a", projectId = "due-project", title = "New early plan",
             amountPaise = 5_000, dueDate = today, remind = true))
-        repository.savePayment(PaymentInput(projectId = "due-project", amountPaise = 5_000, date = today, instalmentId = "due-00"))
         ReminderScheduler.refreshPosted(context, repository)
-        withTimeout(10_000) { while ("due-00" in posted()) delay(50) }
         delay(1_000)
-        assertFalse("A save posted the new schedule", "due-00a" in posted())
+        assertEquals("A save posted the new schedule", before, posted())
         assertEquals("A save replaced a summary it could not read", "Older summary", summaryText())
+        // The daily run now has two schedules for the summary, so it writes it afresh.
         ReminderScheduler.notifyDue(context, repository)
         withTimeout(10_000) { while ("due-00a" !in posted() || summaryText() == "Older summary") delay(50) }
     }
