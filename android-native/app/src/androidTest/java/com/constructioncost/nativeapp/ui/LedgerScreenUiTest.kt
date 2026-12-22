@@ -124,7 +124,7 @@ class LedgerScreenUiTest {
         view("All")
         await("Nothing recorded yet")
         tab("Files")
-        await("Project Files")
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Project settings").performClick()
         val settings = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
         compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
@@ -132,7 +132,7 @@ class LedgerScreenUiTest {
         compose.onNodeWithText("Manage suppliers").performClick()
         await("Add a supplier")
         tab("Files")
-        await("Project Files")
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(isDialog()).assertCountEquals(0)
     }
 

@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -190,10 +192,11 @@ class MediaNavigationTest {
         compose.waitUntil(5_000) { model.state.value.projectId == projectId }
         assertTrue(runBlocking { repository.attachments(projectId).first().any { it.id == attachment.id } })
         compose.onNodeWithText("Files").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Saved documents"))
+        compose.waitUntil(15_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(attachment.name)) }.isSuccess }
         compose.onNodeWithText(attachment.name).performScrollTo().assertIsDisplayed().performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("View original").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("View original").performScrollTo().performClick()
+        val open = hasText("Open") and hasAnyAncestor(isDialog())
+        compose.waitUntil(15_000) { compose.onAllNodes(open).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(open).performClick()
         lateinit var player: VideoView
         compose.waitUntil(10_000) { onMain { findPlayer(compose.activity.window.decorView)?.also { player = it } != null } }
         compose.waitUntil(15_000) { onMain { player.duration >= 19_000 } }

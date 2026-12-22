@@ -53,9 +53,10 @@ class DocumentNavigationTest {
     }
     @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun showSavedDocuments() {
-        compose.waitUntil(10_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Saved documents"))
+    /** Files is one lazy list; the file is found once the saved records have loaded. */
+    private fun showSavedDocument(name: String) = compose.waitUntil(10_000) {
+        compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 &&
+            runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(name)) }.isSuccess
     }
 
     private fun awaitFileOperation(timeoutMillis: Long = 10_000) {
@@ -102,15 +103,15 @@ class DocumentNavigationTest {
             compose.onAllNodesWithText("Keep for later").fetchSemanticsNodes().takeIf { it.isNotEmpty() }?.let {
                 compose.onNodeWithText("Keep for later").performClick()
             }
-            showSavedDocuments()
+            showSavedDocument(photo.name)
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText("Today") and hasAnyAncestor(hasTestTag("nav"))).performClick()
             compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Files", substring = false).performClick()
-            showSavedDocuments()
+            showSavedDocument(photo.name)
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
             compose.activityRule.scenario.recreate()
-            showSavedDocuments()
+            showSavedDocument(photo.name)
             compose.waitUntil(10_000) { compose.onAllNodesWithText(photo.name, substring = false).fetchSemanticsNodes().isNotEmpty() }
             org.junit.Assert.assertEquals(originalHash, DocumentPolicy.sha256(store.fileFor(saved)))
             org.junit.Assert.assertEquals(saved, repository.attachments("default-project").first().single { it.id == saved.id })
@@ -127,7 +128,7 @@ class DocumentNavigationTest {
     @Test fun viewerReturnsToDocumentDetailAfterToolbarBackBackDispatcherAndRecreation() {
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Files").performClick()
-        showSavedDocuments()
+        showSavedDocument(attachment.name)
         compose.waitUntil(5_000) { compose.onAllNodesWithText(attachment.name).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText(attachment.name).performClick()
         val draft = listOf("Category" to "Custom category", "Status" to "Draft status", "Revision label" to "Draft revision",
@@ -138,16 +139,20 @@ class DocumentNavigationTest {
             compose.onNode(modalList).performScrollToNode(hasText(text))
             return compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
         }
-        documentControl("▸ Document details").performClick()
-        draft.forEach { (label, value) -> compose.onNodeWithText(label).performScrollTo().performTextReplacement(value) }
-        compose.onNodeWithText("▾ Document details").performScrollTo().performClick()
+        documentControl("▸ Edit details").performClick()
+        // The facts card above also says "Category", so ask for the text box.
+        fun box(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
+        draft.forEach { (label, value) -> box(label).performScrollTo().performTextReplacement(value) }
+        compose.onNodeWithText("▾ Edit details").performScrollTo().performClick()
         fun assertDraft() {
-            documentControl("▸ Document details").performClick()
-            draft.forEach { (label, value) -> compose.onNodeWithText(label).performScrollTo().assertTextContains(value) }
-            compose.onNodeWithText("▾ Document details").performScrollTo().performClick()
+            documentControl("▸ Edit details").performClick()
+            draft.forEach { (label, value) -> box(label).performScrollTo().assertTextContains(value) }
+            compose.onNodeWithText("▾ Edit details").performScrollTo().performClick()
         }
         fun openViewer() {
-            documentControl("View original").performClick()
+            val open = hasText("Open") and hasAnyAncestor(isDialog())
+            compose.waitUntil(10_000) { compose.onAllNodes(open).fetchSemanticsNodes().size == 1 }
+            compose.onNode(open).performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(attachment.name).fetchSemanticsNodes().isNotEmpty() }
         }
         fun assertDocumentDetail() {
