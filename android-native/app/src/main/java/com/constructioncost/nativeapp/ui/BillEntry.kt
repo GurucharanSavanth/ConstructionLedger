@@ -198,7 +198,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                 item(key = "amount") {
                     if (view == "DIRECT_AMOUNT") TypedAmount(words.amount, draft.get("amount"), { change("amount", it) }, !state.saving, amountError)
                     else WorkedAmount(if (view == "CALCULATED") "Cost, worked out below"
-                        else if (lineCount == 0) "Cost, from lines" else "Cost, from $lineCount " + if (lineCount == 1) "line" else "lines", cost, amountError)
+                        else if (lineCount == 0) (if (cost == null) "Cost, from lines" else "Cost so far, as typed") else "Cost, from $lineCount " + if (lineCount == 1) "line" else "lines", cost, amountError)
                 }
                 if (editing) item(key = "was") {
                     Text(listOfNotNull(draft.get("originalAmount").toLongOrNull()?.let { "Was ${Money.format(it)}." },
@@ -363,6 +363,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
             byKey["WORK"]?.value?.let { "Stage" to it },
             byKey["PLACE"]?.value?.let { "Place" to it },
             byKey["nature"]?.value?.let { "Kind of cost" to it },
+            byKey["quantity"]?.value?.let { "Quantity" to it },
             byKey["receipt"]?.let { detail -> detail.value?.let { detail.label to it } },
             planTitle?.let { "Planned payment" to it },
             contractTitle?.let { "Contract" to it },

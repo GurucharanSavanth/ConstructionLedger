@@ -64,12 +64,12 @@ class InvoiceLineEditorTest {
         restoration.setContent { MaterialTheme { Column {
             InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList())
         } } }
-        compose.onNodeWithText("1. Original line", substring = true).performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Edited before recreation")
+        compose.onNodeWithText("Original line").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Edited before recreation")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Line final amount (₹)"))
         compose.onNodeWithText("Line final amount (₹)").performTextReplacement("250")
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithText("Invoice line").assertExists()
+        compose.onNodeWithText("Line 1").assertExists()
         compose.onNodeWithText("Keep line").performClick()
         compose.runOnIdle {
             val restored = LedgerViewModel.readLines(draft.value.get("invoiceLines")).single()
@@ -84,8 +84,8 @@ class InvoiceLineEditorTest {
             .with("mode", "CALCULATED").with("quantity", "2").with("rate", "50"))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
-        compose.onNodeWithText("Add invoice line").performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Sand")
+        compose.onNodeWithText("Add a line").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Sand")
         compose.onNodeWithText("Line final amount (₹)").performTextReplacement("200")
         compose.onNodeWithText("Keep line").performClick()
         compose.runOnIdle {
@@ -101,11 +101,11 @@ class InvoiceLineEditorTest {
         val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement").with("amount", "invalid"))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
-        compose.onNodeWithText("Add invoice line").performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Sand")
+        compose.onNodeWithText("Add a line").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Sand")
         compose.onNodeWithText("Line final amount (₹)").performTextReplacement("200")
         compose.onNodeWithText("Keep line").performClick()
-        compose.onNodeWithText("Invoice line").assertExists()
+        compose.onNodeWithText("Line 2").assertExists()
         compose.runOnIdle {
             assertEquals("invalid", draft.value.get("amount"))
             assertEquals("", draft.value.get("invoiceLines"))
@@ -117,8 +117,8 @@ class InvoiceLineEditorTest {
             .with("amount", "18500"))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
-        compose.onNodeWithText("Add invoice line").performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Sand")
+        compose.onNodeWithText("Add a line").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Sand")
         compose.onNodeWithText("Line final amount (₹)").performTextReplacement("1500")
         compose.onNodeWithText("Keep line").performClick()
         compose.runOnIdle {
@@ -219,8 +219,8 @@ class InvoiceLineEditorTest {
             .with("amount", "18500").with("invoiceLines", JSONArray(listOf(LedgerViewModel.lineJson(original))).toString()))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
-        compose.onNodeWithText("1. Cement", substring = true).performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Cement checked")
+        compose.onNodeWithText("Cement").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Cement checked")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Quantity (optional)"))
         compose.onNodeWithText("Quantity (optional)").performTextReplacement("60")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Rate (optional, ₹)"))
@@ -242,8 +242,8 @@ class InvoiceLineEditorTest {
             .with("amount", "100").with("invoiceLines", JSONArray(listOf(LedgerViewModel.lineJson(original))).toString()))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
-        compose.onNodeWithText("1. Plaster", substring = true).performClick()
-        compose.onNodeWithText("Line description").performTextReplacement("Plaster checked")
+        compose.onNodeWithText("Plaster").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Plaster checked")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Quantity unit: sqft"))
         compose.onNodeWithContentDescription("Quantity unit: sqft").assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Rate unit: sq100"))

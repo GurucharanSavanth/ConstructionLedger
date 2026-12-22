@@ -56,7 +56,7 @@ internal fun unitsConvert(from: String, to: String) = unitFactor(from, to) != nu
 internal fun unitHint(quantity: String, from: String, to: String): String? {
     val factor = unitFactor(from, to)?.takeIf { from != to } ?: return null
     val value = runCatching { Money.decimal(quantity) }.getOrNull() ?: return null
-    return "${value.toPlainString()} ${unitName(from)} is ${value.multiply(factor).stripTrailingZeros().toPlainString()} ${unitName(to)}"
+    return "${value.toPlainString()} ${unitName(from)} is ${value.multiply(factor).stripTrailingZeros().toPlainString()} ${if (to == "sq100") "hundred sq ft" else unitName(to)}"
 }
 
 /** Money.calculate rounds each part and the total on their own, so the listed parts can be a paisa off the cost. */

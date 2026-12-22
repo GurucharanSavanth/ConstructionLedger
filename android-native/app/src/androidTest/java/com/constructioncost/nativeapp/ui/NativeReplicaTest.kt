@@ -148,14 +148,15 @@ class NativeReplicaTest {
         compose.onNodeWithText("Edit test bill").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit expense").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit expense").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit direct cost").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Description").performTextClearance()
-        compose.onNodeWithText("Description").performTextInput("Updated bill")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Categories and bill number", substring=true))
-        compose.onNodeWithText("Categories and bill number", substring=true).performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review changes"))
+        await("Edit bill")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What is it?"))
+        compose.onNodeWithText("What is it?").performTextClearance()
+        compose.onNodeWithText("What is it?").performTextInput("Updated bill")
         compose.onNodeWithText("Review changes").performClick()
-        compose.onNodeWithText("Recorded bill cost: ${Money.format(10000L)}. Existing payments remain separate.").assertExists()
+        // The slip says the earlier payment is not changed: ₹40 stays paid and ₹60 stays unpaid.
+        val alreadyPaid = hasText("Already paid") and hasText("Not changed") and hasText(Money.format(4000L))
+        compose.waitUntil(10_000) { compose.onAllNodes(alreadyPaid).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText("Unpaid") and hasText("Was ${Money.format(6000L)}") and hasText(Money.format(6000L))).assertExists()
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(10_000) { runBlocking { repository.expense("edit-test")?.description == "Updated bill" } }
         assertEquals(10000L,runBlocking { repository.expense("edit-test")!!.amountPaise })
@@ -194,20 +195,21 @@ class NativeReplicaTest {
         start()
         compose.onNodeWithContentDescription("Add Entry").performClick()
         compose.onNodeWithText("Bought materials").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Material / item").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Material / item").performTextInput("Replica cement invoice")
-        compose.onNodeWithText("Final amount (₹)").performTextInput("18500")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Supplier / vendor"))
-        compose.onNodeWithText("Supplier / vendor").performTextInput("Replica supplier")
-        compose.onNodeWithText("Use new supplier: Replica supplier").performClick()
-        compose.waitUntil(10_000){compose.onAllNodesWithText("Use new supplier: Replica supplier").fetchSemanticsNodes().isEmpty()}
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Payment status: Not paid yet"))
-        compose.onNodeWithContentDescription("Payment status: Not paid yet").performClick()
-        compose.onNodeWithText("Partly paid").performClick()
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Amount paid now, if partial (₹)"))
-        compose.onNodeWithText("Amount paid now, if partial (₹)").performTextInput("4000")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review and save"))
-        compose.onNodeWithText("Review and save").performClick()
+        await("How much was it?")
+        compose.onNodeWithText("How much was it?").performTextInput("18500")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Replica cement invoice")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Who from?"))
+        compose.onNodeWithText("Who from?").performTextInput("Replica supplier")
+        val addSupplier = "Add “Replica supplier” as a new supplier"
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(addSupplier))
+        compose.onNodeWithText(addSupplier).performClick()
+        compose.waitUntil(10_000){compose.onAllNodesWithText(addSupplier).fetchSemanticsNodes().isEmpty()}
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Paid already: Part"))
+        compose.onNodeWithContentDescription("Paid already: Part").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("How much was paid?"))
+        compose.onNodeWithText("How much was paid?").performTextInput("4000")
+        compose.onNodeWithText("Review").performClick()
         compose.onNodeWithText("Review entry").assertExists()
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(10_000){runBlocking{repository.expenses("default-project").first().size==1}}

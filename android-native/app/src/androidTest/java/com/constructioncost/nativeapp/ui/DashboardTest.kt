@@ -272,7 +272,9 @@ class DashboardTest {
         screenshot("home-empty")
         scrollTo("Add a bill")
         compose.onNodeWithText("Add a bill").performClick()
-        awaitText("Material / item")
+        awaitText("What did you buy?")
+        // A bill form has no bottom bar; Back returns to Today.
+        compose.onNodeWithContentDescription("Back").performClick()
         home()
         compose.onNodeWithText("Paid someone").performClick()
         awaitText("Payment description (optional)")
