@@ -14,7 +14,6 @@ import com.constructioncost.nativeapp.domain.*
 import java.time.LocalDate
 
 private val payTabs = listOf(PayTab.BILL.name to "A bill", PayTab.PLAN.name to "A plan", PayTab.ADVANCE.name to "In advance")
-private val payMethods = listOf("UPI", "Cash", "Bank transfer", "Cheque")
 
 /** Paid someone: on a bill, on a planned payment, or in advance. */
 @Composable
@@ -106,7 +105,7 @@ internal fun PaymentForm(form: PayContext) {
     fun check() {
         try {
             typedDate(draft.date)
-            require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Choose the supplier suggestion or tap Use new supplier before reviewing." }
+            require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
             require(tab != PayTab.BILL || draft.get("expense").isNotBlank()) { "Choose the bill you paid, or pick In advance." }
             require(tab != PayTab.PLAN || draft.get("instalment").isNotBlank()) { "Choose the planned payment, or pick In advance." }
             LedgerViewModel.payment(draft)
@@ -134,15 +133,15 @@ internal fun PaymentForm(form: PayContext) {
     val receiptsShown = receiptOpen || files.isNotEmpty()
     val noteShown = noteOpen || draft.get("note").isNotBlank()
 
-    PayScaffold(form, "Paid someone", figures, reviewEnabled = loaded != null, review = ::check) {
+    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check) {
         item(key = "tabs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("What is this payment for?", Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                SmallHeading("What is this payment for?", Modifier.padding(horizontal = 10.dp))
                 StackingSwitch(payTabs, tab.name, Modifier.testTag("pay-tabs")) { choose(PayTab.valueOf(it)) }
             }
         }
         if (tab == PayTab.BILL) item(key = "bill") {
-            PayCard(gap = 4) {
+            BillCard(spacing = 4) {
                 if (billId.isNotBlank()) PayPickCard(RecordKind.BILL, billTitle,
                     bill?.let { listOf(it.vendorName, shortDate(it.date)).filter(String::isNotBlank).joinToString(", ") }.orEmpty(),
                     bill?.outstandingPaise, "unpaid", true, Modifier.testTag("pay-bill")) { picker = "bill" }
@@ -156,7 +155,7 @@ internal fun PaymentForm(form: PayContext) {
             }
         }
         if (tab == PayTab.PLAN) item(key = "plan") {
-            PayCard(gap = 4) {
+            BillCard(spacing = 4) {
                 val first = listOfNotNull(plan) + plans.filter { it.id != plan?.id }.take(if (plan == null) 3 else 2)
                 first.forEach { row -> PayPlanCard(form, row, today, row.id == plan?.id) { if (row.id != plan?.id) pickPlan(row, true) } }
                 if (plans.isEmpty()) Text("No payments are planned. Plan one first, or choose In advance.", color = WebColors.muted)
@@ -172,7 +171,7 @@ internal fun PaymentForm(form: PayContext) {
             PayBillAfter("This bill, after paying", billAfter(bill.amountPaise, bill.settledPaise, bill.outstandingPaise, amount))
         }
         item(key = "details") {
-            PayCard {
+            BillCard {
                 if (tab == PayTab.BILL) PayLinkRow("Is this also a planned payment?", plan?.title ?: "No") { picker = "plan" }
                 if (tab == PayTab.PLAN) PayLinkRow("Is there a bill for this work?", if (billId.isBlank()) "None chosen" else billTitle) { picker = "bill" }
                 val named = plan?.vendorId?.takeIf { tab == PayTab.PLAN || bill?.vendorId == null }?.let { it to "From the plan" }
@@ -180,18 +179,9 @@ internal fun PaymentForm(form: PayContext) {
                 val name = form.vendorName(named?.first)
                 if (named != null && name.isNotBlank() && draft.get("vendor") == named.first && draft.get("supplierName", name) == name)
                     PayFromRecord("Paid to", name, named.second)
-                else PaySupplier(form, "Paid to")
+                else SupplierBox(form.vm, draft, form.vendors, "Paid to", form::change, false)
                 DateChips("When", draft.date, { form.change("date", it) }, today = today)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("How? Optional", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        payMethods.forEach { method ->
-                            val on = draft.get("method") == method
-                            PickChip(method, on) { form.change("method", if (on) "" else method) }
-                        }
-                    }
-                }
-                Field("Reference (optional)", draft.get("reference"), { form.change("reference", it) })
+                HowPaid(draft, form::change)
             }
         }
         if (tab == PayTab.ADVANCE) item(key = "advance") {
@@ -203,12 +193,12 @@ internal fun PaymentForm(form: PayContext) {
             }
         }
         item(key = "what") {
-            if (whatOpen) PayCard { Field("What for? (optional)", draft.get("description"), { form.change("description", it) }) }
+            if (whatOpen) BillCard { Field("What for? (optional)", draft.get("description"), { form.change("description", it) }) }
             else FilledRows(listOf(FilledDetail("What for", draft.get("description").ifBlank { "Not written" }) { whatOpen = true }))
         }
         if (receiptsShown) item(key = "receipts") { PayReceipts(form, files.toSet()) }
         // Once opened it stays, so clearing the text to retype it does not take the field away.
-        if (noteShown) item(key = "note") { PayCard { Field("Notes", draft.get("note"), { noteOpen = true; form.change("note", it) }, multiline = true) } }
+        if (noteShown) item(key = "note") { BillCard { Field("Note", draft.get("note"), { noteOpen = true; form.change("note", it) }, multiline = true) } }
         item(key = "add") {
             PayAddChips(listOfNotNull(("Receipt" to { receiptOpen = true }).takeIf { !receiptsShown },
                 ("Note" to { noteOpen = true }).takeIf { !noteShown }))
@@ -257,7 +247,7 @@ private fun PayPlanPicker(form: PayContext, rows: List<InstalmentRow>, chosen: I
 @Composable
 private fun PayReceipts(form: PayContext, selected: Set<String>) {
     val actions = form.actions
-    PayCard(gap = 10) {
+    BillCard(spacing = 10) {
         Text("Receipts and files", style = MaterialTheme.typography.titleMedium)
         OutlinedButton({ actions.importDocument(form.project) }) { Text("Choose file") }
         actions.capturePhoto?.let { capture -> OutlinedButton({ capture(form.project) }) { Text("Take photo with camera") } }

@@ -69,6 +69,9 @@ private val webTypography = Typography().let { base ->
     fun TextStyle.web(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Float = 0f) =
         copy(fontFamily = figtree, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = spacing.sp, fontFeatureSettings = "tnum")
     base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = figtree), displayMedium = base.displayMedium.copy(fontFamily = figtree),
+        displaySmall = base.displaySmall.copy(fontFamily = figtree), headlineLarge = base.headlineLarge.copy(fontFamily = figtree),
+        headlineMedium = base.headlineMedium.copy(fontFamily = figtree),
         headlineSmall = base.headlineSmall.web(31, 35, FontWeight.Bold, -0.8f),
         titleLarge = base.titleLarge.web(21, 27, FontWeight.Bold, -0.3f),
         titleMedium = base.titleMedium.web(16, 21, FontWeight.SemiBold),

@@ -176,6 +176,23 @@ class PaySlipsTest {
         assertEquals(shown.text.length, shown.offsetMapping.originalToTransformed(9))
     }
 
+    @Test fun theCursorStaysOnItsDigitThroughCommasDecimalsAndAnEmptyField() {
+        fun shown(text: String) = groupRupees.filter(AnnotatedString(text))
+        assertEquals("1,23,45,678.50", shown("12345678.50").text.text)
+        assertEquals("800.5", shown("800.5").text.text)
+        val cursor = shown("134400.75").offsetMapping
+        assertEquals(listOf(0, 1, 3, 4, 6, 7, 8, 9, 10, 11), (0..9).map(cursor::originalToTransformed))
+        assertEquals(listOf(0, 1, 1, 2, 3, 3, 4, 5, 6, 7, 8, 9), (0..11).map(cursor::transformedToOriginal))
+        val empty = shown("")
+        assertEquals("", empty.text.text)
+        assertEquals(0, empty.offsetMapping.originalToTransformed(0))
+        assertEquals(0, empty.offsetMapping.transformedToOriginal(0))
+    }
+
+    @Test fun eachAddListRowOpensAFormOfTheSameName() {
+        webEntryChoices.forEach { assertEquals(it.title, formTitle(it.kind, false)) }
+    }
+
     @Test fun durationsReadAsHoursMinutesAndSeconds() {
         assertEquals("2 h 40 min 16 s", durationWords(9_616L))
         assertEquals("1 h 0 min 5 s", durationWords(3_605L))

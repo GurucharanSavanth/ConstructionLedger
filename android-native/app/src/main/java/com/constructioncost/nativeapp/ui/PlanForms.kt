@@ -62,8 +62,6 @@ private fun classFacts(form: PayContext): List<Pair<String, String>> = payClasse
     form.classes.firstOrNull { it.id == id }?.let { item.label to form.paths.getValue(it.id) }
 }
 
-private const val SUPPLIER_CHECK = "Choose the supplier suggestion or tap Use new supplier before reviewing."
-
 /** A plan for one payment. Nothing here posts cost or cash. */
 @Composable
 internal fun PlanForm(form: PayContext) {
@@ -92,23 +90,23 @@ internal fun PlanForm(form: PayContext) {
     val figures = if (amount == null) emptyList()
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
 
-    PayScaffold(form, if (form.editing) "Edit plan" else "Plan a payment", figures, reviewEnabled = true, review = ::check) {
+    PayScaffold(form, figures, reviewEnabled = true, review = ::check) {
         item(key = "amount") {
             PayAmountField("How much will you pay?", typed, parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() },
                 warn = typed.isNotBlank() && amount == null, enabled = !form.state.saving) { form.change("amount", it) }
         }
         item(key = "details") {
-            PayCard {
+            BillCard {
                 Field("What is it for?", draft.get("description"), { form.change("description", it) })
-                PaySupplier(form, "Who will you pay? (optional)")
+                SupplierBox(form.vm, draft, form.vendors, "Who will you pay?", form::change, false)
                 PayDateField("When is it due?", draft.date, { form.change("date", it) }, hint = dueHint(draft.date, today))
             }
         }
         item(key = "remind") {
-            PayCard(gap = 12) {
+            BillCard(spacing = 12) {
                 PayRemindRow(remind) { form.change("remind", it.toString()) }
                 if (remind) {
-                    Text("How early?", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                    SmallHeading("How early?")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         leadOptions(lead).forEach { (value, label) -> PickChip(label, value == lead) { form.change("reminderDays", value) } }
                     }
@@ -122,13 +120,13 @@ internal fun PlanForm(form: PayContext) {
             }
         }
         if (commitmentShown || noteShown || payClasses.any { classShown(form, it.dimension, open) }) item(key = "extras") {
-            PayCard {
+            BillCard {
                 if (commitmentShown) Choice("Part of a contract", draft.get("commitment"),
                     form.commitments.filter { !it.archived || it.id == draft.get("commitment") }
                         .map { it.id to if (it.archived) "${it.title} · Archived" else it.title }, { form.change("commitment", it) })
                 PayClassFields(form, open)
                 // Once opened it stays, so clearing the text to retype it does not take the field away.
-                if (noteShown) Field("Notes", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
+                if (noteShown) Field("Note", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
             }
         }
         item(key = "add") {
@@ -248,7 +246,7 @@ internal fun ContractForm(form: PayContext) {
             SaveFigure(MoneyKind.PLAN, "Left", totals.leftPaise))
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", total), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
 
-    PayScaffold(form, if (editing) "Edit contract" else "Contract and instalments", figures, reviewEnabled = true, review = ::check) {
+    PayScaffold(form, figures, reviewEnabled = true, review = ::check) {
         item(key = "amount") {
             val was = draft.get("originalAmount").toLongOrNull()?.takeIf { editing }?.let { "Was ${Money.format(it)}" }
             val typed = draft.get("amount")
@@ -258,7 +256,7 @@ internal fun ContractForm(form: PayContext) {
             else PayAmountField("Agreed amount", typed, problem ?: was, problem != null, !form.state.saving) { form.change("amount", it) }
         }
         if (calculated) item(key = "calculation") {
-            PayCard(gap = 12) {
+            BillCard(spacing = 12) {
                 Text("Quantity and rate", style = MaterialTheme.typography.titleMedium)
                 Field("Contract quantity", draft.get("quantity"), { form.change("quantity", it) }, numeric = true)
                 Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true)
@@ -273,13 +271,13 @@ internal fun ContractForm(form: PayContext) {
             }
         }
         item(key = "details") {
-            PayCard {
+            BillCard {
                 Field("What was agreed?", draft.get("description"), { form.change("description", it) })
                 if (locked) Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("With whom?", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(form.vendorName(draft.get("vendor")).ifBlank { "No supplier" }, style = MaterialTheme.typography.titleMedium)
                     Text("Cannot be changed after a payment.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                } else PaySupplier(form, "With whom?")
+                } else SupplierBox(form.vm, draft, form.vendors, "With whom?", form::change, false)
                 if (editing) PayDateField("Contract date", draft.date, { form.change("date", it) })
                 else {
                     val first: @Composable (Modifier) -> Unit = { modifier -> PayDateField("First due", draft.date, { shape("date", it) }, modifier, text = shortDate(draft.date)) }
@@ -291,7 +289,7 @@ internal fun ContractForm(form: PayContext) {
             }
         }
         item(key = "schedule") {
-            PayCard(gap = 10) {
+            BillCard(spacing = 10) {
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
                     Text("Instalments", Modifier.padding(end = 10.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (!editing) OutlinedButton({ form.change("schedules", "") }) { Text("Split equally") }
@@ -328,16 +326,16 @@ internal fun ContractForm(form: PayContext) {
             }
         }
         if (!editing) item(key = "remind") {
-            PayCard(gap = 8) {
+            BillCard(spacing = 8) {
                 PayRemindRow(remind) { form.change("remind", it.toString()) }
                 if (remind) Text("From 3 days before each instalment until it is paid. Reminders must also be on in Settings.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
         if (noteShown || payClasses.any { classShown(form, it.dimension, open) }) item(key = "extras") {
-            PayCard {
+            BillCard {
                 PayClassFields(form, open)
-                if (noteShown) Field("Notes", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
+                if (noteShown) Field("Note", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
             }
         }
         item(key = "add") {

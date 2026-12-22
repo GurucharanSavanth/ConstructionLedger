@@ -212,7 +212,7 @@ class WidgetStageTest {
             repository.instalments(project).first().single()
         }
         compose.runOnUiThread { model.preparePayment(instalment = plan) }
-        compose.setContent { WebTheme { EntryScreen(model, actions, {}, {}) } }
+        compose.setContent { WebTheme { EntryScreen(model, actions, {}) } }
         // The payment form keeps its Review button at the foot, outside the list.
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Review") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Review").performClick()

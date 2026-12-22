@@ -9,8 +9,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
@@ -77,16 +75,13 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("apply-advance"), verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
                 item(key = "heading") {
-                    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Use an advance on a bill", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold)
-                        Text("You already paid this money. No new cash leaves.", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
-                    }
+                    Text("You already paid this money. No new cash leaves.", Modifier.padding(horizontal = 10.dp), color = WebColors.muted,
+                        style = MaterialTheme.typography.bodyLarge)
                 }
                 item(key = "source") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("From this payment", Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
-                        PayCard(gap = 4) {
+                        SmallHeading("From this payment", Modifier.padding(horizontal = 10.dp))
+                        BillCard(spacing = 4) {
                             if (advances.isEmpty()) Text("No payment has money left to apply. Record a payment in advance first.", color = WebColors.muted)
                             val shown = if (selected != null) listOf(selected) else advances.take(3)
                             shown.filter { available(it.id) > 0 }.forEach { row ->
@@ -100,12 +95,12 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
                 item(key = "bill") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Column(Modifier.padding(horizontal = 10.dp)) {
-                            Text("To an unpaid bill", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                            SmallHeading("To an unpaid bill")
                             val name = if (selected != null) selected.vendorName else advances.firstOrNull { it.vendorId == owner }?.vendorName.orEmpty()
                             if (owner != null && name.isNotBlank()) Text("From $name, or with no supplier", color = WebColors.muted,
                                 style = MaterialTheme.typography.bodyMedium)
                         }
-                        PayCard(gap = 4) {
+                        BillCard(spacing = 4) {
                             val unpaid = loaded.orEmpty().filter { it.outstandingPaise > 0 && (owner == null || it.vendorId == null || it.vendorId == owner) }
                             val shown = if (target.isNotBlank()) listOfNotNull(bill) else unpaid.take(3)
                             if (loaded == null) Text("Loading unpaid bills")
@@ -126,16 +121,11 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
                 if (bill != null && value != null && !overBill) item(key = "after") {
                     PayBillAfter("This bill, after applying", billAfter(bill.amountPaise, bill.settledPaise, bill.outstandingPaise, value))
                 }
-                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { PayCard { SaveColumns(figures) } }
+                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
             }
-            SaveBar {
-                state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                if (!figuresInList && figures.isNotEmpty()) SaveColumns(figures)
-                Button(::apply, Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("apply"), enabled = !state.saving && loaded != null) {
-                    Text(if (state.saving) "Saving…" else value?.let { "Apply ${Money.format(it)} to this bill" } ?: "Apply to this bill",
-                        style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            ReviewBar(if (figuresInList) emptyList() else figures,
+                if (state.saving) "Saving…" else value?.let { "Apply ${Money.format(it)} to this bill" } ?: "Apply to this bill",
+                !state.saving && loaded != null, ::apply, state.actionError, button = Modifier.testTag("apply"))
         }
     }
 

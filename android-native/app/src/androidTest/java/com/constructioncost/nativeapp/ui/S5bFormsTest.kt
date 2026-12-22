@@ -58,7 +58,7 @@ class S5bFormsTest {
         compose.waitUntil(10_000) { vm.state.value.draft.kind == kind }
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
-                MaterialTheme { if (onScreen) EntryScreen(vm, actions, { saved++ }, {}) }
+                MaterialTheme { if (onScreen) EntryScreen(vm, actions, { saved++ }) }
             }
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
@@ -146,9 +146,9 @@ class S5bFormsTest {
         compose.onNodeWithText("Agreed amount").performTextInput("3000")
         show(hasText("Adds up to the agreed ${Money.format(300_000)}"))
         compose.runOnUiThread { vm.field("note", "Old note") }
-        show(hasText("Notes"))
-        compose.onNodeWithText("Notes").performTextReplacement("")
-        compose.onNodeWithText("Notes").assertExists()
+        show(hasText("Note"))
+        compose.onNodeWithText("Note").performTextReplacement("")
+        compose.onNodeWithText("Note").assertExists()
         show(hasText("Instalment 2 amount (₹)") or hasContentDescription("Instalment 2 amount (₹)"))
         compose.onNodeWithContentDescription("Instalment 2 amount (₹)").performTextReplacement("900")
         compose.waitUntil(10_000) { vm.state.value.draft.get("schedules").isNotBlank() }

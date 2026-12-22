@@ -53,7 +53,7 @@ class BillEntryS5aTest {
 
     private fun form(vararg fields: Pair<String, String>): LedgerViewModel {
         val model = model(*fields)
-        compose.setContent { WebTheme { EntryScreen(model, actions, {}, {}) } }
+        compose.setContent { WebTheme { EntryScreen(model, actions, {}) } }
         await(hasScrollToNodeAction())
         return model
     }
@@ -106,7 +106,7 @@ class BillEntryS5aTest {
         compose.onNodeWithText("Paid someone").performClick()
         await(hasText("Discard it and start Paid someone"))
         compose.onNodeWithText("Discard it and start Paid someone").performClick()
-        await(hasText("Payment description (optional)"))
+        await(hasText("What is this payment for?"))
         assertEquals(0, runBlocking { ledger.expenses("default-project", ExpenseFilter()).first().size })
     }
 

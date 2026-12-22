@@ -47,7 +47,7 @@ internal fun WorkLogForm(form: PayContext) {
         } catch (error: Exception) { form.vm.showError(error.message ?: "Check the amount and date.") }
     }
 
-    PayScaffold(form, if (form.editing) "Edit work log" else "Work log", listOf(SaveFigure(MoneyKind.PLAN, "No cost, no cash")),
+    PayScaffold(form, listOf(SaveFigure(MoneyKind.PLAN, "No cost, no cash")),
         reviewEnabled = true, review = ::check) {
         item(key = "timer") {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -77,7 +77,7 @@ internal fun WorkLogForm(form: PayContext) {
             }
         }
         item(key = "details") {
-            PayCard {
+            BillCard {
                 Field("What was done?", draft.get("description"), { form.change("description", it) })
                 DateChips("When", draft.date, { form.change("date", it) })
                 Field("Notes", draft.get("note"), { form.change("note", it) }, multiline = true)

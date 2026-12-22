@@ -7,16 +7,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -25,13 +21,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.CancellationException
@@ -179,32 +172,9 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item(key = "head") {
-                    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(words.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        if (!editing && state.recoveryState != LedgerRecoveryState.PREFERENCES_UNAVAILABLE)
-                            Text("Kept on this phone as you type", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (editing) item(key = "edit-note") {
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = WebColors.blueSoft) {
-                        Text("The saved bill stays as it is until you save.", Modifier.padding(horizontal = 18.dp, vertical = 13.dp),
-                            style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-                if (draft.projectId != state.projectId) item(key = "project") {
-                    BillCard(spacing = 8) {
-                        if (projects.any { it.id == draft.projectId }) {
-                            ErrorText("This retained draft belongs to a different project. Saving keeps it in its original project.")
-                            TextButton({ vm.selectProject(draft.projectId) }) { Text("Switch to draft project") }
-                        } else {
-                            ErrorText("This draft's original project is no longer available. Choose a project and explicitly move or discard the draft before saving.")
-                            Button({ vm.reassignDraftToCurrentProject() }, enabled = state.projectId.isNotBlank()) { Text("Move draft to current project") }
-                        }
-                    }
-                }
+                draftNotices(vm, state, projects, "The saved bill stays as it is until you save.")
                 item(key = "amount") {
-                    if (view == "DIRECT_AMOUNT") TypedAmount(words.amount, draft.get("amount"), { change("amount", it) }, !state.saving, amountError)
+                    if (view == "DIRECT_AMOUNT") PayAmountField(words.amount, draft.get("amount"), amountError, amountError != null, !state.saving) { change("amount", it) }
                     else WorkedAmount(if (view == "CALCULATED") "Cost, worked out below"
                         else if (lineCount == 0) (if (cost == null) "Cost, from lines" else "Cost so far, as typed") else "Cost, from $lineCount " + if (lineCount == 1) "line" else "lines", cost, amountError)
                 }
@@ -246,26 +216,15 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     BillCard(spacing = 18) {
                         Field(words.what, draft.get("description"), { change("description", it) }, enabled = !state.saving,
                             error = errorFor(BillPart.DESCRIPTION))
-                        BillSupplier(vm, draft, vendors, words.who, change, errorFor(BillPart.SUPPLIER) != null)
+                        SupplierBox(vm, draft, vendors, words.who, change, errorFor(BillPart.SUPPLIER) != null)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             DateChips("When", draft.date, { change("date", it) })
                             errorFor(BillPart.DATE)?.let { ErrorText(it) }
                         }
                         if (!editing) PaidAlready(draft, change, cost, errorFor(BillPart.PAID))
-                        val method = draft.get("method")
                         // Also shown when already filled in, so nothing that will be saved is hidden.
-                        if (!editing && draft.get("paidStatus") in listOf("Full", "Partial") || method.isNotBlank() || draft.get("reference").isNotBlank()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                SmallHeading("How? Optional")
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    val methods = listOf("UPI", "Cash", "Bank transfer", "Cheque")
-                                    (methods + listOfNotNull(method.takeIf { it.isNotBlank() && it !in methods })).forEach { option ->
-                                        PickChip(option, option == method) { change("method", if (option == method) "" else option) }
-                                    }
-                                }
-                            }
-                            BillInput(draft.get("reference"), { change("reference", it) }, label = "Reference", placeholder = "Optional")
-                        }
+                        if (!editing && draft.get("paidStatus") in listOf("Full", "Partial") || draft.get("method").isNotBlank() || draft.get("reference").isNotBlank())
+                            HowPaid(draft, change)
                     }
                 }
                 if (editing && row != null) item(key = "payments") {
@@ -341,17 +300,10 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     QuietDanger(if (editing) "Discard changes" else "Discard entry", enabled = !state.saving) { discard = true }
                 }
             }
-            SaveBar {
-                problem?.let { ErrorText(it.short) }
-                if (!compact) {
-                    if (cost != null) SplitBar(money.paidPaise ?: 0L, cost, height = 8.dp)
-                    SaveColumns(figures)
-                }
-                Button(::startReview, Modifier.fillMaxWidth(), enabled = !state.saving && !staleProject && !reviewing) {
-                    Text(if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
-                        fontSize = 17.sp, textAlign = TextAlign.Center)
-                }
-            }
+            ReviewBar(if (compact) emptyList() else figures,
+                if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
+                !state.saving && !staleProject && !reviewing, ::startReview, problem?.short,
+                split = if (compact || cost == null) null else (money.paidPaise ?: 0L) to cost)
         }
     }
 
@@ -364,7 +316,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
             choose = { change(dimension, it); change("classesChanged", "true") })
     }
     if (switchTo.isNotEmpty()) SwitchAmount(draft, switchTo, { applyMode(switchTo); switchTo = "" }, { switchTo = "" })
-    if (discard) Confirm("Discard draft?", "This removes unsaved inputs. Saved ledger records remain available in Activity.", { vm.resetDraft() }, { discard = false })
+    if (discard) DiscardConfirm(editing, { vm.resetDraft() }, { discard = false })
     if (review) {
         val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
         val facts = listOfNotNull(
@@ -384,31 +336,6 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         BillSlip(draft, money, row, duplicates, facts, paths, state.saving, state.actionError,
             save = { vm.saveDraft { review = false; saved() } }, back = { review = false })
     }
-}
-
-/** The cost as typed: the biggest thing on the form. */
-@Composable
-private fun TypedAmount(label: String, value: String, change: (String) -> Unit, enabled: Boolean, error: String?) {
-    // Already large, so it grows less than body text and a long figure stays on the screen.
-    val size = (46f / (LocalDensity.current.fontScale / 1.3f).coerceAtLeast(1f)).sp
-    val style = MaterialTheme.typography.headlineSmall.copy(fontSize = size, lineHeight = size * 1.25f, color = WebColors.ink)
-    BasicTextField(value, change, Modifier.fillMaxWidth().then(if (error == null) Modifier else Modifier.semantics { error(error) }),
-        enabled = enabled, singleLine = true, textStyle = style, cursorBrush = SolidColor(WebColors.blue), visualTransformation = indianGrouping,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
-        decorationBox = { input ->
-            Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, color = WebColors.muted, style = MaterialTheme.typography.titleMedium)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("₹", style = style)
-                    Box(Modifier.weight(1f)) {
-                        if (value.isEmpty()) Text("0", style = style, color = WebColors.muted)
-                        input()
-                    }
-                }
-                HorizontalDivider(thickness = 2.dp, color = if (error == null) WebColors.blue else WebColors.alertText)
-                if (error != null) ErrorText(error)
-            }
-        })
 }
 
 /** A cost the app works out, drawn without a field so it does not look like one. */
@@ -469,7 +396,7 @@ private fun QuantityRate(draft: EntryDraft, change: (String, String) -> Unit, wa
 
 /** The supplier by name: saved ones are offered, and a new one can be added. Same draft fields as before. */
 @Composable
-private fun BillSupplier(vm: LedgerViewModel, draft: EntryDraft, vendors: List<VendorInfo>, label: String,
+internal fun SupplierBox(vm: LedgerViewModel, draft: EntryDraft, vendors: List<VendorInfo>, label: String,
     change: (String, String) -> Unit, failed: Boolean) {
     val chosen = vendors.firstOrNull { it.id == draft.get("vendor") }
     val name = draft.get("supplierName", chosen?.name.orEmpty())
@@ -534,7 +461,7 @@ private fun PaidAlready(draft: EntryDraft, change: (String, String) -> Unit, cos
 }
 
 @Composable
-private fun ChipGroup(title: String, chips: @Composable FlowRowScope.() -> Unit) {
+internal fun ChipGroup(title: String, chips: @Composable FlowRowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SmallHeading(title)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = chips)

@@ -242,17 +242,22 @@ class SuppliersUiTest {
         scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
         compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
         await(hasSetTextAction() and hasText(Money.input(5_000_000)))
+        // The form has no project bar: leave it and the statement, then change project.
+        compose.onNodeWithContentDescription("Back").performClick()
+        await(edit)
+        compose.onNodeWithContentDescription("Back").performClick()
+        await(hasTestTag("suppliers"))
         compose.onNodeWithContentDescription("Select project. Current project:", substring = true).performClick()
-        await(hasText("Search projects"))
-        scrollTo(hasText("Second site"))
+        await(hasText("Second site"))
         compose.onNodeWithText("Second site").performClick()
         await(hasContentDescription("Current project: Second site", substring = true))
-        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        await(hasText("What happened?"))
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Use an advance on a bill"))
+        compose.onNodeWithText("Use an advance on a bill").performClick()
         // Second site's own unnamed advance is offered, and no amount comes over from the first project.
-        await(hasContentDescription("Payment with available advance: None"))
+        await(hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-17")}"))
         compose.onAllNodes(hasSetTextAction() and hasText(Money.input(5_000_000))).assertCountEquals(0)
-        compose.onNodeWithContentDescription("Payment with available advance: None").performClick()
-        await(hasText("2026-12-17", substring = true) and hasAnyAncestor(isDialog()))
     }
 
     @Test fun moneyWithNoSupplierHasItsOwnStatement() {

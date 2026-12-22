@@ -273,15 +273,20 @@ class DashboardTest {
         scrollTo("Add a bill")
         compose.onNodeWithText("Add a bill").performClick()
         awaitText("What did you buy?")
-        // A bill form has no bottom bar; Back returns to Today.
-        compose.onNodeWithContentDescription("Back").performClick()
-        home()
+        // A form has no bottom bar and no project bar; Back returns to Today.
+        fun back() {
+            compose.onAllNodesWithTag("nav").assertCountEquals(0)
+            compose.onNode(hasContentDescription("Select project", substring = true)).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        }
+        back()
         compose.onNodeWithText("Paid someone").performClick()
         awaitText("What is this payment for?")
-        home()
+        back()
         compose.onNodeWithText("Plan a payment").performClick()
         awaitText("When is it due?")
-        home()
+        back()
         compose.onNodeWithText("Start with your first bill").assertIsDisplayed()
         assertEquals(0, runBlocking { repository.summary(project).first().billCount })
     }
@@ -310,6 +315,7 @@ class DashboardTest {
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("How much did you pay?") and hasText("75,000.00")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("Opening the form must not record money", 61_190_000L, runBlocking { repository.summary(project).first().paidPaise })
         screenshot("payment-form")
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Add Entry").performClick()
         awaitText("What happened?")
         screenshot("add")

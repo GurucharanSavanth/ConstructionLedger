@@ -1,9 +1,5 @@
 package com.constructioncost.nativeapp.ui
 
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.OffsetMapping
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import com.constructioncost.nativeapp.domain.*
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -39,20 +35,6 @@ internal fun natureLabel(key: String) = when (key) {
     "Utility / Connection" -> "Utility or connection"
     "Fee / Approval" -> "Fee or approval"
     else -> key
-}
-
-/** Draws a typed 134400 as 1,34,400. Only the picture changes: the draft keeps the text exactly as typed. */
-internal val indianGrouping = VisualTransformation { typed ->
-    val text = typed.text
-    val whole = text.substringBefore('.').length
-    // Where the commas go: before the last three digits, then before every two. Anything but plain digits is left alone.
-    val commas = if (!text.matches(Regex("\\d+(\\.\\d*)?"))) emptyList()
-        else (1 until whole).filter { val left = whole - it; left >= 3 && left % 2 == 1 }
-    TransformedText(AnnotatedString(buildString { text.forEachIndexed { index, digit -> if (index in commas) append(','); append(digit) } }),
-        object : OffsetMapping {
-            override fun originalToTransformed(offset: Int) = offset + commas.count { it < offset }
-            override fun transformedToOriginal(offset: Int) = offset - commas.indices.count { commas[it] + it < offset }
-        })
 }
 
 internal val billUnits = listOf("unit", "sqft", "sq100", "kg", "tonne")

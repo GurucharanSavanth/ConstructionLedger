@@ -1,7 +1,7 @@
 package com.constructioncost.nativeapp.ui
 
+import android.app.Activity
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.rotate
@@ -24,6 +23,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
@@ -138,11 +139,18 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(state.message) { state.message?.let { haptics.performHapticFeedback(HapticFeedbackType.Confirm); snackbar.showSnackbar(it); vm.dismissMessage() } }
     LaunchedEffect(state.actionError) { if (state.actionError != null) haptics.performHapticFeedback(HapticFeedbackType.Reject) }
+    // The app's ground is pale whatever the phone or the host window says, so the system's icons are dark on it.
+    val view = LocalView.current
+    (view.context as? Activity)?.window?.let { window -> SideEffect {
+        WindowCompat.getInsetsController(window, view).run { isAppearanceLightStatusBars = true; isAppearanceLightNavigationBars = true }
+    } }
     WebTheme {
         BoxWithConstraints(Modifier.fillMaxSize().background(WebColors.background)) {
             val wide = maxWidth >= 760.dp
             // A statement draws its own header and has no tab bar.
             val statement = page == STATEMENT && state.ready && !state.recoveryRequired
+            // An open form is one screen on its own: back and its title above it, no project bar and no tabs.
+            val form = page in listOf("entry-form", ALLOCATE) && state.ready && !state.recoveryRequired && state.hasActiveProject
             val railWidth = if(maxWidth<1100.dp) 190.dp else 222.dp
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, shape=RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)) {
@@ -165,7 +173,10 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
-                                    if(route in listOf("entry-form",ALLOCATE,"payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
+                                    if(form || route in listOf("payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
+                                    if (form) Text(if (page == ALLOCATE) formTitle("Allocate advance", false) else formTitle(state.draft.kind, state.draft.get("revision").isNotBlank()),
+                                        Modifier.weight(1f).padding(start = 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                                    else {
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
                                     Box(Modifier.weight(1f)) {
                                         TextButton({ if (state.ready && !state.recoveryRequired) projectSheet = true }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
@@ -176,11 +187,12 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     }
                                     WebHeaderButton("search","Search everything") { navigate("search") }
                                     WebHeaderButton("menu","Project settings") { navigate("settings") }
+                                    }
                                 }
                             }
                         }
                     },
-                    bottomBar={ if(!wide && !statement && !(route=="entry-form" && state.draft.kind !in otherEntryKinds)) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
+                    bottomBar={ if(!wide && !statement && !form) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
                         Row(Modifier.fillMaxWidth().testTag("nav").windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                             webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
                             // Adding is the app's main action, so it is a button of its own rather than a fifth equal tab.
@@ -212,7 +224,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                             entry.arguments?.getString("amount")?.toLongOrNull().takeIf { carried })
                                     } }
                                 }
-                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions,{ activity() },{ navigate("allocate") }) } }
+                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions) { activity() } } }
                                 composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }
                                 composable("explore") { Ledger(root = false) }

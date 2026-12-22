@@ -63,7 +63,7 @@ class WorkLogLifecycleTest {
         compose.runOnUiThread { vm.editNote(original) {} }
         val restoration = StateRestorationTester(compose)
         var successfulSaves = 0
-        restoration.setContent { MaterialTheme { EntryScreen(vm, actions, { successfulSaves++ }, {}) } }
+        restoration.setContent { MaterialTheme { EntryScreen(vm, actions, { successfulSaves++ }) } }
         showWhatWasDone()
         compose.onNodeWithText("What was done?").performTextReplacement("Retained site edit")
         val retained = vm.state.value.draft

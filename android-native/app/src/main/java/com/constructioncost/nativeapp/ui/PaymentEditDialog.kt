@@ -93,11 +93,11 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                         val allocationWords = if (followsAmount) null
                             else if (original.allocations.isEmpty()) "Not on a bill, so it stays an advance."
                             else "Existing allocations stay at ${Money.format(allocated)}. Any remaining amount is an advance."
-                        PayCard {
+                        BillCard {
                             PayAmountField("What it should be", amount, if (over) "$overWords $limitWords." else limitWords ?: allocationWords,
                                 over, !state.saving, inset = 0.dp) { amount = it }
                         }
-                        PayCard {
+                        BillCard {
                             Field("Why are you correcting it?", reason, { reason = it }, enabled = !state.saving)
                             DateChips("When", date, { date = it })
                             if (loadedVendors == null) Text("Loading suppliers")
@@ -108,7 +108,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                         Text("The old payment is reversed on its own date. Both stay in history, and linked receipts stay linked." +
                             if (original.instalmentId != null) " So does the planned payment." else "",
                             Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                        if (noteOpen || note.isNotBlank()) PayCard { Field("Notes", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
+                        if (noteOpen || note.isNotBlank()) BillCard { Field("Notes", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
                         else PayAddChips(listOf("Note" to { noteOpen = true }))
                         TextButton(dismiss, Modifier.heightIn(min = 48.dp), enabled = !state.saving,
                             colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {

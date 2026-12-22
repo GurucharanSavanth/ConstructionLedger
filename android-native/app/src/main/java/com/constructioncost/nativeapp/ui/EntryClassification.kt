@@ -27,24 +27,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 
 @Composable
-internal fun SupplierField(vm:LedgerViewModel,draft:EntryDraft,vendors:List<VendorInfo>,change:(String,String)->Unit) {
-    val selected=vendors.firstOrNull { it.id==draft.get("vendor") }
-    val name=draft.get("supplierName",selected?.name.orEmpty())
-    Column(verticalArrangement=Arrangement.spacedBy(7.dp)) {
-        Field(if(draft.kind=="Payment") "Paid to / recipient" else "Supplier / vendor",name,{ value ->
-            change("supplierName", value)
-            change("vendor",vendors.firstOrNull { it.name.equals(value.trim(),true) }?.id.orEmpty())
-        })
-        if(name.isNotBlank() && selected==null) {
-            vendors.filter { it.name.contains(name.trim(),true) }.take(5).forEach { vendor ->
-                TextButton({ change("vendor", vendor.id); change("supplierName", vendor.name) }) { Text(vendor.name) }
-            }
-            OutlinedButton({ vm.useSupplier(name) }) { Text("Use new supplier: ${name.trim()}") }
-        }
-    }
-}
-
-@Composable
 internal fun ClassificationChoice(
     vm: LedgerViewModel,
     projectId: String,
@@ -245,15 +227,4 @@ internal fun kindLabel(kind: String) = when (kind) {
 
 private fun childKind(kind: String?) = when (kind) {
     "COST_HEAD" -> "COST_SUBHEAD"; "COST_SUBHEAD" -> "COST_DETAIL"; "STAGE" -> "SUBSTAGE"; "SUBSTAGE" -> "MATERIAL"; else -> null
-}
-
-@Composable
-internal fun CostClassificationFields(vm: LedgerViewModel, projectId: String, draft: EntryDraft, classes: List<ClassificationInfo>, change: (String, String) -> Unit) {
-    val paths = remember(classes) { classificationPaths(classes) }
-    val options = classes.filter { kindDimension(it.kind) == "COST" && (!it.archived || it.id == draft.get("COST")) }.map { it.id to paths.getValue(it.id) }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ClassificationChoice(vm, projectId, "Cost category", draft.get("COST"), options, classes, "COST_HEAD",
-            choose = { change("COST", it); change("classesChanged", "true") })
-        Choice("Cost nature", draft.get("nature"), costNatureOptions, { change("nature", it) }, allowNone = false)
-    }
 }

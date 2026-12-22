@@ -2,17 +2,13 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,7 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -39,10 +35,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 
@@ -89,11 +82,11 @@ internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -
 }
 
 /**
- * Heading, the form itself, and a foot that says what will be saved above the one button that reviews it.
+ * The form itself and a foot that says what will be saved above the one button that reviews it.
  * On a short or very large-text screen the figures move into the list, so the button never crowds the form out.
  */
 @Composable
-internal fun PayScaffold(form: PayContext, title: String, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
+internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
     content: LazyListScope.() -> Unit) {
     var discard by remember { mutableStateOf(false) }
     val large = largeText()
@@ -104,58 +97,17 @@ internal fun PayScaffold(form: PayContext, title: String, figures: List<SaveFigu
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("pay-form"), verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
-                item(key = "heading") {
-                    Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        if (!form.editing && form.state.recoveryState != LedgerRecoveryState.PREFERENCES_UNAVAILABLE)
-                            Text("Kept on this phone as you type", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                if (draft.projectId != form.state.projectId) item(key = "project") {
-                    PayNotice(WebColors.alert) {
-                        if (form.projects.any { it.id == draft.projectId }) {
-                            Text("This retained draft belongs to a different project. Saving keeps it in its original project.", color = WebColors.alertInk)
-                            TextButton({ form.vm.selectProject(draft.projectId) }) { Text("Switch to draft project") }
-                        } else {
-                            Text("This draft's original project is no longer available. Choose a project and explicitly move or discard the draft before saving.", color = WebColors.alertInk)
-                            Button({ form.vm.reassignDraftToCurrentProject() }, enabled = form.state.projectId.isNotBlank()) { Text("Move draft to current project") }
-                        }
-                    }
-                }
-                if (form.editing) item(key = "editing") {
-                    PayNotice(WebColors.blueSoft) {
-                        Text("The saved ${when (draft.kind) { "Plan" -> "plan"; "Contract" -> "contract"; else -> "entry" }} stays as it is until you save.",
-                            style = MaterialTheme.typography.titleSmall)
-                    }
-                }
+                draftNotices(form.vm, form.state, form.projects,
+                    "The saved ${when (draft.kind) { "Plan" -> "plan"; "Contract" -> "contract"; else -> "entry" }} stays as it is until you save.")
                 content()
-                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { PayCard { SaveColumns(figures) } }
-                item(key = "discard") {
-                    TextButton({ discard = true }, Modifier.heightIn(min = 48.dp), enabled = !saving,
-                        colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {
-                        Text(if (form.editing) "Discard changes" else "Discard entry", style = MaterialTheme.typography.titleMedium)
-                    }
-                }
+                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
+                item(key = "discard") { QuietDanger(if (form.editing) "Discard changes" else "Discard entry", enabled = !saving) { discard = true } }
             }
-            SaveBar {
-                form.state.actionError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                if (!figuresInList && figures.isNotEmpty()) SaveColumns(figures)
-                Button(review, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = reviewEnabled && !saving && !form.stale) {
-                    Text(if (saving) "Saving…" else if (form.editing) "Review changes" else "Review", style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            ReviewBar(if (figuresInList) emptyList() else figures, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
+                reviewEnabled && !saving && !form.stale, review, form.state.actionError)
         }
     }
-    if (discard) Confirm(if (form.editing) "Discard changes?" else "Discard entry?",
-        "This removes unsaved inputs. Saved records stay in your Ledger.", { form.vm.resetDraft() }, { discard = false })
-}
-
-/** A white sheet that groups related questions. */
-@Composable
-internal fun PayCard(modifier: Modifier = Modifier, gap: Int = 16, color: Color = Color.White, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = color) {
-        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(gap.dp), content = content)
-    }
+    if (discard) DiscardConfirm(form.editing, { form.vm.resetDraft() }, { discard = false })
 }
 
 @Composable
@@ -186,7 +138,10 @@ internal fun PayAmountField(label: String, value: String, hint: String?, warn: B
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("₹", style = base.copy(fontSize = size))
                     Spacer(Modifier.width(4.dp))
-                    Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { input() }
+                    Box(Modifier.weight(1f).heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                        if (change != null && value.isEmpty()) Text("0", style = base.copy(fontSize = size), color = WebColors.muted)
+                        input()
+                    }
                 }
                 if (change != null) HorizontalDivider(thickness = 2.dp, color = line)
                 if (hint != null) Text(hint, Modifier.padding(top = 4.dp), color = if (warn) WebColors.alertText else WebColors.muted,
@@ -194,7 +149,7 @@ internal fun PayAmountField(label: String, value: String, hint: String?, warn: B
             }
         }
         if (change == null) Box(Modifier.semantics(mergeDescendants = true) {}) { words { Text(groupedAmount(value), style = base.copy(fontSize = size)) } }
-        else BasicTextField(value, change, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true, textStyle = base.copy(fontSize = size),
+        else BasicTextField(value, change, Modifier.fillMaxWidth().then(if (!warn || hint == null) Modifier else Modifier.semantics { error(hint) }), enabled = enabled, singleLine = true, textStyle = base.copy(fontSize = size),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next), visualTransformation = groupRupees,
             cursorBrush = SolidColor(WebColors.blue), decorationBox = { input -> words(input) })
     }
@@ -244,29 +199,6 @@ internal fun PayLinkRow(question: String, answer: String, click: () -> Unit) {
                 Text(answer, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
             WebIcon("chevron", Modifier.size(20.dp), WebColors.muted)
-        }
-    }
-}
-
-/**
- * Who the money goes to, under [label]. The same draft fields and "Use new supplier" step as [SupplierField]; a saved
- * supplier is marked as one.
- */
-@Composable
-internal fun PaySupplier(form: PayContext, label: String) {
-    val draft = form.draft
-    val selected = form.vendors.firstOrNull { it.id == draft.get("vendor") }
-    val name = draft.get("supplierName", selected?.name.orEmpty())
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Field(label, name, { value ->
-            form.change("supplierName", value)
-            form.change("vendor", form.vendors.firstOrNull { it.name.equals(value.trim(), true) }?.id.orEmpty())
-        }, trailing = { if (selected != null && name.isNotBlank()) PayMarked("Saved") })
-        if (name.isNotBlank() && selected == null) {
-            form.vendors.filter { it.name.contains(name.trim(), true) }.take(5).forEach { vendor ->
-                TextButton({ form.change("vendor", vendor.id); form.change("supplierName", vendor.name) }, Modifier.heightIn(min = 48.dp)) { Text(vendor.name) }
-            }
-            OutlinedButton({ form.vm.useSupplier(name) }) { Text("Use new supplier: ${name.trim()}") }
         }
     }
 }
@@ -332,7 +264,7 @@ internal fun PayRemindRow(on: Boolean, change: (Boolean) -> Unit) {
 /** What the chosen bill will look like once this is saved. */
 @Composable
 internal fun PayBillAfter(title: String, after: BillAfter) {
-    PayCard(gap = 11) {
+    BillCard(spacing = 11) {
         Text(title, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
         SplitBar(after.settledPaise, after.totalPaise, height = 14.dp)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -348,12 +280,7 @@ internal fun PayBillAfter(title: String, after: BillAfter) {
 @Composable
 internal fun PayAddChips(chips: List<Pair<String, () -> Unit>>) {
     if (chips.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Add only if you need it", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            chips.forEach { (label, open) -> AddChip(label, onClick = open) }
-        }
-    }
+    ChipGroup("Add only if you need it") { chips.forEach { (label, open) -> AddChip(label, onClick = open) } }
 }
 
 /** A dialog that lists records to choose from. */
@@ -394,54 +321,20 @@ internal fun PayBillPicker(vm: LedgerViewModel, project: String, chosen: Expense
     }
 }
 
-/** The review step: what saving will record, on a torn slip over a dark ground, with the two ways on below it. */
+/** The review step of a money or site entry, on the slip every form shares. */
 @Composable
 internal fun PaySlipDialog(slip: PaySlip, saving: Boolean, error: String?, back: () -> Unit, save: () -> Unit) {
-    val density = LocalDensity.current
-    Dialog(onDismissRequest = { if (!saving) back() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        // A dialog is its own window: carry the text size across to it.
-        CompositionLocalProvider(LocalDensity provides density) {
-            val large = largeText()
-            Column(Modifier.fillMaxSize().background(WebColors.ink).safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        TornSlip(Modifier.testTag("slip")) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(slip.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                RecordMark(slip.mark, size = 42.dp)
-                            }
-                            Text(slip.big, Modifier.padding(top = 6.dp), fontSize = slip.bigSize.sp, lineHeight = (slip.bigSize * 1.15f).sp,
-                                fontWeight = FontWeight.Bold)
-                            if (slip.sub.isNotBlank()) Text(slip.sub, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
-                            if (slip.rows.isNotEmpty()) {
-                                HorizontalDivider(Modifier.padding(top = 16.dp), thickness = 2.dp, color = WebColors.ink)
-                                slip.rows.forEach { SlipRow(it.kind, it.title, it.note, it.paise) }
-                            }
-                            if (slip.note.isNotBlank()) Text(slip.note, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleSmall)
-                            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                                slip.facts.forEach { (label, value) ->
-                                    if (large) Column(Modifier.semantics(mergeDescendants = true) {}) {
-                                        Text(label, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                                        Text(value, style = MaterialTheme.typography.titleSmall)
-                                    } else Row(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Text(label, Modifier.width(104.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                                        Text(value, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                if (error != null) PayNotice(WebColors.alert) { Text(error, color = WebColors.alertInk) }
-                Button(save, Modifier.fillMaxWidth().heightIn(min = 56.dp), enabled = !saving, shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = WebColors.mint, contentColor = WebColors.ink)) {
-                    Text(if (saving) "Saving…" else slip.save, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-                TextButton(back, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = !saving,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Back to edit", style = MaterialTheme.typography.titleMedium) }
-            }
+    SlipDialog(slip.title, slip.mark, saving, slip.save, error, back, save) {
+        Text(slip.big, Modifier.padding(top = 6.dp), fontSize = slip.bigSize.sp, lineHeight = (slip.bigSize * 1.15f).sp,
+            fontWeight = FontWeight.Bold)
+        if (slip.sub.isNotBlank()) Text(slip.sub, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+        if (slip.rows.isNotEmpty()) {
+            HorizontalDivider(Modifier.padding(top = 16.dp), thickness = 2.dp, color = WebColors.ink)
+            slip.rows.forEach { SlipRow(it.kind, it.title, it.note, it.paise) }
+        }
+        if (slip.note.isNotBlank()) Text(slip.note, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleSmall)
+        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            slip.facts.forEach { (label, value) -> SlipFact(label, value) }
         }
     }
 }
