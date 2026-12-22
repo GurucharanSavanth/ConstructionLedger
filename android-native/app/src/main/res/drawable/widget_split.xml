@@ -3,18 +3,26 @@
     <item android:id="@android:id/background">
         <shape><solid android:color="@color/widget_unpaid" /><corners android:radius="6dp" /></shape>
     </item>
-    <!-- The settled part ends in a 2dp strip of the card, so the two parts are not told apart by colour alone. -->
+    <!-- The settled part ends in a 2dp strip of the card, so the two parts are not told apart by colour alone.
+         With everything settled there is no second part, so no strip. -->
     <item android:id="@android:id/progress">
-        <scale android:scaleGravity="start" android:scaleWidth="100%">
-            <layer-list>
-                <item><shape><solid android:color="@color/widget_ground" /></shape></item>
-                <item android:right="2dp">
-                    <shape>
-                        <solid android:color="@color/widget_settled" />
-                        <corners android:bottomLeftRadius="6dp" android:topLeftRadius="6dp" />
-                    </shape>
-                </item>
-            </layer-list>
-        </scale>
+        <level-list>
+            <item android:maxLevel="9999">
+                <scale android:scaleGravity="start" android:scaleWidth="100%">
+                    <layer-list>
+                        <item><shape><solid android:color="@color/widget_ground" /></shape></item>
+                        <item android:right="2dp">
+                            <shape>
+                                <solid android:color="@color/widget_settled" />
+                                <corners android:bottomLeftRadius="6dp" android:topLeftRadius="6dp" />
+                            </shape>
+                        </item>
+                    </layer-list>
+                </scale>
+            </item>
+            <item android:minLevel="10000" android:maxLevel="10000">
+                <shape><solid android:color="@color/widget_settled" /><corners android:radius="6dp" /></shape>
+            </item>
+        </level-list>
     </item>
 </layer-list>

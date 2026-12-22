@@ -77,6 +77,12 @@ internal fun widgetModel(projectId: String, summary: LedgerSummary, plans: List<
 
 internal fun nextMidnight(today: LocalDate, zone: ZoneId) = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
+/** Two even lines. Left to itself the text view breaks inside a word, "tomorro / w", before it shrinks far enough. */
+internal fun twoLines(text: String): String {
+    val cut = text.indices.filter { text[it] == ' ' }.minByOrNull { maxOf(it, text.length - it - 1) } ?: return text
+    return text.replaceRange(cut, cut + 1, "\n")
+}
+
 /** The narrow and large-text form of the money: one text, which shrinks until no line wraps or is cut. */
 private fun stack(context: Context, money: WidgetMoney) = SpannableStringBuilder().apply {
     fun line(text: String, vararg spans: Any) {
@@ -195,9 +201,9 @@ object LedgerWidget {
         views.setTextViewText(R.id.widget_title, model.title)
         if (small) {
             views.setImageViewResource(R.id.widget_mark, mark)
-            // A single word gets one line, so it shrinks instead of breaking in two.
+            // A single word gets one line and several words get two set lines, so the day shrinks and no word is broken.
             views.setInt(R.id.widget_day, "setMaxLines", if (' ' in model.day) 2 else 1)
-            views.setTextViewText(R.id.widget_day, model.day)
+            views.setTextViewText(R.id.widget_day, twoLines(model.day))
             views.setTextColor(R.id.widget_day, context.getColor(if (model.late) R.color.widget_brick else R.color.widget_ink))
             return views
         }

@@ -17,8 +17,9 @@
                 android:importantForAccessibility="no" android:src="@drawable/widget_mark_plan" />
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="14dp"
                 android:layout_weight="1" android:orientation="vertical">
-                <TextView android:id="@+id/widget_due" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:ellipsize="end" android:maxLines="1" android:text="Due soon" android:textColor="@color/widget_muted" android:textSize="15sp" android:textStyle="bold" />
+                <TextView android:id="@+id/widget_due" android:layout_width="match_parent" android:layout_height="20sp"
+                    android:autoSizeMaxTextSize="15sp" android:autoSizeMinTextSize="8sp" android:autoSizeTextType="uniform"
+                    android:ellipsize="end" android:maxLines="1" android:text="Due soon" android:textColor="@color/widget_muted" android:textStyle="bold" />
                 <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:ellipsize="end" android:maxLines="2" android:text="Next planned payment" android:textColor="@color/widget_ink" android:textSize="19sp" android:textStyle="bold" />
             </LinearLayout>
@@ -55,7 +56,7 @@
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
         <Button android:id="@+id/widget_pay" android:layout_width="0dp" android:layout_height="56dp" android:layout_weight="1"
-            android:autoSizeMaxTextSize="17sp" android:autoSizeMinTextSize="12sp" android:autoSizeTextType="uniform"
+            android:autoSizeMaxTextSize="17sp" android:autoSizeMinTextSize="8sp" android:autoSizeTextType="uniform"
             android:background="@drawable/widget_button" android:gravity="center" android:maxLines="1" android:paddingHorizontal="8dp"
             android:minWidth="0dp" android:stateListAnimator="@null" android:text="Record payment" android:textAllCaps="false"
             android:textColor="@android:color/white" android:textStyle="bold" />

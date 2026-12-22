@@ -45,6 +45,13 @@ class LedgerWidgetTest {
         assertEquals(ZonedDateTime.of(2026, 12, 22, 0, 0, 0, 0, zone).toInstant().toEpochMilli(), nextMidnight(today, zone))
     }
 
+    @Test fun aDayOfSeveralWordsIsCutIntoTwoEvenLines() {
+        assertEquals("Wednesday", twoLines("Wednesday"))
+        assertEquals("Due\ntomorrow", twoLines("Due tomorrow"))
+        assertEquals("Due in\n7 days", twoLines("Due in 7 days"))
+        assertEquals("4 days\noverdue", twoLines("4 days overdue"))
+    }
+
     @Test fun aWeekdayOnlyWhileItCanMeanOneDay() {
         fun day(due: String) = widgetModel("house", summary, listOf(plan("p", "Plan", 1L, due)), today, amounts = false).day
         assertEquals("1 day overdue", day("2026-12-20"))

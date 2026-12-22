@@ -90,7 +90,7 @@ class WidgetStageTest {
     }
 
     private fun words(view: View): List<String> = listOfNotNull(view.contentDescription?.toString()?.ifEmpty { null },
-        (view as? TextView)?.text?.toString()?.ifEmpty { null }) +
+        (view as? TextView)?.text?.toString()?.replace('\n', ' ')?.ifEmpty { null }) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { words(view.getChildAt(it)) } else emptyList()
 
     private fun shown(view: View): List<View> = if (view.visibility != View.VISIBLE) emptyList()
@@ -113,13 +113,14 @@ class WidgetStageTest {
         return view
     }
 
-    /** No line past the limit, no word broken and nothing below the edge. */
+    /** No line past the limit, no word broken or left out and nothing below the edge. */
     private fun assertWhole(view: TextView) {
         val text = view.text
         val layout = view.layout
         assertTrue("$text wraps", layout.lineCount <= view.maxLines)
         assertTrue("$text breaks a word", (0 until layout.lineCount - 1).all { text[layout.getLineEnd(it) - 1].isWhitespace() })
         assertTrue("$text is cut", layout.height <= view.height - view.paddingTop - view.paddingBottom)
+        assertEquals("$text ends in dots", 0, layout.getEllipsisCount(layout.lineCount - 1))
     }
 
     private val late = WidgetModel(project, "late", "Masonry work 1", "4 days overdue", "4 days overdue", true,
@@ -165,9 +166,17 @@ class WidgetStageTest {
     }
 
     @Test fun theSmallWidgetNeverBreaksAWord() = main {
-        for (fontScale in listOf(1f, 2f)) for (day in listOf("Wednesday", "Due tomorrow", "4 days overdue")) {
-            assertWhole(laidOut(late.copy(day = day), true, 110, 196, fontScale).findViewById(R.id.widget_day))
+        val days = listOf("Wednesday", "Due today", "Due tomorrow", "Nothing due", "Due in 28 days", "4 days overdue", "Due 30 Sep 2027")
+        for (fontScale in listOf(1f, 1.3f, 2f)) for (width in listOf(110, 130, 180)) for (day in days) {
+            assertWhole(laidOut(late.copy(day = day), true, width, 196, fontScale).findViewById(R.id.widget_day))
         }
+    }
+
+    @Test fun hugeTextCutsNoneOfTheWidgetsOwnWords() = main {
+        val wide = laidOut(late.copy(money = null), false, 250, 196, 2f)
+        assertWhole(wide.findViewById(R.id.widget_due))
+        assertWhole(wide.findViewById(R.id.widget_pay))
+        shown(laidOut(WidgetModel(), true, 110, 196, 2f)).filterIsInstance<TextView>().forEach(::assertWhole)
     }
 
     @Test fun theBarFitsTheShortestWidgetAtLargerText() {
@@ -191,6 +200,9 @@ class WidgetStageTest {
         assertEquals(context.getColor(R.color.widget_settled), bitmap.getPixel(100, 20))
         assertEquals(context.getColor(R.color.widget_ground), bitmap.getPixel(199, 20))
         assertEquals(context.getColor(R.color.widget_unpaid), bitmap.getPixel(300, 20))
+        bar.findDrawableByLayerId(android.R.id.progress).level = 10_000
+        bar.draw(Canvas(bitmap))
+        assertEquals("No gap with nothing unpaid", context.getColor(R.color.widget_settled), bitmap.getPixel(398, 20))
     }
 
     @Test fun aPaymentFromTheWidgetClosesTheReviewLeftOpen() {
