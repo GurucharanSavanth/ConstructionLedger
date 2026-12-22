@@ -84,8 +84,8 @@ class RecoveryV7UiTest {
         }
         compose.onNodeWithText("Recovery instructions").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Retry").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("Export diagnostic information").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("Select backup to restore").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Save the report").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Choose a backup").performScrollTo().assertIsDisplayed().performClick()
         compose.runOnIdle {
             assertEquals(1, retries.get())
             assertEquals(1, diagnostics.get())
@@ -158,10 +158,10 @@ class RecoveryV7UiTest {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Project settings").performClick()
         compose.onNodeWithText("Backup and restore").performClick()
-        compose.onNodeWithText("Backup & Restore").assertIsDisplayed()
-        compose.onNodeWithText("Select backup to restore").performScrollTo().performClick()
+        compose.onNodeWithText("Backup and restore").assertIsDisplayed()
+        compose.onNodeWithText("Choose a backup").performScrollTo().performClick()
         compose.waitUntil(5_000) {
-            restores.get() == 1 && compose.onAllNodesWithText("Backup & Restore").fetchSemanticsNodes().isEmpty()
+            restores.get() == 1 && compose.onAllNodesWithText("Backup and restore").fetchSemanticsNodes().isEmpty()
         }
         assertEquals(1, restores.get())
         assertEquals(null, restoredPassword)

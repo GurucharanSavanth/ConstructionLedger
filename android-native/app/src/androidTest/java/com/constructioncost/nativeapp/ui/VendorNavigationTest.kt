@@ -55,7 +55,7 @@ class VendorNavigationTest {
         }
     }
     private fun openProjects() {
-        if(compose.onAllNodesWithText("Project settings",substring=false).fetchSemanticsNodes().isEmpty()) openSettings()
+        if(compose.onAllNodesWithText("Settings",substring=false).fetchSemanticsNodes().isEmpty()) openSettings()
         compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Manage projects"))
         compose.onNodeWithText("Manage projects").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
@@ -89,6 +89,7 @@ class VendorNavigationTest {
 
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Manage projects").performClick()
         compose.onNodeWithText("Add project", substring = true).performClick()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().performTextInput("South house")
         compose.onNodeWithText("Save project", substring = false).performScrollTo().performClick()
@@ -97,12 +98,14 @@ class VendorNavigationTest {
         }
         compose.onNodeWithContentDescription("Select project. Current project: South house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("North house", substring = false).performClick()
+        // The sheet's row is the selectable one; the manager's card behind it is not.
+        compose.onNode(hasText("North house") and isSelectable()).performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithContentDescription("Select project. Current project: North house").fetchSemanticsNodes().isNotEmpty()
         }
 
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
+        compose.onNodeWithText("Manage projects").performClick()
         compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Export Project as Excel", substring = false).assertExists()
@@ -190,6 +193,7 @@ class VendorNavigationTest {
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSettings()
+        compose.onNodeWithText("Name and budget").performClick()
         compose.onNodeWithText("Project name", substring = false).performTextReplacement("Unsaved first house")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
         openProjects()
@@ -198,6 +202,7 @@ class VendorNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Other house").fetchSemanticsNodes().size == 2 }
         compose.onNodeWithContentDescription("Back").performClick()
         openSettings()
+        compose.onNodeWithText("Name and budget").performClick()
         compose.onNodeWithText("Project name", substring = false).assertTextContains("Other house")
         compose.onNodeWithText("Project budget (₹)").assertTextContains("250.00")
         compose.onNodeWithText("Save project settings").performScrollTo().performClick()
@@ -324,6 +329,8 @@ class VendorNavigationTest {
         await(hasText("Project Files"))
         openSearch()
         compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+        await(hasText("Manage projects"))
+        compose.onNodeWithText("Manage projects").performClick()
         await(projects)
         openSearch()
         tab("Ledger")

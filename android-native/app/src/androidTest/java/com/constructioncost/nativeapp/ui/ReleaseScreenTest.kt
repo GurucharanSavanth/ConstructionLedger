@@ -48,14 +48,21 @@ class ReleaseScreenTest {
         return vm
     }
 
+    /** The name and budget form opens from its row in Settings. */
+    private fun openNameAndBudget() {
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Name and budget").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Name and budget").performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Project name").fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun reminderToggleWaitsForPlatformPermissionResult() {
         val vm = model()
         val requests = mutableListOf<Boolean>()
         compose.setContent { MaterialTheme { SettingsScreen(vm, actions.copy(setReminders = { requests += it })) } }
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Local schedule reminders"))
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Local schedule reminders").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Local schedule reminders").performScrollTo().performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Remind me before a payment is due"))
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Remind me before a payment is due").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Remind me before a payment is due").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(listOf(true), requests)
             assertEquals(false, vm.state.value.reminders)
@@ -68,7 +75,7 @@ class ReleaseScreenTest {
         runBlocking { repository.saveProject(ProjectInfo("other", "Other project", budgetPaise = 25_000)) }
         val restoration = StateRestorationTester(compose)
         restoration.setContent { MaterialTheme { SettingsScreen(vm, actions) } }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Project name").fetchSemanticsNodes().isNotEmpty() }
+        openNameAndBudget()
         compose.onNodeWithText("Project name").performTextReplacement("Unsaved house name")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
 
@@ -78,7 +85,7 @@ class ReleaseScreenTest {
         compose.onNodeWithText("Project name").assertTextContains("Unsaved house name")
         compose.onNodeWithText("Project budget (₹)").assertTextContains("1234.56")
         assertEquals(original, runBlocking { repository.projects.first().single { it.id == original.id } })
-        compose.onNodeWithText("Save project settings").performClick()
+        compose.onNodeWithText("Save project settings").performScrollTo().performClick()
         compose.waitUntil(5_000) {
             runBlocking { repository.projects.first().single { it.id == original.id }.name == "Unsaved house name" }
         }
@@ -106,7 +113,7 @@ class ReleaseScreenTest {
         }
         val restoration = StateRestorationTester(compose)
         restoration.setContent { MaterialTheme { SettingsScreen(vm, actions) } }
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Project name").fetchSemanticsNodes().isNotEmpty() }
+        openNameAndBudget()
         compose.onNodeWithText("Project name").performTextReplacement("Stale house edit")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
 
@@ -256,23 +263,23 @@ class ReleaseScreenTest {
             repository.saveClassification(ClassificationInfo("replacement", "other", "Other category", "STAGE"))
         }
         compose.setContent { MaterialTheme { CategoriesScreen(vm) } }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Find category").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Merge or reassign expenses", substring = true).performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Source: None").performScrollTo().performClick()
-        compose.onNode(hasText("Original category") and hasAnyAncestor(isDialog())).performClick()
-        compose.onNodeWithContentDescription("Source: Original category").assertExists()
+        fun openStages(category: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Stages").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Stages").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Options for $category").fetchSemanticsNodes().isNotEmpty() }
+        }
+        openStages("Original category")
+        compose.onNodeWithContentDescription("Options for Original category").performClick()
+        compose.onNodeWithText("Reassign expenses only").performClick()
+        compose.onNodeWithText("Move the bills of Original category to").assertExists()
         compose.runOnUiThread { vm.selectProject("other") }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithContentDescription("Source: Original category").fetchSemanticsNodes().isEmpty() &&
-                compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
+            compose.onAllNodesWithText("Move the bills of Original category to").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithContentDescription("Options for Original category").fetchSemanticsNodes().isEmpty()
         }
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Merge or reassign expenses", substring = true))
-        if (compose.onAllNodesWithContentDescription("Source: None").fetchSemanticsNodes().isEmpty()) {
-            compose.onNodeWithText("Merge or reassign expenses", substring = true).performClick()
-        }
-        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Source: None").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithContentDescription("Source: None").performScrollTo().assertExists()
-        compose.onNodeWithContentDescription("Target: None").assertExists()
+        openStages("Other category")
+        compose.onNodeWithText("Reassign expenses only").assertDoesNotExist()
+        compose.onNodeWithText("Move the bills of", substring = true).assertDoesNotExist()
     }
 
     @Test fun advanceCanSettleOldUnpaidCostBeyondLatest500Expenses() {

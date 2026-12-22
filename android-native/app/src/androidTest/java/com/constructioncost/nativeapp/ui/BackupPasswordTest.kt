@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -53,14 +54,14 @@ class BackupPasswordTest {
                     preferences.preferences.store) as T
         })[LedgerViewModel::class.java]
         compose.setContent { BackupScreen(model, actions) }
-        compose.onNodeWithText("Recovery password (10+ characters)").performTextInput("correct horse battery")
-        compose.onNodeWithText("Confirm recovery password").performTextInput("correct horse batery")
-        compose.onNodeWithText("Back up everything").performClick()
+        compose.onNodeWithText("Password").performTextInput("correct horse battery")
+        compose.onNodeWithText("Password again").performTextInput("correct horse batery")
+        compose.onNodeWithText("Make a backup").performClick()
         compose.onNodeWithText("The two passwords do not match.").assertExists()
         assertEquals(emptyList<String?>(), captured)
-        compose.onNodeWithText("Confirm recovery password").performTextClearance()
-        compose.onNodeWithText("Confirm recovery password").performTextInput("correct horse battery")
-        compose.onNodeWithText("Back up everything").performClick()
+        compose.onNodeWithText("Password again").performTextClearance()
+        compose.onNodeWithText("Password again").performTextInput("correct horse battery")
+        compose.onNodeWithText("Make a backup").performClick()
         compose.runOnIdle { assertEquals(listOf("correct horse battery"), captured) }
     }
 
@@ -86,6 +87,10 @@ class BackupPasswordTest {
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Choose legacy export"))
             compose.onNodeWithText("Choose legacy export").performClick()
         }
+        // The older web import is behind its own link.
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Bring in an older web backup"))
+        compose.onNodeWithText("Bring in an older web backup").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("legacyRecoveryPassword"))
         compose.onNodeWithTag("legacyRecoveryPassword").performTextInput("short")
         chooseExport()
         assertEquals(emptyList<String>(), captured)

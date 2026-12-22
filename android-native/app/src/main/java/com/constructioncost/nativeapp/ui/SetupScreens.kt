@@ -194,30 +194,32 @@ private fun ProjectChoice(vm: LedgerViewModel, project: ProjectInfo, selected: B
 
 /** One category in the list: indented under its parent, with what was billed to it and its options. */
 @Composable
-internal fun CategoryLine(name: String, depth: Int, note: String, amount: String?, divider: Boolean, options: () -> Unit) {
+internal fun CategoryLine(name: String, depth: Int, note: String, amount: String?, divider: Boolean, enabled: Boolean, ownName: String,
+    edit: () -> Unit, options: () -> Unit) {
     Column {
         if (divider) HorizontalDivider(color = WebColors.line)
         Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(start = (minOf(depth, 3) * 24).dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (depth > 0) Box(Modifier.size(width = 14.dp, height = 2.dp).background(WebColors.baseline).clearAndSetSemantics {})
-            Column(Modifier.weight(1f).padding(vertical = 6.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(Modifier.weight(1f).clickable(enabled, onClickLabel = "Edit name", role = Role.Button, onClick = edit).heightIn(min = 48.dp).padding(vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically)) {
                 Text(name, style = if (depth > 0) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                 if (note.isNotBlank()) Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
             if (amount != null) Text(amount, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            IconButton(options, Modifier.size(width = 44.dp, height = 48.dp).semantics { contentDescription = "Options for $name" }) { SetupIcon("more", tint = WebColors.ink, strokeWidth = 3.4f) }
+            IconButton(options, Modifier.size(48.dp).semantics { contentDescription = "Options for $ownName" }, enabled = enabled) { SetupIcon("more", tint = WebColors.ink, strokeWidth = 3.4f) }
         }
     }
 }
 
 /**
  * What can be done to one category. Merge is offered only when [mergeNote] is given (a leaf that is not archived),
- * because a merge moves a category's own bills and is refused for one with others inside it.
+ * because a merge is refused for a category with others inside it. [reassign] moves only the bills filed directly under it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CategoryOptionsSheet(name: String, kindWord: String, archived: Boolean, mergeNote: String?, edit: () -> Unit,
-    move: (String) -> Unit, merge: () -> Unit, archive: () -> Unit, dismiss: () -> Unit) {
+    move: (String) -> Unit, merge: () -> Unit, reassign: (() -> Unit)?, archive: () -> Unit, dismiss: () -> Unit) {
     var moving by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Color.White,
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
@@ -229,6 +231,7 @@ internal fun CategoryOptionsSheet(name: String, kindWord: String, archived: Bool
                 SetupRow(label, modifier = Modifier.padding(start = 38.dp), trailing = null) { move(direction) }
             }
             if (mergeNote != null) SetupRow("Merge into another $kindWord", mergeNote, icon = "book", click = merge)
+            if (reassign != null) SetupRow("Reassign expenses only", "Moves its bills and keeps it in the list. You confirm first.", icon = "up", click = reassign)
             SetupRow(if (archived) "Unarchive" else "Archive", if (archived) "Shown again in new entries" else "Hidden from new entries, kept on old ones", icon = "folder", click = archive)
         }
     }

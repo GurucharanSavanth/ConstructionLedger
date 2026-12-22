@@ -406,7 +406,7 @@ class DashboardTest {
         awaitText("Plan on this day")
         screenshot("calendar")
         compose.onNodeWithContentDescription("Project settings").performClick()
-        awaitText("Project name")
+        awaitText("Name and budget")
         screenshot("settings")
         compose.onNodeWithContentDescription("Close").performClick()
         tab("Ledger")
