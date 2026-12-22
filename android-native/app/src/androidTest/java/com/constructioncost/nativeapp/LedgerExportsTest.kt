@@ -13,6 +13,8 @@ import java.io.File
 import java.util.UUID
 import android.net.Uri
 import android.graphics.Bitmap
+import android.graphics.Paint
+import android.text.TextPaint
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 
@@ -38,44 +40,50 @@ class LedgerExportsTest {
     @Test fun longProjectNamesThatShareTheirFirstWordsStayTellableApartInThePdf() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val shared = "Residential tower and commercial podium at the old market site, phase two, "
-        suspend fun page(name: String, project: String = "house", recorded: Long = 10_000): Bitmap {
+        suspend fun pages(name: String, project: String = "house", recorded: Long = 10_000): List<Bitmap> {
             val file = File(context.cacheDir, "pdf-${UUID.randomUUID()}.pdf")
             try {
                 LedgerExports.pdf(context.contentResolver, Uri.fromFile(file), LedgerSummary(recordedPaise = recorded), project, name)
                 return PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
-                    renderer.openPage(0).use { page -> Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888)
-                        .also { page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } }
+                    (0 until renderer.pageCount).map { index -> renderer.openPage(index).use { page ->
+                        Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888)
+                            .also { page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) } } }
                 }
             } finally { file.delete() }
         }
+        fun same(a: List<Bitmap>, b: List<Bitmap>) = a.size == b.size && a.indices.all { a[it].sameAs(b[it]) }
         assertTrue(shared.length > 44)
-        assertFalse(page(shared + "north block").sameAs(page(shared + "south block")))
-        // Far longer than a page line allows: it still ends where the two differ, and the figures stay on the page.
+        assertFalse(same(pages(shared + "north block"), pages(shared + "south block")))
+        // Far longer than a page: every part of it is printed, and the figures follow it.
         val endless = "Survey plot ".repeat(800)
-        val north = page(endless + "north")
-        assertFalse(north.sameAs(page(endless + "south")))
-        // A different amount changes the picture, so the figures are drawn on the page under the long heading.
-        assertFalse(north.sameAs(page(endless + "north", recorded = 20_000)))
+        val north = pages(endless + "north")
+        assertTrue(north.size > 1)
+        assertFalse(same(north, pages(endless + "south")))
+        assertFalse(same(north, pages(endless + "north", recorded = 20_000)))
         val faces = "a" + "\uD83D\uDE00".repeat(600)
-        assertFalse(page(faces).sameAs(page(faces, recorded = 20_000)))
-        // The same name, or names that differ only in the part a very long one drops: the ID still tells them apart.
-        assertFalse(page("House", "first").sameAs(page("House", "second")))
+        assertFalse(same(pages(faces), pages(faces, recorded = 20_000)))
+        // The same name under two projects, and names that differ only in the middle: both stay tellable apart.
+        assertFalse(same(pages("House", "first"), pages("House", "second")))
         val half = "Survey plot ".repeat(80)
-        assertFalse(page(half + "north" + half, "first").sameAs(page(half + "south" + half, "second")))
+        assertFalse(same(pages(half + "north" + half), pages(half + "south" + half)))
     }
 
-    @Test fun aLongPdfProjectNameIsCutBetweenCharactersNeverInsideOne() {
-        val face = "\uD83D\uDE00"
-        assertEquals("Tower A", LedgerExports.pdfProjectName("Tower \n A"))
-        // The first name's head cut and the second's tail cut would each fall inside an emoji's two UTF-16 units.
-        listOf("a" + face.repeat(600), face.repeat(600) + "z").forEach { raw ->
-            val shown = LedgerExports.pdfProjectName(raw)
-            val head = shown.substringBefore(" ... ")
-            val tail = shown.substringAfter(" ... ")
-            assertTrue(shown.length < raw.length)
-            assertTrue(raw.startsWith(head) && raw.endsWith(tail))
-            // A lone surrogate does not survive encoding.
-            assertEquals(shown, String(shown.toByteArray(Charsets.UTF_8), Charsets.UTF_8))
+    @Test fun aPdfProjectNameIsPrintedWholeAndNeverOverAFigure() {
+        val body = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f }
+        val figures = List(7) { "Figure $it: 100.00 INR" }
+        // Unbroken names, emoji pairs and ordinary words, from one line to several pages.
+        for (name in listOf("Tower A", "W".repeat(10_000), "a" + "\uD83D\uDE00".repeat(2_000), "Survey plot ".repeat(250)) +
+            (1..60).map { "M".repeat(it * 60) }) {
+            val heading = "Generated 2026-01-01  |  ID house  |  $name"
+            val lines = LedgerExports.pdfLines(heading, figures, body)
+            assertEquals(heading, lines.dropLast(figures.size).joinToString("") { it.text })
+            assertEquals(figures, lines.takeLast(figures.size).map { it.text })
+            assertEquals("The figures stay on one page", 1, lines.takeLast(figures.size).map { it.page }.distinct().size)
+            // Down each page without touching, none off the bottom or the right edge.
+            lines.groupBy { it.page }.values.forEach { page ->
+                page.zipWithNext().forEach { (above, below) -> assertTrue("$above over $below", below.baseline - above.baseline >= body.textSize) }
+            }
+            assertTrue(lines.all { it.baseline <= 800f && body.measureText(it.text.trimEnd()) <= 512f })
         }
     }
 

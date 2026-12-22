@@ -8,7 +8,6 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.text.StaticLayout
 import android.text.TextPaint
-import androidx.core.graphics.withTranslation
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.LedgerSummary
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -93,14 +92,25 @@ object LedgerExports {
         return "\"${safe.replace("\"", "\"\"")}\""
     }
 
-    /** Whitespace collapsed; beyond 1,000 UTF-16 units the middle goes, cut so no surrogate pair is split. */
-    internal fun pdfProjectName(raw: String): String {
-        val name = raw.replace(Regex("\\s+"), " ")
-        if (name.length <= 1_000) return name
-        val headEnd = if (Character.isHighSurrogate(name[699])) 699 else 700
-        var tailStart = name.length - 300
-        if (Character.isLowSurrogate(name[tailStart])) tailStart++
-        return name.substring(0, headEnd) + " ... " + name.substring(tailStart)
+    internal data class PdfLine(val page: Int, val baseline: Float, val text: String)
+
+    /**
+     * Where the report's text goes below its title: the heading wrapped whole, then the figures 29 apart. A very long
+     * project name runs onto further pages; nothing is cut and no two lines share room.
+     */
+    internal fun pdfLines(heading: String, figures: List<String>, paint: TextPaint): List<PdfLine> {
+        val wrapped = StaticLayout.Builder.obtain(heading, 0, heading.length, paint, 511).setIncludePad(false).build()
+        var page = 1
+        var shift = 86f - wrapped.getLineBaseline(0)
+        val lines = (0 until wrapped.lineCount).mapTo(mutableListOf()) { index ->
+            if (shift + wrapped.getLineBaseline(index) > 800f) { page++; shift = 55f - wrapped.getLineBaseline(index) }
+            PdfLine(page, shift + wrapped.getLineBaseline(index), heading.substring(wrapped.getLineStart(index), wrapped.getLineEnd(index)))
+        }
+        // The figures stay together, on a further page if this one has no room for all of them.
+        var first = lines.last().baseline + 49f
+        if (first + 29f * (figures.size - 1) > 800f) { page++; first = 55f }
+        figures.forEachIndexed { index, text -> lines += PdfLine(page, first + 29f * index, text) }
+        return lines
     }
 
     suspend fun pdf(resolver: ContentResolver, target: Uri, summary: LedgerSummary, projectId: String, projectName: String, onProgress: (String) -> Unit = {}) = withContext(Dispatchers.IO) {
@@ -108,26 +118,23 @@ object LedgerExports {
         progress.phase("Drawing project summary")
         val document = PdfDocument()
         try {
-            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-            val canvas = page.canvas
             val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 21f; typeface = Typeface.DEFAULT_BOLD }
-            val body = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f }
-            canvas.drawText("BuildLedger project report", 42f, 55f, title)
-            // The ID comes first, so no two projects share a heading. The name is wrapped whole, or a very long one without its middle.
-            val name = pdfProjectName(projectName)
-            val heading = "Generated ${LocalDate.now()}  |  ID $projectId  |  $name"
-            val wrapped = StaticLayout.Builder.obtain(heading, 0, heading.length, TextPaint(body), 511).setIncludePad(false).build()
-            canvas.withTranslation(42f, 86f - wrapped.getLineBaseline(0)) { wrapped.draw(this) }
-            // The figures move down by however many extra lines the name took.
-            canvas.translate(0f, (wrapped.getLineBottom(wrapped.lineCount - 1) - wrapped.getLineBottom(0)).toFloat())
-            canvas.drawText("Recorded expenditure: ${Money.input(summary.recordedPaise)} INR", 42f, 135f, body)
-            canvas.drawText("Actual payments: ${Money.input(summary.paidPaise)} INR", 42f, 164f, body)
-            canvas.drawText("Outstanding incurred cost: ${Money.input(summary.outstandingPaise)} INR", 42f, 193f, body)
-            canvas.drawText("Available advances: ${Money.input(summary.advancePaise)} INR", 42f, 222f, body)
-            canvas.drawText("Upcoming instalments: ${Money.input(summary.upcomingPaise)} INR", 42f, 251f, body)
-            canvas.drawText("Budget: ${summary.budgetPaise?.let { Money.input(it) + " INR" } ?: "Not set"}", 42f, 280f, body)
-            canvas.drawText("Agreed commitments: ${Money.input(summary.commitmentPaise)} INR", 42f, 309f, body)
-            document.finishPage(page)
+            val body = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 13f }
+            // The ID comes first, so no two projects share a heading.
+            val heading = "Generated ${LocalDate.now()}  |  ID $projectId  |  ${projectName.replace(Regex("\\s+"), " ")}"
+            val figures = listOf("Recorded expenditure: ${Money.input(summary.recordedPaise)} INR",
+                "Actual payments: ${Money.input(summary.paidPaise)} INR",
+                "Outstanding incurred cost: ${Money.input(summary.outstandingPaise)} INR",
+                "Available advances: ${Money.input(summary.advancePaise)} INR",
+                "Upcoming instalments: ${Money.input(summary.upcomingPaise)} INR",
+                "Budget: ${summary.budgetPaise?.let { Money.input(it) + " INR" } ?: "Not set"}",
+                "Agreed commitments: ${Money.input(summary.commitmentPaise)} INR")
+            pdfLines(heading, figures, body).groupBy { it.page }.forEach { (number, lines) ->
+                val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, number).create())
+                if (number == 1) page.canvas.drawText("BuildLedger project report", 42f, 55f, title)
+                lines.forEach { page.canvas.drawText(it.text, 42f, it.baseline, body) }
+                document.finishPage(page)
+            }
             progress.phase("Saving PDF report")
             writing(resolver, target) { document.writeTo(it) }
         } finally { document.close() }
