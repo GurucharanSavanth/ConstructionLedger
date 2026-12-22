@@ -153,6 +153,14 @@ class LegacyImportMapperTest {
             { it.getJSONArray("bills").getJSONObject(0).put("id", "123"); it.getJSONArray("allocations").getJSONObject(0).put("billId", 123) },
             { it.getJSONArray("bills").getJSONObject(0).put("id", "   ") },
             { it.put("entries", JSONArray().put(JSONObject().put("id", 7).put("title", "Note").put("date", "2026-01-04"))) },
+            // Cost categories are identifiers too: on a bill, a line, a plan and in the saved catalog.
+            { it.getJSONArray("bills").getJSONObject(0).put("costHeadId", 1) },
+            { it.getJSONArray("bills").getJSONObject(0).getJSONArray("lines").getJSONObject(0).put("costDetailId", 1) },
+            { it.put("plans", JSONArray().put(JSONObject().put("id", "plan-1").put("title", "Slab").put("amount", 100L)
+                .put("due", "2026-01-05").put("costHeadId", 1))) },
+            { it.put("settings", JSONObject().put("costCatalog", JSONArray().put(JSONObject().put("id", 5).put("label", "Numbered").put("type", "head")))) },
+            { it.put("settings", JSONObject().put("costCatalog", JSONArray().put(JSONObject().put("id", "own-sub").put("label", "Numbered parent")
+                .put("type", "subhead").put("parentId", 5)))) },
         )
         damage.forEachIndexed { index, change ->
             val bad = fixture().also(change)
