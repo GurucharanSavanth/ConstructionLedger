@@ -28,6 +28,24 @@ class NativeBackupEncryptionTest {
         assertArrayEquals(hash(source), hash(restored))
     }
 
+    @Test fun streamCheckReadsOnlyTheMagicAndHandlesShortStreams() {
+        val magic = "BLNENC01".toByteArray(Charsets.US_ASCII)
+        assertTrue(NativeBackupEncryption.isEncrypted(java.io.ByteArrayInputStream(magic + ByteArray(40))))
+        assertTrue(NativeBackupEncryption.isEncrypted(java.io.ByteArrayInputStream(magic)))
+        assertFalse(NativeBackupEncryption.isEncrypted(java.io.ByteArrayInputStream(magic.copyOf(7))))
+        assertFalse(NativeBackupEncryption.isEncrypted(java.io.ByteArrayInputStream(ByteArray(0))))
+        assertFalse(NativeBackupEncryption.isEncrypted(java.io.ByteArrayInputStream("PK\u0003\u0004 a plain zip".toByteArray())))
+        // A stream that hands bytes over one at a time still reads the whole marker.
+        val slow = object : java.io.InputStream() {
+            private var index = 0
+            override fun read(): Int = if (index < magic.size) magic[index++].toInt() and 0xFF else -1
+        }
+        assertTrue(NativeBackupEncryption.isEncrypted(slow))
+        val source = java.io.ByteArrayInputStream(magic + "rest".toByteArray())
+        NativeBackupEncryption.isEncrypted(source)
+        assertEquals(4, source.available())
+    }
+
     @Test fun rejectsCorruptionAndLeavesExistingDestinationUntouched() = inDirectory { directory ->
         val source = File(directory, "source.zip")
         source.outputStream().use { output ->

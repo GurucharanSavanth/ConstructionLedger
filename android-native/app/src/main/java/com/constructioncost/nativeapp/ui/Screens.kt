@@ -26,7 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -526,51 +528,57 @@ private fun CategoryManagerRow(category: ClassificationInfo, depth: Int, title: 
 internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
     val state by vm.state.collectAsStateWithLifecycle()
     var backupPassword by remember { mutableStateOf("") }
-    var restorePassword by remember { mutableStateOf("") }
     var backupPasswordError by remember { mutableStateOf(false) }
     var backupConfirm by remember { mutableStateOf("") }
     var legacyPassword by remember { mutableStateOf("") }
     var legacyPasswordError by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        item { WebCard(color=WebColors.soft) {
-            Text("Complete encrypted backup",style=MaterialTheme.typography.titleMedium)
-            Text("Exports bills, payments, allocations, future plans, contracts, activity records, original drawings, photos and settings. Save the archive somewhere safe outside this device.",color=WebColors.muted)
+    var legacyOpen by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = WebColors.blue, contentColor = Color.White) {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SetupIcon("shield", size = 46.dp, tint = WebColors.mint, strokeWidth = 1.8f)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Back up everything", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        Text("Every entry and every original file, in one locked file. Keep it off this phone.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                OnDarkField("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, hint = "At least 10 characters")
+                // A mistyped password can't be recovered, so the backup would never restore.
+                OnDarkField("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, imeAction = ImeAction.Done)
+                if (backupPasswordError) Text(if (backupPassword.length !in 10..1024) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match.",
+                    color = WebColors.alert, style = MaterialTheme.typography.labelLarge)
+                Text("Nobody can recover this password. Keep it somewhere safe.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton({
+                    if (backupPassword.length !in 10..1024 || backupPassword != backupConfirm) backupPasswordError = true
+                    else { val password = backupPassword; backupPassword = ""; backupConfirm = ""; actions.createBackup(password) }
+                }, Modifier.fillMaxWidth()) { Text("Make a backup") }
+            }
         } }
         item { WebCard {
-            Text("Create encrypted backup",style=MaterialTheme.typography.titleLarge)
-            Field("Recovery password (10+ characters)",backupPassword,{backupPassword=it;backupPasswordError=false},password=true)
-            // A mistyped password can't be recovered, so the backup would never restore.
-            Field("Confirm recovery password",backupConfirm,{backupConfirm=it;backupPasswordError=false},password=true)
-            if(backupPasswordError) Text(if(backupPassword.length !in 10..1024) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match.",color=MaterialTheme.colorScheme.error)
-            Button({
-                if(backupPassword.length !in 10..1024 || backupPassword != backupConfirm) backupPasswordError=true
-                else {val password=backupPassword;backupPassword="";backupConfirm="";actions.createBackup(password)}
-            }) {Text("Back up everything")}
-            Text("Choose the destination with the Android save dialog. There is no password recovery.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            Text("Restore from a backup", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text("Choose the file. You see what is inside before anything is replaced. Make a fresh backup first.", color = WebColors.muted)
+            OutlinedButton({ actions.restoreBackup(null) }, Modifier.fillMaxWidth()) { Text("Choose a backup") }
         } }
-        item { WebCard {
-            Text("Restore from backup",style=MaterialTheme.typography.titleLarge)
-            Text("Replaces this device's current BuildLedger records and original files after successful verification. Export a fresh backup before restoring.",color=WebColors.muted)
-            Field("Backup recovery password",restorePassword,{restorePassword=it},password=true)
-            Button({val password=restorePassword.ifEmpty{null};restorePassword="";actions.restoreBackup(password)}) {Text("Select backup to restore")}
-            Text("Leave the password blank only for an existing unencrypted native ZIP.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+        item { SetupCard {
+            Text("Export a copy", Modifier.padding(vertical = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            SetupRow("Spreadsheet package", "Workbook plus every original, as one zip", "folder", enabled = state.hasActiveProject) { actions.exportProject(state.projectId) }
+            SetupRow("CSV of the whole project", "Every entry in a plain table", "book", enabled = state.hasActiveProject) { actions.exportCsv(state.projectId) }
+            SetupRow("One-page PDF", "A summary to print or send", "up", enabled = state.hasActiveProject) { actions.exportPdf(state.projectId) }
         } }
-        item { WebCard {
-            Text("Import web backup",style=MaterialTheme.typography.titleLarge)
-            Text("For an encrypted ZIP exported from BuildLedger_Web, enter its original recovery password. The archive is checked before you confirm importing it.",color=WebColors.muted)
+        item { TextButton({ legacyOpen = !legacyOpen }, Modifier.heightIn(min = 48.dp).semantics { stateDescription = if (legacyOpen) "Expanded" else "Collapsed" }) {
+            Text("Bring in an older web backup")
+        } }
+        if (legacyOpen) item { WebCard {
+            Text("For an encrypted ZIP exported from BuildLedger_Web, enter its original recovery password. The archive is checked before you confirm importing it.", color = WebColors.muted)
             OutlinedTextField(value=legacyPassword,onValueChange={legacyPassword=it;legacyPasswordError=false},
                 label={Text("Legacy recovery password")},visualTransformation=PasswordVisualTransformation(),
                 singleLine=true,modifier=Modifier.fillMaxWidth().testTag("legacyRecoveryPassword"))
             if(legacyPasswordError) Text("Enter at least 10 characters.",color=MaterialTheme.colorScheme.error)
-            Button({
+            OutlinedButton({
                 if(legacyPassword.length<10) legacyPasswordError=true
                 else {val password=legacyPassword;legacyPassword="";actions.importLegacy(password)}
             }) {Text("Choose legacy export")}
-        } }
-        item { Section("Exports") {
-            OutlinedButton({actions.exportCsv(state.projectId)}, enabled = state.hasActiveProject) {Text("Export CSV")}
-            OutlinedButton({actions.exportPdf(state.projectId)}, enabled = state.hasActiveProject) {Text("Export PDF")}
-            OutlinedButton({actions.exportProject(state.projectId)}, enabled = state.hasActiveProject) {Text("Export Excel")}
         } }
     }
 }
