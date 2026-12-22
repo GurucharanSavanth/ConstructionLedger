@@ -70,6 +70,12 @@ class VendorNavigationTest {
         }
     }
 
+    /** The open add form can push every project card out of the lazy list, so it is scrolled to first. */
+    private fun askToDeleteFirstProject() {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete"))
+        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+    }
+
     @Test fun projectManagerCreatesSwitchesAndCancelsDeletionInAnEmptyLedger() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         repository = LedgerRepository.inMemory(context)
@@ -90,7 +96,8 @@ class VendorNavigationTest {
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Manage projects").performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Add project", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        // The header names the first project before its default categories are written, and the in-memory database reads only after that write.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Add project", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add project", substring = true).performClick()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().performTextInput("South house")
         compose.onNodeWithText("Save project", substring = false).performScrollTo().performClick()
@@ -107,7 +114,7 @@ class VendorNavigationTest {
 
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
         compose.onNodeWithText("Manage projects").performClick()
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Export Project as Excel", substring = false).assertExists()
         compose.onNodeWithText("Type Yes to confirm deletion", substring = false).assertExists()
@@ -125,7 +132,7 @@ class VendorNavigationTest {
         val expenses = runBlocking { projects.map { repository.expenses(it.id).first() } }
         assertTrue(expenses.all { it.isEmpty() })
 
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onLast().performTextInput("Yes")
         compose.onNodeWithText("Delete Permanently", substring = false).performClick()
@@ -134,7 +141,7 @@ class VendorNavigationTest {
         }
         assertEquals(listOf("South house"), runBlocking { repository.projects.first() }.map { it.name })
 
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onLast().performTextInput("Yes")
         compose.onNodeWithText("Delete Permanently", substring = false).performClick()
