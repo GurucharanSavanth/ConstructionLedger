@@ -381,7 +381,7 @@ class DashboardTest {
         // The late plan says so on its own line too, so look for the group's heading.
         compose.onNode(hasText("Overdue") and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading)).assertIsDisplayed()
         tab("Files")
-        awaitText("Project Files")
+        awaitNode(hasTestTag("files"))
         screenshot("files")
     }
 

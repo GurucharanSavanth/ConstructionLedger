@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -80,12 +81,12 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
     val grid = remember(others, columns) { others.chunked(columns) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
         item(key = "heading") {
-            Box(Modifier.padding(start = 24.dp, end = 12.dp)) {
+            Box(Modifier.padding(start = 24.dp, end = 12.dp).testTag("files")) {
                 PageHeading("Files", "") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RoundAction("Search files", R.drawable.ic_search, false) { searching = !searching }
-                        actions.capturePhoto?.let { take -> RoundAction("Take a photo", R.drawable.ic_file_camera, true) { take(project) } }
-                        RoundAction("Add files", R.drawable.ic_add, false) { adding = true }
+                        RoundAction("Search files", R.drawable.ic_search, Color.Transparent) { searching = !searching }
+                        actions.capturePhoto?.let { take -> RoundAction("Take a photo", R.drawable.ic_file_camera, WebColors.blue, Color.White) { take(project) } }
+                        RoundAction("Add files", R.drawable.ic_add, WebColors.mint) { adding = true }
                     }
                 }
             }
@@ -139,9 +140,9 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
 
 /** A round 52dp button; its words are for TalkBack. */
 @Composable
-private fun RoundAction(label: String, icon: Int, strong: Boolean, onClick: () -> Unit) {
+private fun RoundAction(label: String, icon: Int, container: Color, ink: Color = WebColors.ink, onClick: () -> Unit) {
     IconButton(onClick, Modifier.size(52.dp).semantics { contentDescription = label },
-        colors = IconButtonDefaults.iconButtonColors(containerColor = if (strong) WebColors.blue else WebColors.mint, contentColor = if (strong) Color.White else WebColors.ink)) {
+        colors = IconButtonDefaults.iconButtonColors(containerColor = container, contentColor = ink)) {
         Icon(painterResource(icon), null, Modifier.size(26.dp))
     }
 }
@@ -308,8 +309,8 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             }
             item(key = "hero") {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    // Kept at 180dp: the thumbnail cache is shared with the grid and a bigger picture would push it out.
-                    FileImage(row, store, 180.dp, Modifier.size(180.dp).clip(RoundedCornerShape(28.dp)))
+                    // Decoded at 180dp whatever it is drawn at: the thumbnail cache is shared with the grid.
+                    FileImage(row, store, 180.dp, Modifier.widthIn(max = 270.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(28.dp)))
                 }
             }
             item(key = "proof") {
@@ -326,8 +327,8 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                             }, enabled = !state.saving) { Text("Unlink") }
                         }
                     }
-                    OutlinedButton({ linkOpen = !linkOpen }, shape = CircleShape, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text(if (linkOpen) "Close the link form" else "Link to another entry", style = MaterialTheme.typography.labelLarge)
+                    FilledTonalButton({ linkOpen = !linkOpen }, Modifier.heightIn(min = 48.dp)) {
+                        Text(if (linkOpen) "Close the link form" else "Link to another entry")
                     }
                     if (linkOpen) {
                         Choice("Record type", linkType, listOf("EXPENSE" to "Bill", "PAYMENT" to "Payment", "NOTE" to "Work log"), {
@@ -385,13 +386,11 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                 }
             }
             item(key = "share") {
-                if (large) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ actions.shareDocument(row.id) }, Modifier.fillMaxWidth()) { Text("Share") }
-                    OutlinedButton({ actions.exportDocument(row) }, Modifier.fillMaxWidth()) { Text("Save a copy") }
-                } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton({ actions.shareDocument(row.id) }, Modifier.weight(1f)) { Text("Share") }
-                    OutlinedButton({ actions.exportDocument(row) }, Modifier.weight(1f)) { Text("Save a copy") }
-                }
+                // Two across, one under the other at large text.
+                val share: @Composable (Modifier) -> Unit = { FilledTonalButton({ actions.shareDocument(row.id) }, it.heightIn(min = 52.dp)) { Text("Share") } }
+                val copy: @Composable (Modifier) -> Unit = { FilledTonalButton({ actions.exportDocument(row) }, it.heightIn(min = 52.dp)) { Text("Save a copy") } }
+                if (large) Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { share(Modifier.fillMaxWidth()); copy(Modifier.fillMaxWidth()) }
+                else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { share(Modifier.weight(1f)); copy(Modifier.weight(1f)) }
             }
             item(key = "document-details-${row.id}") {
                 WhiteCard {
@@ -437,7 +436,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                 }
             }
         }
-        SaveBar { Button({ actions.viewDocument(row) }, Modifier.fillMaxWidth()) { Text("Open") } }
+        SaveBar { Button({ actions.viewDocument(row) }, Modifier.fillMaxWidth().heightIn(min = 56.dp)) { Text("Open") } }
     }
     if (renaming) AlertDialog(onDismissRequest = { renaming = false }, title = { Text("Rename file") },
         text = { Field("Document name", name, { name = it }) },

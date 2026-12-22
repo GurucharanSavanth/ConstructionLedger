@@ -93,8 +93,8 @@ class NativeReplicaTest {
             compose.onNodeWithText(choice.title).assertExists()
         }
         tab("Files")
-        await("Project Files")
-        compose.onNodeWithText("Project Files").assertExists()
+        compose.waitUntil(10_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("files").assertExists()
         screenshot("files")
         tab("Suppliers")
         await("Add a supplier")

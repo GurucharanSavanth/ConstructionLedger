@@ -321,7 +321,7 @@ class VendorNavigationTest {
 
         // Files, Search, Projects, Search, Ledger, Files: one pop removes only the nearest Search.
         tab("Files")
-        await(hasText("Project Files"))
+        await(hasTestTag("files"))
         openSearch()
         compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
         await(projects)
@@ -330,7 +330,7 @@ class VendorNavigationTest {
         await(hasText("Group by"))
         tab("Files")
         // The earlier Search and Projects were saved with Files, so restoring it would have shown Projects instead.
-        await(hasText("Project Files"))
+        await(hasTestTag("files"))
         compose.onAllNodes(search).assertCountEquals(0)
         compose.onAllNodes(projects).assertCountEquals(0)
     }
