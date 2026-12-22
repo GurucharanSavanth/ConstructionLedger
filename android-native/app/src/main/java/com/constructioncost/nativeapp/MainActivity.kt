@@ -364,7 +364,8 @@ class MainActivity : ComponentActivity() {
                     startupStatus = recovery.state()
                 } finally { initializing = false }
             }
-        }
+        // A widget drawn while startup held the lock is blank, and the owner may already have left.
+        }.invokeOnCompletion { LedgerWidget.refresh(applicationContext) }
     }
 
     override fun onResume() {

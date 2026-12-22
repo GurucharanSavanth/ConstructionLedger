@@ -1,13 +1,20 @@
 package com.constructioncost.nativeapp
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
@@ -37,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -67,10 +75,28 @@ internal fun widgetModel(projectId: String, summary: LedgerSummary, plans: List<
     return WidgetModel(projectId, next?.id, next?.title ?: "No payments planned", due, day, days != null && days < 0, money)
 }
 
+internal fun nextMidnight(today: LocalDate, zone: ZoneId) = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+
+/** The narrow and large-text form of the money: one text, which shrinks until no line wraps or is cut. */
+private fun stack(context: Context, money: WidgetMoney) = SpannableStringBuilder().apply {
+    fun line(text: String, vararg spans: Any) {
+        if (isNotEmpty()) append('\n')
+        val start = length
+        append(text)
+        spans.forEach { setSpan(it, start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+    }
+    fun colour(id: Int) = ForegroundColorSpan(context.getColor(id))
+    line("Unpaid bills", RelativeSizeSpan(0.6f), colour(R.color.widget_muted))
+    line(money.unpaid, StyleSpan(Typeface.BOLD))
+    // Late plans are not part of the unpaid bills, so they are named.
+    money.late?.let { line("Plans: $it", RelativeSizeSpan(0.6f), StyleSpan(Typeface.BOLD), colour(R.color.widget_brick)) }
+}
+
 object LedgerWidget {
     internal const val TARGET_EXTRA = "widgetTarget"
     internal val AMOUNTS = booleanPreferencesKey("widget_amounts")
     private const val SMALL_BELOW_DP = 250
+    private const val CHIP_FROM_DP = 360
 
     private fun ids(context: Context) = AppWidgetManager.getInstance(context)
         .getAppWidgetIds(ComponentName(context, LedgerWidgetProvider::class.java))
@@ -80,22 +106,29 @@ object LedgerWidget {
         try {
             val ids = ids(context)
             if (ids.isEmpty()) return
-            context.sendBroadcast(Intent(context, LedgerWidgetProvider::class.java)
-                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+            context.sendBroadcast(update(context, ids))
         } catch (failure: Exception) {
             Log.w("LedgerWidget", "Could not refresh the widget: ${failure.javaClass.simpleName}")
         }
     }
+
+    private fun update(context: Context, ids: IntArray) = Intent(context, LedgerWidgetProvider::class.java)
+        .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE).putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
 
     internal suspend fun draw(context: Context) {
         val model = try { read(context) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { Log.w("LedgerWidget", "The widget shows nothing: ${failure.javaClass.simpleName}"); WidgetModel() }
         val manager = AppWidgetManager.getInstance(context)
-        ids(context).forEach { id ->
+        val ids = ids(context)
+        ids.forEach { id ->
             val width = manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
-            manager.updateAppWidget(id, views(context, model, small = width in 1 until SMALL_BELOW_DP))
+            manager.updateAppWidget(id, views(context, model, small = width in 1 until SMALL_BELOW_DP, width = width))
         }
+        // "Due tomorrow" is only true today, so draw again after midnight. Inexact, so it needs no permission.
+        if (ids.isNotEmpty()) context.getSystemService(AlarmManager::class.java).setWindow(AlarmManager.RTC,
+            nextMidnight(LocalDate.now(), ZoneId.systemDefault()), 10 * 60_000L,
+            PendingIntent.getBroadcast(context, 0, update(context, ids), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     }
 
     /** Opens the ledger the way the reminder job does, but draws nothing instead of waiting or retrying. */
@@ -109,7 +142,7 @@ object LedgerWidget {
             if (recovery.inspectBeforeOpen() == LedgerRecoveryState.NEW_INSTALL || recovery.isRecoveryRequired()) return WidgetModel()
             val repository = app.repository
             // Checked once per process: the integrity check is slow on a large ledger.
-            if (!(app.startupCompleted && recovery.isLedgerValidated())) {
+            if (!recovery.isLedgerValidated()) {
                 try { repository.validateStorage() }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
@@ -143,48 +176,54 @@ object LedgerWidget {
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    internal fun views(context: Context, model: WidgetModel, small: Boolean): RemoteViews {
+    /** [width] is the widget's width in dp, 0 while the launcher has not said. */
+    internal fun views(context: Context, model: WidgetModel, small: Boolean, width: Int = 0): RemoteViews {
         val project = model.projectId
         val layout = when { project == null -> R.layout.widget_blank; small -> R.layout.widget_small; else -> R.layout.widget_wide }
         val views = RemoteViews(context.packageName, layout)
         views.setOnClickPendingIntent(R.id.widget_root, open(context, project, null))
         if (project == null) return views
+        // The launcher reuses the view it has, so every conditional property is set on every draw, both ways.
         // At large text there is less room than words: tighter edges, a one-line title, no chip beside the figure and no bar.
-        val large = context.resources.configuration.fontScale > 1.3f
-        if (large) {
-            val edge = (12 * context.resources.displayMetrics.density).toInt()
-            views.setViewPadding(R.id.widget_root, edge, edge, edge, edge)
-            views.setInt(R.id.widget_title, "setMaxLines", 1)
-        }
+        val fontScale = context.resources.configuration.fontScale
+        val large = fontScale > 1.3f
+        val edge = ((if (large) 12 else 20) * context.resources.displayMetrics.density).toInt()
+        views.setViewPadding(R.id.widget_root, edge, edge, edge, edge)
+        views.setInt(R.id.widget_title, "setMaxLines", if (large) 1 else 2)
         val mark = if (model.late) R.drawable.widget_mark_late else R.drawable.widget_mark_plan
         val urgent = context.getColor(if (model.late) R.color.widget_brick else R.color.widget_muted)
         views.setTextViewText(R.id.widget_title, model.title)
         if (small) {
             views.setImageViewResource(R.id.widget_mark, mark)
+            // A single word gets one line, so it shrinks instead of breaking in two.
+            views.setInt(R.id.widget_day, "setMaxLines", if (' ' in model.day) 2 else 1)
             views.setTextViewText(R.id.widget_day, model.day)
-            if (model.late) views.setTextColor(R.id.widget_day, urgent)
+            views.setTextColor(R.id.widget_day, context.getColor(if (model.late) R.color.widget_brick else R.color.widget_ink))
             return views
         }
         val money = model.money
+        // A late chip beside the figure needs width; without it the late plans get a line of their own.
+        val stacked = money != null && (large || money.late != null && width in 1 until (CHIP_FROM_DP * fontScale).toInt())
+        val beside = money.takeUnless { stacked }
         views.setViewVisibility(R.id.widget_next, if (money == null) View.VISIBLE else View.GONE)
-        views.setViewVisibility(R.id.widget_money, if (money == null) View.GONE else View.VISIBLE)
+        views.setViewVisibility(R.id.widget_money, if (beside == null) View.GONE else View.VISIBLE)
+        views.setViewVisibility(R.id.widget_stack, if (stacked) View.VISIBLE else View.GONE)
         if (money == null) {
             views.setImageViewResource(R.id.widget_mark, mark)
             views.setTextViewText(R.id.widget_due, model.due)
             views.setTextColor(R.id.widget_due, urgent)
-        } else {
-            views.setTextViewText(R.id.widget_label, if (large && money.late != null) "Unpaid, ${money.late}" else "Unpaid bills")
-            views.setTextViewText(R.id.widget_unpaid, money.unpaid)
-            if (money.late != null && !large) {
-                views.setTextViewText(R.id.widget_late, money.late)
-                views.setViewVisibility(R.id.widget_late, View.VISIBLE)
-            }
-            if (money.settledPerMille != null && !large) {
-                views.setProgressBar(R.id.widget_split, 1000, money.settledPerMille, false)
-                views.setContentDescription(R.id.widget_split, money.spoken)
-                views.setViewVisibility(R.id.widget_split, View.VISIBLE)
-            }
         }
+        // Hidden figures are emptied too, so none stays behind in the launcher.
+        views.setTextViewText(R.id.widget_label, if (beside == null) "" else "Unpaid bills")
+        views.setTextViewText(R.id.widget_unpaid, beside?.unpaid.orEmpty())
+        views.setTextViewText(R.id.widget_late, beside?.late.orEmpty())
+        views.setViewVisibility(R.id.widget_late, if (beside?.late == null) View.GONE else View.VISIBLE)
+        views.setInt(R.id.widget_stack, "setMaxLines", if (money?.late == null) 2 else 3)
+        views.setTextViewText(R.id.widget_stack, if (stacked) stack(context, money!!) else "")
+        val share = money?.settledPerMille.takeUnless { large }
+        views.setProgressBar(R.id.widget_split, 1000, share ?: 0, false)
+        views.setContentDescription(R.id.widget_split, if (share == null) "" else money!!.spoken)
+        views.setViewVisibility(R.id.widget_split, if (share == null) View.GONE else View.VISIBLE)
         views.setOnClickPendingIntent(R.id.widget_pay, open(context, project, model.planId?.let { "pay:$it" } ?: "pay"))
         views.setOnClickPendingIntent(R.id.widget_add, open(context, project, "add"))
         return views

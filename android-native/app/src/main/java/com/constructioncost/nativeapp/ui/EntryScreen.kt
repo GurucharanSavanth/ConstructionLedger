@@ -43,11 +43,12 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
     }.readLedger(vm)
     val expenses = loadedExpenses.orEmpty()
     val visibleExpenses = expenses.take(75)
-    var modeConfirmation by remember { mutableStateOf<String?>(null) }
-    var discard by remember { mutableStateOf(false) }
-    var review by remember { mutableStateOf(false) }
+    // A dialog belongs to one draft: a widget button can load another while this screen stays open.
+    var modeConfirmation by remember(draft.id) { mutableStateOf<String?>(null) }
+    var discard by remember(draft.id) { mutableStateOf(false) }
+    var review by remember(draft.id) { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
-    var duplicateInvoices by remember { mutableStateOf(emptyList<ExpenseRow>()) }
+    var duplicateInvoices by remember(draft.id) { mutableStateOf(emptyList<ExpenseRow>()) }
     val scope = rememberCoroutineScope()
     val cost = draft.kind !in listOf("Payment", "Plan", "Contract", "Allocate advance", "Work log")
     val editing = draft.get("revision").isNotBlank()
@@ -315,7 +316,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
     val lines = remember(text) { if (text.isBlank()) emptyList() else LedgerViewModel.readLines(text) }
     var editId by rememberSaveable(draft.id) { mutableStateOf<String?>(null) }
     var adding by rememberSaveable(draft.id) { mutableStateOf(false) }
-    var chargesConfirmation by remember { mutableStateOf<Boolean?>(null) }
+    var chargesConfirmation by remember(draft.id) { mutableStateOf<Boolean?>(null) }
     if (lines.isNotEmpty()) {
         Toggle("Invoice discount, tax and charges", draft.get("invoiceCharges") == "true", { enabled ->
             if (draft.get("revision").isNotBlank()) chargesConfirmation = enabled

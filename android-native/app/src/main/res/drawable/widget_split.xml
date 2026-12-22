@@ -3,9 +3,18 @@
     <item android:id="@android:id/background">
         <shape><solid android:color="@color/widget_unpaid" /><corners android:radius="6dp" /></shape>
     </item>
+    <!-- The settled part ends in a 2dp strip of the card, so the two parts are not told apart by colour alone. -->
     <item android:id="@android:id/progress">
-        <clip>
-            <shape><solid android:color="@color/widget_settled" /><corners android:radius="6dp" /></shape>
-        </clip>
+        <scale android:scaleGravity="start" android:scaleWidth="100%">
+            <layer-list>
+                <item><shape><solid android:color="@color/widget_ground" /></shape></item>
+                <item android:right="2dp">
+                    <shape>
+                        <solid android:color="@color/widget_settled" />
+                        <corners android:bottomLeftRadius="6dp" android:topLeftRadius="6dp" />
+                    </shape>
+                </item>
+            </layer-list>
+        </scale>
     </item>
 </layer-list>

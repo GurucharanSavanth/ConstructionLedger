@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- ponytail: the system redraws once a day, so "days overdue" rolls over then, not at midnight. -->
+<!-- Each draw asks for another just after midnight; the daily update is the fallback. 196dp is what the top and buttons need at 1.3 text. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_blank"
-    android:minHeight="180dp"
-    android:minResizeHeight="180dp"
+    android:minHeight="196dp"
+    android:minResizeHeight="196dp"
     android:minResizeWidth="110dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/widget_blank"
+    android:description="@string/widget_description"
+    android:previewLayout="@layout/widget_wide"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="4"
