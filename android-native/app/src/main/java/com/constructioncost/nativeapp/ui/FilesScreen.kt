@@ -14,6 +14,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -84,15 +85,19 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
             Box(Modifier.padding(start = 24.dp, end = 12.dp).testTag("files")) {
                 PageHeading("Files", "") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        RoundAction("Search files", R.drawable.ic_search, Color.Transparent) { searching = !searching }
                         actions.capturePhoto?.let { take -> RoundAction("Take a photo", R.drawable.ic_file_camera, WebColors.blue, Color.White) { take(project) } }
                         RoundAction("Add files", R.drawable.ic_add, WebColors.mint) { adding = true }
                     }
                 }
             }
         }
-        actions.manageCapturedPhotos?.let { review ->
-            item(key = "kept") { TextButton({ review(project) }, Modifier.padding(horizontal = 12.dp).heightIn(min = 48.dp)) { Text("Kept camera photos") } }
+        item(key = "tools") {
+            FlowRow(Modifier.padding(horizontal = 12.dp)) {
+                // In words, so it is not taken for the top bar's search. Closing also clears, so nothing filters unseen.
+                val open = searching || query.isNotBlank()
+                TextButton({ searching = !open; query = "" }, Modifier.heightIn(min = 48.dp)) { Text(if (open) "Close file search" else "Search files") }
+                actions.manageCapturedPhotos?.let { review -> TextButton({ review(project) }, Modifier.heightIn(min = 48.dp)) { Text("Kept camera photos") } }
+            }
         }
         item(key = "chips") {
             ChipStrip {
@@ -107,7 +112,7 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
                 }
             }
         }
-        // Once words are typed the box stays, so a hidden search never filters unseen.
+        // Words kept through recreation always bring their box with them.
         if (searching || query.isNotBlank()) item(key = "search") {
             Field("Search file names, categories and notes", query, { query = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), showLabel = false)
         }
@@ -115,7 +120,10 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
             Text("${matching.size} of ${documents.size} files", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), color = WebColors.muted,
                 style = MaterialTheme.typography.bodyMedium)
         }
-        if (matching.isEmpty()) item(key = "empty") { EmptyPanel("No files found", "Add drawings, photos, receipts, CAD files or documents of any format.") }
+        if (matching.isEmpty()) item(key = "empty") {
+            EmptyPanel("No files found", if (documents.isEmpty()) "Add drawings, photos, receipts, CAD files or documents of any format."
+                else "Nothing matches. Choose All or change the search.")
+        }
         itemsIndexed(grid, key = { _, row -> row.first().id }, contentType = { _, _ -> "tiles" }) { index, row ->
             Row(Modifier.fillMaxWidth().cardRow(index == 0, index == grid.lastIndex).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { file -> FileTile(file, store, tileSize, large, Modifier.weight(1f)) { detail(file.id, "DOCUMENT") } }
@@ -125,7 +133,7 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
         if (drawings.isNotEmpty()) {
             item(key = "drawings") { GroupLabel("Drawings") }
             itemsIndexed(drawings, key = { _, file -> file.id }, contentType = { _, _ -> "drawing" }) { index, file ->
-                DrawingRow(file, drawingSummary(file, revisions[file.parentId ?: file.id] ?: 1), store, Modifier.cardRow(index == 0, index == drawings.lastIndex)) {
+                DrawingRow(file, drawingSummary(file, revisions), store, Modifier.cardRow(index == 0, index == drawings.lastIndex)) {
                     detail(file.id, "DOCUMENT")
                 }
             }
@@ -175,7 +183,7 @@ private fun FileGlyph(file: AttachmentInfo, modifier: Modifier = Modifier) {
                 }
             }
         }
-        if (glyph == Glyph.FILE) Text(fileTypeLabel(file), Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), color = WebColors.ink,
+        if (glyph == Glyph.FILE) Text(fileTypeLabel(file), Modifier.align(BiasAlignment(0f, .35f)), color = WebColors.ink,
             fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
@@ -202,7 +210,7 @@ private fun LinkBadge(referenceCount: Int, modifier: Modifier = Modifier) {
 
 @Composable
 private fun FileTile(file: AttachmentInfo, store: AttachmentStore, size: Dp, large: Boolean, modifier: Modifier, open: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(tileCorner)).clickable(role = Role.Button, onClick = open), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(modifier.clickable(role = Role.Button, onClick = open), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box {
             FileImage(file, store, size, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(tileCorner)))
             LinkBadge(file.referenceCount, Modifier.align(Alignment.BottomEnd).padding(7.dp))
@@ -353,7 +361,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                             OutlinedButton({ linkPage-- }, Modifier.weight(1f), enabled = linkPage > 0) { Text("Previous records") }
                             OutlinedButton({ linkPage++ }, Modifier.weight(1f), enabled = linkCandidates.size > 75) { Text("Next records") }
                         }
-                        Button({
+                        FilledTonalButton({
                             val selectedType = linkType
                             val selectedId = linkTarget
                             vm.command("Document linked") {
@@ -394,7 +402,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             }
             item(key = "document-details-${row.id}") {
                 WhiteCard {
-                    Section("Document details") {
+                    Section("Edit details") {
                         Text("SHA-256 ${row.sha256}")
                         Choice("Suggested category", documentCategory, DocumentPolicy.categories.map { it to it }, { documentCategory = it })
                         Field("Category", documentCategory, { documentCategory = it })
@@ -410,7 +418,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                         Text("Choose a stage or keep your custom Work text.", style = MaterialTheme.typography.bodySmall)
                         Field("Place", documentPlace, { documentPlace = it })
                         Field("Notes", documentNotes, { documentNotes = it }, multiline = true)
-                        Button({ vm.command("Document details saved") {
+                        FilledTonalButton({ vm.command("Document details saved") {
                             vm.repository.saveAttachmentDetails(row.id, row.revision, documentCategory, documentStatus,
                                 documentRevisionLabel, documentWork, documentPlace, documentNotes)
                         } }, enabled = !state.saving) { Text("Save document details") }

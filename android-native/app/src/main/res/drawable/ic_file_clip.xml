@@ -1,6 +1,9 @@
 <!-- Paper clip, drawn for the Files screen in the Material Symbols Rounded style, Apache-2.0 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="960" android:viewportHeight="960">
-    <path android:strokeColor="#FF000000" android:strokeWidth="80" android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M330,640V300A150,150 0 0 1 630,300V640A105,105 0 0 1 420,640V330" />
+    <!-- Slanted: upright it reads as a zero beside the count. -->
+    <group android:rotation="45" android:pivotX="480" android:pivotY="480">
+        <path android:strokeColor="#FF000000" android:strokeWidth="80" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M330,640V300A150,150 0 0 1 630,300V640A105,105 0 0 1 420,640V330" />
+    </group>
 </vector>
