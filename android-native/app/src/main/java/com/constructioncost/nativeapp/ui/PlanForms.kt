@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.*
@@ -293,6 +294,16 @@ internal fun ContractForm(form: PayContext) {
                 if (editing && rows.length() > 0) Text(if (custom) "Your own amounts are kept. They must add up to the agreed amount."
                     else "A new amount is shared across all ${rows.length()}. Dates stay the same.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 if (editing && custom) TextButton({ form.change("schedules", "") }, Modifier.heightIn(min = 48.dp)) { Text("Use original dates and proportions") }
+                // Column names while the cells sit side by side; at larger text each field still carries its own name.
+                if (rows.length() > 0 && !largeText()) Column {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("No.", Modifier.width(30.dp), color = WebColors.muted, style = MaterialTheme.typography.labelLarge)
+                        Text("Due", Modifier.weight(1f), color = WebColors.muted, style = MaterialTheme.typography.labelLarge)
+                        Text("Amount (₹)", Modifier.weight(1f), color = WebColors.muted, style = MaterialTheme.typography.labelLarge,
+                            textAlign = TextAlign.End)
+                    }
+                    HorizontalDivider(Modifier.padding(top = 6.dp), thickness = 2.dp, color = WebColors.ink)
+                }
                 rows.objects().forEachIndexed { index, row ->
                     PayInstalment(index + 1, row.getString("date"), row.getString("amount"), row.optLong("paid"), amounts[index],
                         { edit(index, "date", it) }, { edit(index, "amount", it) })
