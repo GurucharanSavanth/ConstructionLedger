@@ -36,7 +36,7 @@ internal fun AddList(vm: LedgerViewModel, target: (String) -> Unit, open: (Strin
     val editing = draft.get("revision").isNotBlank()
     Surface(Modifier.fillMaxSize().padding(top = 8.dp), shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp), color = Color.White) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 26.dp, end = 26.dp, top = 22.dp, bottom = 28.dp)) {
-            item { Text("What happened?", Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium) }
+            item { Text("What happened?", Modifier.padding(bottom = 16.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall) }
             if (draft.hasContent) item {
                 val title = webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: draft.kind
                 // A saved plan, contract or work log being changed is not a bill.
@@ -97,7 +97,7 @@ internal fun KeepOrDiscard(vm: LedgerViewModel, target: String?) {
     BillSheet(vm::cancelDraftReplacement) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             Text("You have an unfinished entry", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = WebColors.soft) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = WebColors.soft, contentColor = WebColors.ink) {
                 Column(Modifier.padding(22.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         RecordMark(entryMark(draft.kind), size = 46.dp)

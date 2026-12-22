@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
@@ -391,7 +392,7 @@ private fun TypedAmount(label: String, value: String, change: (String) -> Unit, 
     val size = (46f / (LocalDensity.current.fontScale / 1.3f).coerceAtLeast(1f)).sp
     val style = MaterialTheme.typography.headlineSmall.copy(fontSize = size, lineHeight = size * 1.25f, color = WebColors.ink)
     BasicTextField(value, change, Modifier.fillMaxWidth().then(if (error == null) Modifier else Modifier.semantics { error(error) }),
-        enabled = enabled, singleLine = true, textStyle = style, cursorBrush = SolidColor(WebColors.blue),
+        enabled = enabled, singleLine = true, textStyle = style, cursorBrush = SolidColor(WebColors.blue), visualTransformation = indianGrouping,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
         decorationBox = { input ->
             Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -453,9 +454,10 @@ private fun QuantityRate(draft: EntryDraft, change: (String, String) -> Unit, wa
         WithUnit({ BillInput(quantity, { change("quantity", it) }, it,
             label = if (was != null && was != quantity) "Quantity, was $was" else "Quantity", numeric = true) },
             { UnitButton("Quantity unit", from) { change("quantityUnit", it) } })
-        WithUnit({ BillInput(draft.get("rate"), { change("rate", it) }, it, label = "Rate (₹)", numeric = true,
-            error = "Unsupported unit conversion.".takeIf { !unitsConvert(from, to) }) },
+        WithUnit({ BillInput(draft.get("rate"), { change("rate", it) }, it, label = "Rate (₹)", numeric = true) },
             { UnitButton("Rate unit", to, "per ") { change("rateUnit", it) } })
+        // On its own line, so the unit button stays level with its box.
+        if (!unitsConvert(from, to)) ErrorText("Unsupported unit conversion.")
         if (typedMultiplier) BillInput(multiplier, { change("multiplier", it) }, Modifier.fillMaxWidth(), label = "Multiply by", numeric = true)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
             Text(unitHint(quantity, from, to).orEmpty(), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
@@ -471,13 +473,17 @@ private fun BillSupplier(vm: LedgerViewModel, draft: EntryDraft, vendors: List<V
     val chosen = vendors.firstOrNull { it.id == draft.get("vendor") }
     val name = draft.get("supplierName", chosen?.name.orEmpty())
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // At very large text the mark moves under the box, or it cuts the name.
+        val saved = chosen != null && name.isNotBlank()
+        val mark: @Composable () -> Unit = { Text("✓ Saved", color = WebColors.settled, style = MaterialTheme.typography.titleSmall) }
         BillInput(name, { value ->
             change("supplierName", value)
             change("vendor", vendors.firstOrNull { it.name.equals(value.trim(), true) }?.id.orEmpty())
         }, label = label, placeholder = "Optional", error = "Pick a saved supplier, or add a new one.".takeIf { failed },
-            trailing = if (chosen == null || name.isBlank()) null else ({ Text("✓ Saved", color = WebColors.settled, style = MaterialTheme.typography.titleSmall) }))
+            trailing = mark.takeIf { saved && !largeText() })
+        if (saved && largeText()) mark()
         if (name.isNotBlank() && chosen == null) {
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(17.dp), color = WebColors.soft) {
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(17.dp), color = WebColors.soft, contentColor = WebColors.ink) {
                 Column {
                     vendors.filter { it.name.contains(name.trim(), true) }.take(5).forEach { vendor ->
                         SupplierOption("vendors", vendor.name, "Saved supplier") { change("vendor", vendor.id); change("supplierName", vendor.name) }
@@ -552,13 +558,14 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
     attach: (Set<String>) -> Unit, close: () -> Unit) {
     DetailCard("Receipt", close) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            actions.capturePhoto?.let { capture -> SoftButton("Take photo") { capture(project) } }
+            actions.capturePhoto?.let { capture -> SoftButton("Take photo", icon = "camera") { capture(project) } }
             SoftButton("Choose file", icon = "documents") { actions.importDocument(project) }
         }
         files.filter { it.id in selected }.forEach { file ->
             FileRow(file, "On this bill") {
-                TextButton({ actions.viewDocument(file) }, Modifier.heightIn(min = 48.dp)) { Text("View ${file.name}") }
-                TextButton({ attach(selected - file.id) }, Modifier.heightIn(min = 48.dp)) { Text("Unlink ${file.name}") }
+                // Short words on the buttons; TalkBack still hears which file.
+                TextButton({ actions.viewDocument(file) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "View ${file.name}" }) { Text("View") }
+                TextButton({ attach(selected - file.id) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Unlink ${file.name}" }) { Text("Unlink") }
             }
         }
         val others = files.filter { it.id !in selected }.sortedByDescending { it.createdAt }
@@ -580,9 +587,12 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
 private fun FileRow(file: AttachmentInfo, note: String, buttons: @Composable FlowRowScope.() -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).widthIn(min = 160.dp)) {
-            Text(file.name, style = MaterialTheme.typography.titleMedium)
-            Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.weight(1f).widthIn(min = 160.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            WebIcon("documents", tint = WebColors.ink)
+            Column {
+                Text(file.name, style = MaterialTheme.typography.titleMedium)
+                Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+            }
         }
         buttons()
     }

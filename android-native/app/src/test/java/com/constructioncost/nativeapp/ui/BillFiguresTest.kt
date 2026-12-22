@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.ui.text.AnnotatedString
 import com.constructioncost.nativeapp.domain.ExpenseLineInput
 import com.constructioncost.nativeapp.domain.Money
 import org.junit.Assert.assertEquals
@@ -53,6 +54,18 @@ class BillFiguresTest {
             referenceQuantity(draft("quantity" to "850", "quantityUnit" to "kg", "rate" to "62000", "rateUnit" to "tonne")))
         assertEquals("40 at ₹420", referenceQuantity(draft("quantity" to "40", "rate" to "420")))
         assertNull(referenceQuantity(draft()))
+    }
+
+    @Test fun aTypedAmountIsGroupedTheIndianWayAndTheCursorStaysOnItsDigit() {
+        fun shown(text: String) = indianGrouping.filter(AnnotatedString(text))
+        assertEquals("16,800", shown("16800").text.text)
+        assertEquals("1,23,45,678.50", shown("12345678.50").text.text)
+        assertEquals("800.5", shown("800.5").text.text)
+        // Anything that is not plain digits is drawn as typed.
+        assertEquals("12,000", shown("12,000").text.text)
+        val cursor = shown("134400").offsetMapping
+        assertEquals(listOf(0, 1, 3, 4, 6, 7, 8), (0..6).map(cursor::originalToTransformed))
+        assertEquals(listOf(0, 1, 1, 2, 3, 3, 4, 5, 6), (0..8).map(cursor::transformedToOriginal))
     }
 
     @Test fun costCashAndUnpaidStaySeparate() {

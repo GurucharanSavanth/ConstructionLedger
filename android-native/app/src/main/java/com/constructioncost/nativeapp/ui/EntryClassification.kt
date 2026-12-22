@@ -106,7 +106,9 @@ internal fun ClassificationSheet(
                 Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 IconButton(dismiss, Modifier.size(48.dp).semantics { contentDescription = "Close" }) { WebIcon("close", tint = WebColors.ink) }
             }
-            Field("Search $label", query, { query = it }, showLabel = false)
+            val plural = when (kindDimension(kind)) { "WORK" -> "stages"; "PLACE" -> "places"; else -> "cost heads" }
+            BillInput(query, { query = it }, description = "Search $plural", placeholder = "Search $plural",
+                leading = { WebIcon("search", Modifier.size(22.dp), WebColors.muted) })
             val place = levelNode?.let { " in ${it.name}" }.orEmpty()
             // Mirrors the repository rule (same kind and parent, trimmed, case-insensitive, active) so the existing one can be picked instead.
             fun clash(value: String) = classes.firstOrNull { !it.archived && it.kind == createKind && it.parentId == createParentId && it.name.trim().equals(value, true) }
@@ -191,7 +193,7 @@ internal fun ClassificationSheet(
                                     }
                                 }
                             }
-                            item(key = "all-title") { Text("All categories", Modifier.padding(vertical = 8.dp).semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall) }
+                            item(key = "all-title") { Text("All $plural", Modifier.padding(vertical = 8.dp).semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall) }
                         }
                         item(key = "none") { CategoryRow("Not set", selected.isNullOrBlank(), false) { pick("") } }
                     }
@@ -221,10 +223,12 @@ internal fun CategoryRow(text: String, selected: Boolean, opens: Boolean, enter:
         HorizontalDivider(color = WebColors.line)
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClickLabel = if (opens) "Open" else "Select", role = Role.Button, onClick = click)
             .semantics { this.selected = selected }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-            // The row already announces "selected" and its action; keep TalkBack from reading the symbols.
-            if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = WebColors.settled, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(0.001f))
+            // The tick stays beside the name, and the arrows line up at the right edge.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                // The row already announces "selected" and its action; keep TalkBack from reading the symbols.
+                if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = WebColors.settled, fontWeight = FontWeight.Bold)
+            }
             if (opens) Text("›", Modifier.clearAndSetSemantics {}, color = WebColors.ink, style = MaterialTheme.typography.titleLarge)
             if (enter != null) TextButton(enter, Modifier.size(48.dp).semantics { contentDescription = "Open $text" }) {
                 Text("›", color = WebColors.ink, style = MaterialTheme.typography.titleLarge)

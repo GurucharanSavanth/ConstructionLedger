@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -167,9 +169,11 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                         { UnitButton("Quantity unit", quantityUnit) { quantityUnit = it } })
                 }
                 item {
-                    WithUnit({ BillInput(rate, { rate = it }, it, label = if (calculated) "Rate (₹)" else "Rate (optional, ₹)", numeric = true,
-                        error = "Unsupported unit conversion.".takeIf { calculated && !unitsConvert(quantityUnit, rateUnit) }) },
-                        { UnitButton("Rate unit", rateUnit, "per ") { rateUnit = it } })
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WithUnit({ BillInput(rate, { rate = it }, it, label = if (calculated) "Rate (₹)" else "Rate (optional, ₹)", numeric = true) },
+                            { UnitButton("Rate unit", rateUnit, "per ") { rateUnit = it } })
+                        if (calculated && !unitsConvert(quantityUnit, rateUnit)) ErrorText("Unsupported unit conversion.")
+                    }
                 }
                 if (calculated) item {
                     if (multiplier != "1" || multiplierOpen) BillInput(multiplier, { multiplier = it }, Modifier.fillMaxWidth(), label = "Multiply by", numeric = true)
@@ -179,8 +183,16 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         HorizontalDivider(color = WebColors.line)
                         SmallHeading("For this line only")
-                        Choice("Kind of cost", nature, costNatureOptions.map { it.first to natureLabel(it.first) }, { nature = it },
-                            allowNone = false, emptyLabel = natureLabel(""))
+                        Box {
+                            var choosing by remember { mutableStateOf(false) }
+                            ValueChip("Kind of cost", natureLabel(nature)) { choosing = true }
+                            DropdownMenu(choosing, { choosing = false }) {
+                                costNatureOptions.forEach { (key, _) ->
+                                    DropdownMenuItem({ Text(natureLabel(key), fontWeight = if (key == nature) FontWeight.Bold else FontWeight.Normal) },
+                                        { choosing = false; nature = key }, Modifier.semantics { selected = key == nature })
+                                }
+                            }
+                        }
                         SmallHeading("Same as the bill unless you change it")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(Triple("COST", "Cost head", lineCost), Triple("WORK", "Stage", lineWork), Triple("PLACE", "Place", linePlace))

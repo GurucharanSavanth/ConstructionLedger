@@ -109,10 +109,10 @@ class EntryFlowTest {
         assertEquals(category.id, EntryDraft.read(storedDraft).get("COST"))
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(filled)
         compose.onNode(filled).performClick()
-        compose.onNodeWithText("Search Cost head").performTextInput("Pool equip")
+        compose.onNodeWithText("Search cost heads").performTextInput("Pool equip")
         compose.waitUntil(30_000) { compose.onAllNodes(hasText("Pool equipment") and hasClickAction() and !hasText("Cost head") and !hasSetTextAction()).fetchSemanticsNodes().size == 1 }
         compose.onNodeWithContentDescription("Close").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Search Cost head").fetchSemanticsNodes().isEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Search cost heads").fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { repository.classifications("default-project").first().any { it.name == "Pool equipment" } })
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What did you buy?"))
         compose.onNodeWithText("What did you buy?").performTextInput("Pump")

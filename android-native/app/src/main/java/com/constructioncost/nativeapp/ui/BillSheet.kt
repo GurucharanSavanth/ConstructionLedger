@@ -35,12 +35,14 @@ import androidx.compose.ui.window.DialogProperties
 /** A sheet from the foot of the screen. It does not swipe away, so a scroll cannot lose what was typed in it. */
 @Composable
 internal fun BillSheet(dismiss: () -> Unit, tapOutsideCloses: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().pointerInput(tapOutsideCloses) { detectTapGestures { if (tapOutsideCloses) dismiss() } }.safeDrawingPadding().padding(top = 24.dp),
+    // Edge to edge, so the white sheet reaches the foot of the screen; its content keeps clear of the bars and keyboard.
+    Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        Box(Modifier.fillMaxSize().pointerInput(tapOutsideCloses) { detectTapGestures { if (tapOutsideCloses) dismiss() } }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).padding(top = 24.dp),
             contentAlignment = Alignment.BottomCenter) {
             Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth().pointerInput(Unit) { detectTapGestures { } },
                 shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp), color = Color.White, contentColor = WebColors.ink) {
-                Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)) {
+                Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)) {
                     Box(Modifier.align(Alignment.CenterHorizontally).padding(bottom = 14.dp).size(44.dp, 5.dp).background(WebColors.fieldBorder, CircleShape))
                     content()
                 }
@@ -72,7 +74,7 @@ internal fun SmallHeading(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun BillInput(value: String, change: (String) -> Unit, modifier: Modifier = Modifier, label: String? = null,
     description: String? = null, placeholder: String = "", numeric: Boolean = false, enabled: Boolean = true, error: String? = null,
-    alignEnd: Boolean = false, trailing: (@Composable () -> Unit)? = null) {
+    alignEnd: Boolean = false, trailing: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     BasicTextField(value, change, modifier.then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
@@ -89,6 +91,7 @@ internal fun BillInput(value: String, change: (String) -> Unit, modifier: Modifi
                     .border(if (focused || error != null) 2.dp else 1.5.dp,
                         when { error != null -> WebColors.alertText; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(17.dp))
                     .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    leading?.invoke()
                     Box(Modifier.weight(1f), contentAlignment = if (alignEnd) Alignment.CenterEnd else Alignment.CenterStart) {
                         if (value.isEmpty() && placeholder.isNotEmpty()) Text(placeholder, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                         input()
