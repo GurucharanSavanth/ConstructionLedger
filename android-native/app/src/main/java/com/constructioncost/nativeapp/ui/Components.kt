@@ -52,7 +52,7 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
     BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
         .then(if (error == null) Modifier else Modifier.semantics { error(error) }), enabled = enabled,
         singleLine = !multiline, minLines = if (multiline) 3 else 1,
-        interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink),
+        interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink, textAlign = align),
         cursorBrush = SolidColor(WebColors.blue),
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else if (password) KeyboardType.Password else KeyboardType.Text,
             capitalization = if (numeric || password) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, imeAction = imeAction),
@@ -65,7 +65,8 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
                 .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
                 // [trailing] is a sign inside the box, after the text. The input keeps its place when the sign comes and goes.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f), contentAlignment = if (align == TextAlign.End) Alignment.TopEnd else Alignment.TopStart) {
+                    // The input fills the box, so [align] has the whole width to work in.
+                    Box(Modifier.weight(1f), propagateMinConstraints = true) {
                         if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
                         input()
                     }
