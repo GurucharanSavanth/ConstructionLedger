@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -37,9 +36,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
     val notes = remember(project, type) { if (type == "NOTE") vm.repository.notes(project) else flowOf(emptyList()) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val files = remember(project, type) { if (type in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "DOCUMENT")) vm.repository.attachments(project) else flowOf(emptyList()) }
-        .readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val classifications = remember(project, type) { if (type == "DOCUMENT") vm.repository.classifications(project) else flowOf(emptyList()) }
+    val files = remember(project, type) { if (type in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND")) vm.repository.attachments(project) else flowOf(emptyList()) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
     val billClassifications = remember(project, type) { if (type == "EXPENSE") vm.repository.classifications(project) else flowOf(emptyList()) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -55,7 +52,6 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         "INSTALMENT" -> "instalments"
         "COMMITMENT" -> "commitments"
         "NOTE" -> "activity_entries"
-        "DOCUMENT" -> "attachments"
         else -> ""
     }
     val audits = remember(id, auditTable, project) {
@@ -73,7 +69,6 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     var date by rememberSaveable(id) { mutableStateOf(LocalDate.now().toString()) }
     var refund by rememberSaveable(id) { mutableStateOf("") }
     var paymentCorrectionKey by rememberSaveable(id) { mutableStateOf(newId()) }
-    var name by rememberSaveable(id) { mutableStateOf("") }
     var action by remember { mutableStateOf("") }
     val payment = payments.firstOrNull { it.id == id && it.projectId == project }
     val receiptSnapshot = ledgerLookup(vm, payment?.id, audits) {
@@ -128,27 +123,8 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     val plan = plans.firstOrNull { it.id == id && it.projectId == project }
     val agreement = commitments.firstOrNull { it.id == id && it.projectId == project }
     val note = notes.firstOrNull { it.id == id && it.projectId == project }
-    val file = files.firstOrNull { it.id == id && it.projectId == project }
-    var linkRefresh by remember(id) { mutableIntStateOf(0) }
-    val linkSnapshot = ledgerLookup(vm, id, project, linkRefresh, audits) {
-        if (type == "DOCUMENT") vm.repository.attachmentLinks(id) else emptyList()
-    }
-    val links = linkSnapshot?.value.orEmpty()
-    var linkType by rememberSaveable(id) { mutableStateOf("EXPENSE") }
-    var linkQuery by rememberSaveable(id) { mutableStateOf("") }
-    var linkPage by rememberSaveable(id) { mutableIntStateOf(0) }
-    var linkTarget by rememberSaveable(id) { mutableStateOf("") }
-    var linkTargetLabel by rememberSaveable(id) { mutableStateOf("") }
-    var unlinkTarget by remember(id) { mutableStateOf<Pair<String, String>?>(null) }
-    val loadedLinkCandidates = remember(project, type, linkType, linkQuery, linkPage) {
-        if (type == "DOCUMENT" && linkQuery.length <= 200)
-            vm.repository.activity(project, 76, linkPage * 75, includeExpenses = true,
-                query = linkQuery, recordType = linkType)
-        else flowOf(emptyList())
-    }.readLedger(vm)
-    val linkCandidates = loadedLinkCandidates.orEmpty()
     if (fetchedExpense == null || fetchedPaymentExpense == null || receiptSnapshot == null ||
-        allocationSnapshot == null || linkSnapshot == null)
+        allocationSnapshot == null)
         return StartupScreen("Loading saved entry")
     val list = rememberLazyListState()
     // The move form opens under the cash card, often off screen. A new key means "Move it" was pressed again.
@@ -242,104 +218,12 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     { action = "archive agreement" }) { action = "cancel agreement" }
             }
             "NOTE" -> note?.let { row -> noteRecord(row, { vm.editNote(row, edit) }) { action = "delete note" } }
-            "DOCUMENT" -> file?.let { row ->
-                item { RecordCard(row.name, "${row.mimeType} · ${row.size} bytes · ${row.referenceCount} linked records") }
-                item(key = "document-details-${row.id}") {
-                    var documentCategory by rememberSaveable(row.id, row.revision) { mutableStateOf(row.category) }
-                    var documentStatus by rememberSaveable(row.id, row.revision) { mutableStateOf(row.status) }
-                    var documentRevisionLabel by rememberSaveable(row.id, row.revision) { mutableStateOf(row.revisionLabel) }
-                    var documentWork by rememberSaveable(row.id, row.revision) { mutableStateOf(row.work) }
-                    var documentPlace by rememberSaveable(row.id, row.revision) { mutableStateOf(row.place) }
-                    var documentNotes by rememberSaveable(row.id, row.revision) { mutableStateOf(row.notes) }
-                    Section("Document details") {
-                    Text("SHA-256 ${row.sha256}")
-                    Choice("Suggested category", documentCategory,
-                        com.constructioncost.nativeapp.platform.files.DocumentPolicy.categories.map { it to it }, { documentCategory = it })
-                    Field("Category", documentCategory, { documentCategory = it })
-                    Field("Status", documentStatus, { documentStatus = it })
-                    Field("Revision label", documentRevisionLabel, { documentRevisionLabel = it })
-                    Field("Work", documentWork, { documentWork = it })
-                    val stages = classifications.filter { it.kind == "STAGE" && it.parentId == null && !it.archived }
-                        .sortedWith(compareBy<ClassificationInfo> { it.sortOrder }.thenBy { it.name })
-                        .distinctBy { it.name }
-                    ClassificationChoice(vm, state.projectId, "Suggested work stage", stages.firstOrNull { it.name == documentWork }?.id ?: documentWork,
-                        stages.map { it.id to it.name }, classifications, "STAGE", nested = false,
-                        choose = { id -> documentWork = stages.firstOrNull { it.id == id }?.name.orEmpty() }, onCreated = { documentWork = it.name })
-                    Text("Choose a stage or keep your custom Work text.", style = MaterialTheme.typography.bodySmall)
-                    Field("Place", documentPlace, { documentPlace = it })
-                    Field("Notes", documentNotes, { documentNotes = it }, multiline = true)
-                    Button({ vm.command("Document details saved") {
-                        vm.repository.saveAttachmentDetails(row.id, row.revision, documentCategory, documentStatus,
-                            documentRevisionLabel, documentWork, documentPlace, documentNotes)
-                    } }, enabled = !state.saving) { Text("Save document details") }
-                } }
-                item { Button({ actions.viewDocument(row) }) { Text("View original") } }
-                item { OutlinedButton({ actions.newRevision(row) }) { Text("Import new revision") } }
-                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton({ actions.shareDocument(row.id) }) { Text("Share") }
-                    OutlinedButton({ actions.exportDocument(row) }) { Text("Save copy") }
-                } }
-                item { Field("Document name", name, { name = it }) }
-                item { OutlinedButton({ actions.renameDocument(row, name.trim()) }, enabled = name.isNotBlank()) { Text("Rename") } }
-                item { OutlinedButton({ file?.let(actions.deleteDocument) }) { Text("Delete original") } } // MainActivity asks for confirmation
-                item { Section("Link document to ledger entry") {
-                    Choice("Record type", linkType, listOf("EXPENSE" to "Expense", "PAYMENT" to "Payment", "NOTE" to "Work log"), {
-                        linkType = it; linkTarget = ""; linkTargetLabel = ""; linkPage = 0
-                    }, allowNone = false)
-                    Field("Search records", linkQuery, { linkQuery = it; linkPage = 0 })
-                    if (loadedLinkCandidates == null) Text("Loading records")
-                    if (linkQuery.length > 200) Text("Search must be 200 characters or less.", color = MaterialTheme.colorScheme.error)
-                    val options = linkCandidates.take(75)
-                        .filter { candidate -> links.none { it.first == linkType && it.second == candidate.id } }
-                        .map { candidate -> candidate.id to
-                            "${candidate.title} · ${candidate.date}${candidate.amountPaise?.let { " · ${Money.format(it)}" }.orEmpty()}" }
-                    val retained = linkTarget.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }
-                        ?.let { it to linkTargetLabel }
-                    val choices = listOfNotNull(retained) + options
-                    if (loadedLinkCandidates != null && choices.isEmpty() && linkQuery.length <= 200) Text("No unlinked records on this page.")
-                    Choice("Ledger entry", linkTarget, choices, { selected ->
-                        linkTarget = selected
-                        linkTargetLabel = choices.firstOrNull { it.first == selected }?.second.orEmpty()
-                    }, allowNone = false)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ linkPage-- }, Modifier.weight(1f), enabled = linkPage > 0) { Text("Previous records") }
-                        OutlinedButton({ linkPage++ }, Modifier.weight(1f), enabled = linkCandidates.size > 75) { Text("Next records") }
-                    }
-                    Button({
-                        val selectedType = linkType
-                        val selectedId = linkTarget
-                        vm.command("Document linked") {
-                            when (selectedType) {
-                                "EXPENSE" -> vm.repository.linkAttachment(row.id, expenseId = selectedId)
-                                "PAYMENT" -> vm.repository.linkAttachment(row.id, paymentId = selectedId)
-                                "NOTE" -> vm.repository.linkAttachment(row.id, noteId = selectedId)
-                                else -> error("Choose a record type")
-                            }
-                            linkRefresh++
-                            linkTarget = ""; linkTargetLabel = ""
-                        }
-                    }, enabled = !state.saving && loadedLinkCandidates != null && linkTarget.isNotBlank() && linkQuery.length <= 200) { Text("Link document") }
-                } }
-                if (links.isNotEmpty()) item { Title("Linked records") }
-                items(links, key = { "${it.first}-${it.second}" }) { (recordType, recordId) ->
-                    RecordCard(recordType, "Open linked entry") { detail(recordId, recordType) }
-                    TextButton({ unlinkTarget = recordType to recordId }, Modifier.semantics {
-                        contentDescription = "Unlink document from $recordType $recordId"
-                    }, enabled = !state.saving) { Text("Unlink from $recordType") }
-                }
-                val rootId = row.parentId ?: row.id
-                val family = files.filter { it.id == rootId || it.parentId == rootId }
-                if (family.isNotEmpty()) item { Title("Revision family") }
-                items(family.filter { it.id != row.id }, key = { it.id }) { related ->
-                    RecordCard(related.name, "Original preserved · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current, related.size)}") { detail(related.id, "DOCUMENT") }
-                }
-            }
         }
-        if (type !in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "INSTALMENT", "COMMITMENT", "NOTE", "DOCUMENT")) item {
+        if (type !in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "INSTALMENT", "COMMITMENT", "NOTE")) item {
             Text("This record type has no detail view: $type")
         }
         state.actionError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        if (type == "DOCUMENT" || type !in recordTypes) {
+        if (type !in recordTypes) {
             item { Title("Change history") }
             items(audits, key = { it.id }) { row ->
                 Section("${changeTitle(row.action, row.recordType)} · ${java.time.Instant.ofEpochMilli(row.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") {
@@ -387,14 +271,6 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                 allocationRefresh++
             }
         }, { correctionConfirm = false })
-    if (type == "DOCUMENT" && unlinkTarget != null) {
-        val selected = unlinkTarget!!
-        Confirm("Unlink document?", "The original document stays in private storage. Only its link to this entry is removed.",
-            { vm.command("Document unlinked") {
-                vm.repository.unlinkAttachment(id, selected.first, selected.second)
-                linkRefresh++
-            } }, { unlinkTarget = null })
-    }
     when (action) {
         "delete bill" -> Confirm("Delete bill?", "The bill cost is removed. Cash payments stay recorded and become available as advances. Original documents and the permanent change log are kept.",
             { expense?.revision?.let { revision -> vm.command("Bill deleted; cash and originals preserved") { vm.repository.deleteExpense(id, revision); onDeleted() } } }, { action = "" })
