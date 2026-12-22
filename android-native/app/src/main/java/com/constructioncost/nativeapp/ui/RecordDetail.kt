@@ -51,6 +51,9 @@ private fun quantityWords(quantity: String, quantityUnit: String, rate: String, 
         (if (multiplier != "1") " × $multiplier" else "")
 }
 
+private fun lineWords(line: ExpenseLineInput) = line.description + if (line.quantity != null && line.rate != null)
+    " · " + quantityWords(line.quantity, line.quantityUnit, line.rate, line.rateUnit, line.multiplier) else ""
+
 /** How a saved bill's total was made up, using saved amounts. Empty for a plain final amount. */
 internal fun billRows(bill: ExpenseInput): List<BillRow> {
     val calculation = bill.calculation
@@ -62,16 +65,16 @@ internal fun billRows(bill: ExpenseInput): List<BillRow> {
     }.orEmpty()
     if (bill.lines.size > 1) {
         // Saved line amounts already hold their share of the charges, so the charges are named, not added again.
-        val lines = bill.lines.map { line ->
-            val words = if (charges.isEmpty() && line.quantity != null && line.rate != null)
-                " · " + quantityWords(line.quantity, line.quantityUnit, line.rate, line.rateUnit, line.multiplier) else ""
-            BillRow(line.description + words, line.amountPaise)
-        }
+        val lines = bill.lines.map { BillRow(if (charges.isEmpty()) lineWords(it) else it.description, it.amountPaise) }
         return if (charges.isEmpty()) lines else lines + BillRow("Line amounts include " +
             charges.joinToString { "${it.first.lowercase()} ${Money.format(it.second)}" }, null)
     }
     if (calculation != null) {
-        val words = with(calculation) { quantityWords(quantity, quantityUnit, rate, rateUnit, multiplier) }
+        // Invoice charges are saved on a stand-in "1 unit" calculation; the one line says what was bought.
+        // A text check, because org.json does nothing in JVM tests.
+        val invoiced = bill.lines.singleOrNull()?.takeIf { "\"_nativeInvoiceBasePaise\":" in it.legacyJson }
+        val words = invoiced?.let(::lineWords)
+            ?: with(calculation) { quantityWords(quantity, quantityUnit, rate, rateUnit, multiplier) }
         val adds = parts != null && runCatching {
             Money.sum(listOf(parts.basePaise) + charges.map { it.second }) == bill.amountPaise
         }.getOrDefault(false)
@@ -189,10 +192,16 @@ private fun Facts(facts: List<Pair<String, String>>) {
 
 @Composable
 private fun MoneyRow(label: String, paise: Long?, bold: Boolean = false) {
-    FlowRow(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, Modifier.padding(end = 12.dp), color = if (bold) Color.Unspecified else WebColors.muted,
-            fontWeight = if (bold) FontWeight.Bold else null)
-        if (paise != null) Text(Money.format(paise), fontWeight = if (bold) FontWeight.Bold else null)
+    val merged = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}
+    val weight = if (bold) FontWeight.Bold else null
+    val words: @Composable (Modifier) -> Unit = { Text(label, it, color = if (bold) Color.Unspecified else WebColors.muted, fontWeight = weight) }
+    // The amounts keep one right-hand column: a long label wraps beside its amount, never pushes it down to the left.
+    if (largeText()) Column(merged) {
+        words(Modifier)
+        if (paise != null) Text(Money.format(paise), Modifier.align(Alignment.End), fontWeight = weight)
+    } else Row(merged, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        words(Modifier.weight(1f))
+        if (paise != null) Text(Money.format(paise), fontWeight = weight)
     }
 }
 
@@ -329,7 +338,7 @@ private fun Allocation(allocation: AllocationCorrectionState, enabled: Boolean, 
             }
             if (!large) Text(amount, fontWeight = FontWeight.Bold)
         }
-        OutlinedButton(move, Modifier.align(Alignment.End).semantics { contentDescription = "Correct $amount allocation to $name" },
+        OutlinedButton(move, Modifier.align(Alignment.End).semantics { contentDescription = "Move it: $amount on $name" },
             enabled = enabled) { Text("Move it") }
     }
 }

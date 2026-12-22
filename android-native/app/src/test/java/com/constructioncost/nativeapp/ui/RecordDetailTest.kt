@@ -32,6 +32,14 @@ class RecordDetailTest {
             billRows(bill(10_400, lines, DetailedAmount("1", "100.00", transport = "4.00"))))
     }
 
+    @Test fun oneInvoiceLineWithChargesNamesTheLineNotTheStandInUnit() {
+        // Saved as the entry form saves it: the line holds its share, the calculation is "1 × sum of line bases".
+        val line = ExpenseLineInput("a", "Binding wire", 590_000, quantity = "10", rate = "500",
+            legacyJson = "{\"_nativeInvoiceBasePaise\":\"500000\"}")
+        assertEquals(listOf(BillRow("Binding wire · 10 unit at ${rupees(50_000)}", 500_000), BillRow("Tax", 90_000)),
+            billRows(bill(590_000, listOf(line), DetailedAmount("1", "5000.00", taxAmount = "900"))))
+    }
+
     @Test fun plainFinalAmountHasNothingToBreakDownAndUnreadableValuesDoNotThrow() {
         assertEquals(emptyList<BillRow>(), billRows(bill(5_000, listOf(ExpenseLineInput("a", "Steel", 5_000)))))
         assertEquals(listOf(BillRow("old unit at ₹rate", null)), billRows(bill(5_000, calculation = DetailedAmount("old", "rate"))))

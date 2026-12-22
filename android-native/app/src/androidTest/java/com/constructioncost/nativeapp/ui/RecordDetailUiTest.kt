@@ -3,6 +3,7 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -76,10 +77,22 @@ class RecordDetailUiTest {
         }
         await(hasText("Edit payment"))
         scrollTo(hasText("Where this cash went"))
-        scrollTo(hasContentDescription("Correct ${Money.format(4_000)} allocation to Bricks"))
+        scrollTo(hasContentDescription("Move it: ${Money.format(4_000)} on Bricks"))
         scrollTo(hasText("${Money.format(1_000)} not on a bill"))
         scrollTo(hasText("Refund, up to ${Money.format(4_000)}"))
         compose.onNodeWithText("Reverse it all").assertExists()
+    }
+
+    @Test fun longBillLineKeepsItsAmountInTheMoneyColumn() {
+        val long = "TMT steel bars of grade Fe550 delivered to the north site yard in two lorries"
+        show("EXPENSE", "bill") {
+            saveExpense(ExpenseInput(id = "bill", projectId = project, description = "Steel", amountPaise = 3_000, date = "2026-01-01",
+                lines = listOf(ExpenseLineInput("a", "Binding wire", 1_000), ExpenseLineInput("b", long, 2_000))))
+        }
+        await(hasText("Edit bill"))
+        scrollTo(hasText("Bill total"))
+        fun right(paise: Long) = compose.onNodeWithText(Money.format(paise), useUnmergedTree = true).getUnclippedBoundsInRoot().right
+        right(2_000).assertIsEqualTo(right(1_000), "right edge of the long line's amount", 1.dp)
     }
 
     @Test fun contractAddsUpItsSchedulesAndPaysTheEarliestOpenOne() {
