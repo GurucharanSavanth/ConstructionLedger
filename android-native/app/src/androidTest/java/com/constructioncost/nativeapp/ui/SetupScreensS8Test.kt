@@ -126,7 +126,9 @@ class SetupScreensS8Test {
         val submitted = mutableListOf<String>()
         compose.setContent { WebTheme { RestorePasswordDialog({ submitted += it }, {}) } }
         compose.onNodeWithText("Continue").assertIsNotEnabled()
-        compose.onNodeWithText("Backup password").performTextInput("correct horse battery")
+        compose.onNodeWithText("Backup password").performTextInput("too short")
+        compose.onNodeWithText("Continue").assertIsNotEnabled()
+        compose.onNodeWithText("Backup password").performTextReplacement("correct horse battery")
         compose.onNodeWithText("Continue").performClick()
         compose.runOnIdle { assertEquals(listOf("correct horse battery"), submitted) }
         compose.onNodeWithText("Continue").assertIsNotEnabled()

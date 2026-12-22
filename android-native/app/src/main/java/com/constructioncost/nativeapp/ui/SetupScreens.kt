@@ -109,13 +109,15 @@ internal fun SetupRow(title: String, subtitle: String = "", icon: String? = null
 @Composable
 internal fun RestorePasswordDialog(submit: (String) -> Unit, cancel: () -> Unit) {
     var password by remember { mutableStateOf("") }
-    fun go() { val typed = password; password = ""; if (typed.isNotEmpty()) submit(typed) }
+    // Shorter or longer can never open a backup, and would only be found out after the whole file had been copied.
+    fun fits() = password.length in 10..1024
+    fun go() { if (fits()) { val typed = password; password = ""; submit(typed) } }
     AlertDialog(onDismissRequest = cancel, title = { Text("This backup is locked") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Enter the password you chose when you made it.")
+            Text("Enter the password you chose when you made it. It has at least 10 characters.")
             Field("Backup password", password, { password = it }, password = true, imeAction = ImeAction.Done, onDone = ::go)
         }
-    }, confirmButton = { TextButton(::go, enabled = password.isNotEmpty()) { Text("Continue") } },
+    }, confirmButton = { TextButton(::go, enabled = fits()) { Text("Continue") } },
         dismissButton = { TextButton(cancel) { Text("Cancel") } })
 }
 

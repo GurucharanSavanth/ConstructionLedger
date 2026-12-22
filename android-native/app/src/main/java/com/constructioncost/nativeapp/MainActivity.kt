@@ -54,6 +54,7 @@ import com.constructioncost.nativeapp.ui.StartupScreen
 import com.constructioncost.nativeapp.ui.LedgerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -88,6 +89,8 @@ class MainActivity : ComponentActivity() {
     // An encrypted backup the user has picked, waiting for its password. Only the address is kept, never the password.
     private var pendingRestoreUri by mutableStateOf<Uri?>(null)
     private var passwordRetryUri: Uri? = null
+    private var checkingRestoreUri by mutableStateOf<Uri?>(null)
+    private var restoreCheck: Job? = null
     private var pendingPhotoName: String? = null
     private var pendingPhotoProject: String? = null
     private var reminderChangePending = false
@@ -185,6 +188,8 @@ class MainActivity : ComponentActivity() {
         documentToExportId = savedInstanceState?.getString("exportDocument")
         pendingBackupEncrypted = savedInstanceState?.getBoolean("backupEncrypted") ?: false
         pendingRestoreUri = savedInstanceState?.getString("restoreUri")?.let(Uri::parse)
+        passwordRetryUri = savedInstanceState?.getString("restoreRetryUri")?.let(Uri::parse)
+        savedInstanceState?.getString("checkingRestoreUri")?.let { checkRestoreFile(Uri.parse(it)) }
         pendingPhotoName = savedInstanceState?.getString("photoName")
         pendingPhotoProject = savedInstanceState?.getString("photoProject")
         pendingDocumentDetails = savedInstanceState?.getStringArrayList("documentDetails")?.takeIf { it.size == 7 }?.let {
@@ -267,6 +272,9 @@ class MainActivity : ComponentActivity() {
                 pendingRestoreUri?.let { uri -> RestorePasswordDialog(
                     submit = { password -> pendingRestoreUri = null; passwordRetryUri = uri; operations.inspectRestore(uri, password) },
                     cancel = { pendingRestoreUri = null }) }
+                if (checkingRestoreUri != null) AlertDialog(onDismissRequest = {}, confirmButton = {},
+                    title = { Text("Checking the file") }, text = { LinearProgressIndicator() },
+                    dismissButton = { TextButton({ restoreCheck?.cancel(); checkingRestoreUri = null }) { Text("Cancel") } })
                 operation.recoveryCopies?.let { sets -> AlertDialog(onDismissRequest = operations::dismissConfirmation,
                     title = { Text("Retained originals") },
                     text = { Text("${sets.sumOf { it.totalBytes }} bytes in ${sets.size} known recovery sets. " +
@@ -303,12 +311,16 @@ class MainActivity : ComponentActivity() {
     /** The file comes first. Only an encrypted one then asks for its password, before anything is read beyond its first bytes. */
     private fun chooseBackupToRestore() = restoreBackup.launch(arrayOf("application/zip", "application/octet-stream"))
 
-    private fun checkRestoreFile(uri: Uri) {
-        lifecycleScope.launch {
+    /** A document provider may have to fetch the file first, so the pick is kept (and saved) until this check ends. */
+    internal fun checkRestoreFile(uri: Uri) {
+        restoreCheck?.cancel()
+        checkingRestoreUri = uri
+        restoreCheck = lifecycleScope.launch {
             val encrypted = try {
                 withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)?.use { NativeBackupEncryption.isEncrypted(it) } }
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (failure: Exception) { null }
+            checkingRestoreUri = null
             when (encrypted) {
                 null -> message("Cannot open the selected backup. Choose the file again.")
                 true -> pendingRestoreUri = uri
@@ -511,6 +523,8 @@ class MainActivity : ComponentActivity() {
         outState.putString("viewedPdf", viewedPdf?.id)
         outState.putBoolean("backupEncrypted", pendingBackupEncrypted)
         outState.putString("restoreUri", pendingRestoreUri?.toString())
+        outState.putString("restoreRetryUri", passwordRetryUri?.toString())
+        outState.putString("checkingRestoreUri", checkingRestoreUri?.toString())
         outState.putBoolean("pendingReminder", pendingReminder)
         outState.putString("photoName", pendingPhotoName)
         outState.putString("photoProject", pendingPhotoProject)
