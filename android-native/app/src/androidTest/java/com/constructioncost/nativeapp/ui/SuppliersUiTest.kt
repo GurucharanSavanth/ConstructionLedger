@@ -227,6 +227,30 @@ class SuppliersUiTest {
         await(hasSetTextAction() and hasText(Money.input(3_000_000)))
     }
 
+    @Test fun anApplyOpenedInOneProjectCarriesNothingIntoAnother() {
+        start()
+        runBlocking {
+            repository.saveProject(ProjectInfo("other", "Second site"))
+            repository.savePayment(PaymentInput(id = "elsewhere", projectId = "other", amountPaise = 2_000_000, date = "2026-12-17"))
+        }
+        openSuppliers()
+        openStatement("Sri Balaji Steel")
+        scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
+        compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
+        await(hasSetTextAction() and hasText(Money.input(5_000_000)))
+        compose.onNodeWithContentDescription("Select project. Current project:", substring = true).performClick()
+        await(hasText("Search projects"))
+        scrollTo(hasText("Second site"))
+        compose.onNodeWithText("Second site").performClick()
+        await(hasContentDescription("Current project: Second site", substring = true))
+        compose.onNodeWithContentDescription("Back").performClick()
+        // Second site's own unnamed advance is offered, and no amount comes over from the first project.
+        await(hasContentDescription("Payment with available advance: None"))
+        compose.onAllNodes(hasSetTextAction() and hasText(Money.input(5_000_000))).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Payment with available advance: None").performClick()
+        await(hasText("2026-12-17", substring = true) and hasAnyAncestor(isDialog()))
+    }
+
     @Test fun moneyWithNoSupplierHasItsOwnStatement() {
         start()
         openSuppliers()
