@@ -89,6 +89,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     val page = if (current?.destination is FloatingWindow) screen else route
     if (current != null) SideEffect { screen = page }
     var lastTab by rememberSaveable { mutableStateOf("home") }
+    var projectSheet by rememberSaveable { mutableStateOf(false) }
+    var addingProject by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
     val activeTab = when { route in listOf("entry-form",ALLOCATE) -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
@@ -98,6 +100,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     // restore: only tab-bar taps bring back a tab's earlier sub-screens; in-content links open the destination fresh.
     fun navigate(target: String, restore: Boolean = false) {
         if (!state.ready || state.recoveryRequired) return
+        addingProject = false
         val destination = if (!state.hasActiveProject && target !in listOf("projects", "backup", "settings")) "projects" else target
         // On a wide screen the rail stays beside a statement; saving and restoring the tab would only bring it back.
         if (destination == "vendors" && nav.currentDestination?.route == STATEMENT) { nav.popBackStack(); return }
@@ -157,7 +160,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     if(route in listOf("entry-form",ALLOCATE,"payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }
                                     val projectName = projects.firstOrNull { it.id==state.projectId && !it.archived }?.name ?: if (state.ready) "No project selected" else "Loading project"
                                     Box(Modifier.weight(1f)) {
-                                        TextButton({ navigate("projects") }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
+                                        TextButton({ if (state.ready && !state.recoveryRequired) projectSheet = true }, Modifier.semantics { contentDescription = "Select project. Current project: $projectName" },
                                             contentPadding=PaddingValues(horizontal=12.dp,vertical=8.dp),colors=ButtonDefaults.textButtonColors(contentColor=WebColors.ink)) {
                                             Text(projectName,Modifier.weight(1f,fill=false),style=MaterialTheme.typography.titleMedium,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                             WebIcon("chevron",Modifier.padding(start=6.dp).size(18.dp).rotate(90f),WebColors.muted)
@@ -210,20 +213,21 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable("search") { ProjectContent { key(state.projectId) {
                                     LedgerSearch(vm, ledger.forProject(state.projectId).recents, { ledger = ledger.forProject(state.projectId).copy(recents = it) }, ::activity, ::detail)
                                 } } }
-                                dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()}) { ProjectContent { CategoriesScreen(vm) } } }
+                                // Categories draws its own header, which holds its search and add buttons.
+                                dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()},header=false) { ProjectContent { CategoriesScreen(vm) { nav.navigateUp() } } } }
                                 composable("vendors") { ProjectContent { key(state.projectId) {
                                     SuppliersScreen(vm) { id -> navigate(if (id == null) "statement" else "statement?supplier=${Uri.encode(id)}") }
                                 } } }
                                 composable(STATEMENT, arguments = listOf(navArgument("supplier") { defaultValue = "" })) { entry -> ProjectContent { key(state.projectId) {
                                     SupplierStatement(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, { nav.navigateUp() }, ::activity, ::detail, ::navigate)
                                 } } }
-                                composable("projects") { ProjectsScreen(vm,actions) }
-                                dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup & Restore",{nav.navigateUp()}) {
+                                composable("projects") { ProjectsScreen(vm,actions,addingProject) }
+                                dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup and restore",{nav.navigateUp()},back=true) {
                                     BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))
                                 } }
-                                dialog("settings",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { key(state.projectId) { NativeModal("Project settings",{nav.navigateUp()}) {
+                                dialog("settings",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { key(state.projectId) { NativeModal("Settings",{nav.navigateUp()},back=true) {
                                     // Settings closes first, so a restore that closes Backup leaves no dialog behind.
-                                    SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")}) { nav.popBackStack("settings", true); navigate("backup") }
+                                    SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")},{navigate("categories")}) { nav.popBackStack("settings", true); navigate("backup") }
                                 } } }
                                 dialog("detail/{type}/{id}",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { entry -> ProjectContent { key(state.projectId) {
                                     NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";else->"Entry details"},{nav.navigateUp()}) {
@@ -237,6 +241,9 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                 }
             }
         }
+        if (projectSheet && state.ready && !state.recoveryRequired) ProjectSheet(vm, projects, state.projectId, { projectSheet = false },
+            select = { id -> projectSheet = false; vm.selectProject(id) }, manage = { projectSheet = false; navigate("projects") },
+            create = { projectSheet = false; navigate("projects"); addingProject = true })
         if (state.pendingDraftReplacement) AlertDialog(onDismissRequest = vm::cancelDraftReplacement,
             title = { Text("Discard current draft?") },
             text = { Text("The current entry has unsaved changes. Start another entry?") },
@@ -249,12 +256,13 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
 }
 
 @Composable
-private fun NativeModal(title:String,close:()->Unit,content:@Composable ()->Unit) {
+private fun NativeModal(title:String,close:()->Unit,header:Boolean=true,back:Boolean=false,content:@Composable ()->Unit) {
     Surface(Modifier.fillMaxWidth(.94f).widthIn(max=980.dp).fillMaxHeight(.91f).imePadding(),shape=RoundedCornerShape(28.dp),color=WebColors.background) {
         Column {
-            Row(Modifier.fillMaxWidth().padding(start=20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(title,Modifier.weight(1f).semantics { heading() },style=MaterialTheme.typography.titleLarge)
-                IconButton(close,Modifier.semanticsLabel("Close")) {WebIcon("close",tint=WebColors.muted)}
+            if (header) Row(Modifier.fillMaxWidth().padding(start=if(back) 8.dp else 20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                if (back) IconButton(close,Modifier.semanticsLabel("Close")) {WebIcon("back",tint=WebColors.ink)}
+                Text(title,Modifier.weight(1f).padding(start=if(back) 4.dp else 0.dp).semantics { heading() },style=MaterialTheme.typography.titleLarge)
+                if (!back) IconButton(close,Modifier.semanticsLabel("Close")) {WebIcon("close",tint=WebColors.muted)}
             }
             Box(Modifier.weight(1f)) {content()}
         }

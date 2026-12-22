@@ -3,6 +3,7 @@ package com.constructioncost.nativeapp.data.backup
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -36,11 +37,19 @@ internal object NativeBackupEncryption {
 
     fun isEncrypted(file: File): Boolean {
         if (!file.isFile || file.length() < magic.size) return false
-        return runCatching {
-            DataInputStream(file.inputStream()).use { input ->
-                ByteArray(magic.size).also(input::readFully).contentEquals(magic)
-            }
-        }.getOrDefault(false)
+        return runCatching { file.inputStream().use { isEncrypted(it) } }.getOrDefault(false)
+    }
+
+    /** Reads only the first bytes, so a picked archive is told apart before any of it is copied. A shorter stream is not encrypted. */
+    fun isEncrypted(input: InputStream): Boolean {
+        val head = ByteArray(magic.size)
+        var read = 0
+        while (read < head.size) {
+            val count = input.read(head, read, head.size - read)
+            if (count < 0) return false
+            read += count
+        }
+        return head.contentEquals(magic)
     }
 
     fun encrypt(source: File, destination: File, password: String) {

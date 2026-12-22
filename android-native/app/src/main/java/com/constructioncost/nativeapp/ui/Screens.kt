@@ -2,7 +2,6 @@ package com.constructioncost.nativeapp.ui
 
 // Licensing intent: GPL-3.0-only; distribution notices and third-party review remain pending.
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,12 +20,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
+import android.app.NotificationManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -42,6 +48,7 @@ import com.constructioncost.nativeapp.platform.CatalogSeeder
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -301,7 +308,7 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
 }
 
 @Composable
-internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
+internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boolean = false) {
     val context = LocalContext.current.applicationContext
     val state by vm.state.collectAsStateWithLifecycle()
     val projects = remember(vm.repository) { vm.repository.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -336,7 +343,8 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
             Text(CREATE_PROJECT_MESSAGE, color = WebColors.muted)
             Text(if (projects.isEmpty()) "Give it a name to begin. You can add a budget now or later." else "Select an active project or create a new one.", color = WebColors.muted)
         } }
-        item { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty()) {
+        // Keyed, so that asking for a new project opens the form even when this screen is already showing.
+        item { key(addNew) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || addNew) {
             Field("Project name", name, { name = it })
             Field("Budget (₹, optional)", budget, { budget = it }, numeric = true)
             Toggle("Archived project", archived, { archived = it })
@@ -357,7 +365,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
                 id = ""; name = ""; budget = ""; archived = false; newProjectId = newId()
             } }, enabled = !state.saving) { Text(if (projects.isEmpty()) "Create Project" else "Save project") }
             if (id.isNotBlank()) TextButton({ id = ""; name = ""; budget = ""; archived = false }, enabled = !state.saving) { Text("Cancel edit") }
-        } }
+        } } }
         if (projects.isNotEmpty()) item { Field("Search projects", search, { search = it }) }
         items(visible, key = { it.id }) { project ->
             RecordCard(project.name, "${if (project.id == state.projectId) "Selected" else if (project.archived) "Archived" else "Tap to select"} · ID ${project.id.take(8)}",
@@ -389,7 +397,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions) {
 }
 
 @Composable
-internal fun CategoriesScreen(vm: LedgerViewModel) {
+internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -397,6 +405,7 @@ internal fun CategoriesScreen(vm: LedgerViewModel) {
     val childCounts = remember(classes) { classes.groupingBy { it.parentId }.eachCount() }
     var catalogMode by rememberSaveable(project) { mutableStateOf("COST") }
     var catalogSearch by rememberSaveable(project) { mutableStateOf("") }
+    var searchOpen by rememberSaveable(project) { mutableStateOf(false) }
     var editorOpen by rememberSaveable(project) { mutableStateOf(false) }
     var editing by rememberSaveable(project) { mutableStateOf("") }
     var name by rememberSaveable(project) { mutableStateOf("") }
@@ -404,10 +413,13 @@ internal fun CategoriesScreen(vm: LedgerViewModel) {
     var parent by rememberSaveable(project) { mutableStateOf("") }
     var source by rememberSaveable(project) { mutableStateOf("") }
     var target by rememberSaveable(project) { mutableStateOf("") }
-    var merge by remember(project) { mutableStateOf(false) }
+    var optionsFor by rememberSaveable(project) { mutableStateOf("") }
+    var picking by rememberSaveable(project) { mutableStateOf("") }
+    var confirming by remember(project) { mutableStateOf("") }
     var archiveCandidate by remember(project) { mutableStateOf<ClassificationInfo?>(null) }
     val sourceCategory = classes.firstOrNull { it.id == source && !it.archived }
     val tabKinds = when (catalogMode) { "COST" -> listOf("COST_HEAD", "COST_SUBHEAD", "COST_DETAIL"); "WORK" -> listOf("STAGE", "SUBSTAGE", "MATERIAL"); else -> listOf("PLACE") }
+    val kindWord = when (catalogMode) { "COST" -> "cost head"; "WORK" -> "stage"; else -> "place" }
     val parentKind = when (kind) { "SUBSTAGE" -> "STAGE"; "MATERIAL" -> "SUBSTAGE"; "COST_SUBHEAD" -> "COST_HEAD"; "COST_DETAIL" -> "COST_SUBHEAD"; "PLACE" -> "PLACE"; else -> "" }
     val order = compareBy<ClassificationInfo> { it.sortOrder }.thenBy { it.name }.thenBy { it.id }
     val visible = classes.filter { it.kind in tabKinds && (state.showArchived || !it.archived) }
@@ -426,6 +438,13 @@ internal fun CategoriesScreen(vm: LedgerViewModel) {
             }
         }
     }
+    // One level at a time, each already rolled up over what is inside it, so a parent's figure is never added to its children's.
+    val levels = remember(classes, catalogMode) { listOf<String?>(null) + classes.filter { it.kind in tabKinds }.mapNotNull { it.parentId }.distinct() }
+    val totals = remember(vm.repository, project, catalogMode, levels) {
+        combine(levels.map { vm.repository.insights(project, it, catalogMode) }) { found ->
+            found.flatMap { it }.filter { it.kind != "DIRECT_ALLOCATION" }.mapNotNull { row -> row.id?.let { it to row } }.toMap()
+        }
+    }.readLedger(vm)
     fun openEditor(category: ClassificationInfo?) {
         editing = category?.id.orEmpty(); name = category?.name.orEmpty()
         kind = category?.kind ?: tabKinds.first(); parent = category?.parentId.orEmpty(); editorOpen = true
@@ -441,29 +460,50 @@ internal fun CategoriesScreen(vm: LedgerViewModel) {
         val reordered = siblings.map { if (state.showArchived || !it.archived) moved.next() else it }
         vm.command("Category moved") { vm.repository.reorderClassifications(reordered) }
     }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item { WebTabs(listOf("COST" to "Cost heads", "WORK" to "Work stages", "PLACE" to "Places"), catalogMode) { catalogMode = it } }
-        item { Text("Rename, reorder or archive categories. Historical classification stays linked to its stable identity. Changes are audited.", color = WebColors.muted) }
-        item { Field("Find category", catalogSearch, { catalogSearch = it }) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button({ openEditor(null) }, enabled = !state.saving) { Text("+ Add ${kindLabel(tabKinds.first()).lowercase()} or child") }
+    fun billsNote(count: Int) = when (count) { 0 -> "No bills"; 1 -> "1 bill"; else -> "$count bills" }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (close != null) IconButton(close, Modifier.semantics { contentDescription = "Close" }) { WebIcon("back", tint = WebColors.ink) }
+            // One line beside its two buttons: it shrinks at very large text instead of breaking inside the word.
+            Text("Categories", Modifier.weight(1f).padding(start = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+                maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 21.sp))
+            IconButton({ searchOpen = !searchOpen; if (!searchOpen) catalogSearch = "" }, Modifier.semantics { contentDescription = "Find a category" }) { WebIcon("search", tint = WebColors.ink) }
+            IconButton({ openEditor(null) }, Modifier.semantics { contentDescription = "Add a category" }, enabled = !state.saving) { WebIcon("add", tint = WebColors.ink) }
+        }
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item { StackingSwitch(listOf("COST" to "Cost heads", "WORK" to "Stages", "PLACE" to "Places"), catalogMode, Modifier.padding(bottom = 10.dp)) { catalogMode = it } }
+            if (searchOpen) item { Field("Find category", catalogSearch, { catalogSearch = it }, Modifier.padding(bottom = 10.dp), showLabel = false) }
+            if (rows.isEmpty()) item { EmptyPanel(if (search.isEmpty()) "No categories yet" else "No matching categories", "") }
+            itemsIndexed(rows, key = { _, row -> row.first.id }) { index, (category, depth) ->
+                // One card drawn across the rows, so a long list still loads only what is on screen.
+                val top = if (index == 0) 28.dp else 0.dp
+                val bottom = if (index == rows.lastIndex) 28.dp else 0.dp
+                val total = totals?.get(category.id)
+                Surface(color = Color.White, shape = RoundedCornerShape(top, top, bottom, bottom)) {
+                    Box(Modifier.padding(start = 18.dp, end = 8.dp)) {
+                        CategoryLine(if (search.isEmpty()) category.name else paths.getValue(category.id), depth,
+                            listOfNotNull(total?.let { billsNote(it.expenseCount) }, "Archived".takeIf { category.archived }).joinToString(" · "),
+                            total?.let { Money.format(it.amountPaise) }, index > 0, !state.saving, category.name, { openEditor(category) }) { optionsFor = category.id }
+                    }
+                }
             }
+            item { Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) { Toggle("Show archived categories", state.showArchived, { vm.settings(showArchived = it) }) } }
         }
-        item { Toggle("Show archived categories", state.showArchived, { vm.settings(showArchived = it) }) }
-        if (rows.isEmpty()) item { EmptyPanel(if (search.isEmpty()) "No categories yet" else "No matching categories", "") }
-        items(rows, key = { it.first.id }) { (category, depth) ->
-            CategoryManagerRow(category, depth, if (search.isEmpty()) category.name else paths.getValue(category.id),
-                childCounts[category.id] ?: 0, !state.saving, { openEditor(category) }, { move(category, it) }) { archiveCandidate = category }
-        }
-        item { Section("Merge or reassign expenses") {
-            Choice("Source", source, classes.filter { !it.archived }.map { it.id to paths.getValue(it.id) }, { source = it; target = "" })
-            Choice("Target", target, classes.filter { !it.archived && it.id != source && sourceCategory != null && kindDimension(it.kind) == kindDimension(sourceCategory.kind) }
-                .map { it.id to paths.getValue(it.id) }, { target = it })
-            OutlinedButton({ merge = true }, enabled = sourceCategory != null && target.isNotBlank() && !state.saving) { Text("Merge source into target") }
-            OutlinedButton({ vm.command("Expenses reassigned") { vm.repository.reassignClassification(source, target); source = ""; target = "" } }, enabled = sourceCategory != null && target.isNotBlank() && !state.saving) { Text("Reassign expenses only") }
-        } }
     }
+    classes.firstOrNull { it.id == optionsFor }?.let { category ->
+        val total = totals?.get(category.id)
+        fun pick(action: String) { optionsFor = ""; source = category.id; target = ""; picking = action }
+        CategoryOptionsSheet(category.name, kindWord, category.archived,
+            mergeNote = if (category.archived || (childCounts[category.id] ?: 0) > 0) null
+                else total?.takeIf { it.expenseCount > 0 }?.let { "Moves ${billsNote(it.expenseCount)}, ${Money.format(it.amountPaise)}. You confirm first." } ?: "You confirm first.",
+            edit = { optionsFor = ""; openEditor(category) }, move = { optionsFor = ""; move(category, it) },
+            merge = { pick("merge") }, reassign = if (category.archived) null else ({ pick("reassign") }),
+            archive = { optionsFor = ""; archiveCandidate = category }) { optionsFor = "" }
+    }
+    if (picking.isNotEmpty() && sourceCategory != null) CategoryTargetDialog(
+        if (picking == "merge") "Merge ${sourceCategory.name} into" else "Move the bills of ${sourceCategory.name} to",
+        classes.filter { !it.archived && it.id != source && kindDimension(it.kind) == kindDimension(sourceCategory.kind) }.map { it.id to paths.getValue(it.id) },
+        pick = { target = it; confirming = picking; picking = "" }) { picking = ""; source = "" }
     if (editorOpen) {
         val original = classes.firstOrNull { it.id == editing }
         AlertDialog(onDismissRequest = { editorOpen = false }, title = { Text(if (original == null) "Add category" else "Edit category") }, text = {
@@ -491,136 +531,141 @@ internal fun CategoriesScreen(vm: LedgerViewModel) {
         { vm.command(if (category.archived) "Category unarchived" else "Category archived") {
             vm.repository.saveClassification(category.copy(archived = !category.archived), category)
         } }, { archiveCandidate = null }) }
-    if (merge) Confirm("Merge category?", "Expense allocations move to the target and the source is archived. Historical audit stays available.",
-        { vm.command("Categories merged") { vm.repository.mergeClassification(source, target); source = ""; target = "" } }, { merge = false })
-}
-
-@Composable
-private fun CategoryManagerRow(category: ClassificationInfo, depth: Int, title: String, childCount: Int, enabled: Boolean,
-    edit: () -> Unit, move: (String) -> Unit, archive: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Surface(onClick = edit, enabled = enabled, modifier = Modifier.fillMaxWidth().padding(start = (minOf(depth, 4) * 16).dp),
-        shape = MaterialTheme.shapes.small, color = if (depth == 0) Color.White else WebColors.soft, border = BorderStroke(1.dp, WebColors.line)) {
-        Row(Modifier.heightIn(min = 56.dp).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(kindLabel(category.kind) + (if (childCount > 0) " · $childCount inside" else "") + (if (category.archived) " · Archived" else ""),
-                    color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-            }
-            Box {
-                IconButton({ menu = true }, enabled = enabled, modifier = Modifier.semantics { contentDescription = "More actions for ${category.name}" }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Edit") }, { menu = false; edit() })
-                    DropdownMenuItem({ Text("Move up") }, { menu = false; move("up") })
-                    DropdownMenuItem({ Text("Move down") }, { menu = false; move("down") })
-                    DropdownMenuItem({ Text("Move to top") }, { menu = false; move("first") })
-                    DropdownMenuItem({ Text("Move to bottom") }, { menu = false; move("last") })
-                    DropdownMenuItem({ Text(if (category.archived) "Unarchive" else "Archive") }, { menu = false; archive() })
-                }
-            }
-        }
-    }
+    if (confirming == "merge") Confirm("Merge category?", "${paths[source].orEmpty()} into ${paths[target].orEmpty()}. Expense allocations move to the target and the source is archived. Historical audit stays available.",
+        { vm.command("Categories merged") { vm.repository.mergeClassification(source, target); source = ""; target = "" } }, { confirming = "" })
+    if (confirming == "reassign") Confirm("Reassign expenses?", "${paths[source].orEmpty()} to ${paths[target].orEmpty()}. Only the expense allocations move; both categories stay in the list.",
+        { vm.command("Expenses reassigned") { vm.repository.reassignClassification(source, target); source = ""; target = "" } }, { confirming = "" })
 }
 
 @Composable
 internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
     val state by vm.state.collectAsStateWithLifecycle()
     var backupPassword by remember { mutableStateOf("") }
-    var restorePassword by remember { mutableStateOf("") }
     var backupPasswordError by remember { mutableStateOf(false) }
     var backupConfirm by remember { mutableStateOf("") }
     var legacyPassword by remember { mutableStateOf("") }
     var legacyPasswordError by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        item { WebCard(color=WebColors.soft) {
-            Text("Complete encrypted backup",style=MaterialTheme.typography.titleMedium)
-            Text("Exports bills, payments, allocations, future plans, contracts, activity records, original drawings, photos and settings. Save the archive somewhere safe outside this device.",color=WebColors.muted)
+    var legacyOpen by rememberSaveable { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = WebColors.blue, contentColor = Color.White) {
+            Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SetupIcon("shield", size = 46.dp, tint = WebColors.mint, strokeWidth = 1.8f)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Back up everything", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        Text("Every entry and every original file, in one locked file. Keep it off this phone.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                val wrongLength = backupPassword.length !in 10..1024
+                val refusal = if (!backupPasswordError) null else if (wrongLength) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match."
+                OnDarkField("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, hint = "At least 10 characters", error = refusal.takeIf { wrongLength })
+                // A mistyped password can't be recovered, so the backup would never restore.
+                OnDarkField("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, imeAction = ImeAction.Done, error = refusal.takeIf { !wrongLength })
+                if (refusal != null) Text(refusal, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = WebColors.alert, style = MaterialTheme.typography.labelLarge)
+                Text("Nobody can recover this password. Keep it somewhere safe.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton({
+                    if (backupPassword.length !in 10..1024 || backupPassword != backupConfirm) backupPasswordError = true
+                    else { val password = backupPassword; backupPassword = ""; backupConfirm = ""; actions.createBackup(password) }
+                }, Modifier.fillMaxWidth()) { Text("Make a backup") }
+            }
         } }
         item { WebCard {
-            Text("Create encrypted backup",style=MaterialTheme.typography.titleLarge)
-            Field("Recovery password (10+ characters)",backupPassword,{backupPassword=it;backupPasswordError=false},password=true)
-            // A mistyped password can't be recovered, so the backup would never restore.
-            Field("Confirm recovery password",backupConfirm,{backupConfirm=it;backupPasswordError=false},password=true)
-            if(backupPasswordError) Text(if(backupPassword.length !in 10..1024) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match.",color=MaterialTheme.colorScheme.error)
-            Button({
-                if(backupPassword.length !in 10..1024 || backupPassword != backupConfirm) backupPasswordError=true
-                else {val password=backupPassword;backupPassword="";backupConfirm="";actions.createBackup(password)}
-            }) {Text("Back up everything")}
-            Text("Choose the destination with the Android save dialog. There is no password recovery.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            Text("Restore from a backup", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text("Choose the file. You see what is inside before anything is replaced. Make a fresh backup first.", color = WebColors.muted)
+            OutlinedButton({ actions.restoreBackup(null) }, Modifier.fillMaxWidth()) { Text("Choose a backup") }
         } }
-        item { WebCard {
-            Text("Restore from backup",style=MaterialTheme.typography.titleLarge)
-            Text("Replaces this device's current BuildLedger records and original files after successful verification. Export a fresh backup before restoring.",color=WebColors.muted)
-            Field("Backup recovery password",restorePassword,{restorePassword=it},password=true)
-            Button({val password=restorePassword.ifEmpty{null};restorePassword="";actions.restoreBackup(password)}) {Text("Select backup to restore")}
-            Text("Leave the password blank only for an existing unencrypted native ZIP.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+        item { SetupCard {
+            Text("Export a copy", Modifier.padding(vertical = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            SetupRow("Spreadsheet package", "Workbook plus every original, as one zip", "folder", enabled = state.hasActiveProject) { actions.exportProject(state.projectId) }
+            SetupRow("CSV of the whole project", "Every entry in a plain table", "book", enabled = state.hasActiveProject) { actions.exportCsv(state.projectId) }
+            SetupRow("One-page PDF", "A summary to print or send", "up", enabled = state.hasActiveProject) { actions.exportPdf(state.projectId) }
         } }
-        item { WebCard {
-            Text("Import web backup",style=MaterialTheme.typography.titleLarge)
-            Text("For an encrypted ZIP exported from BuildLedger_Web, enter its original recovery password. The archive is checked before you confirm importing it.",color=WebColors.muted)
+        item { TextButton({ legacyOpen = !legacyOpen }, Modifier.heightIn(min = 48.dp).semantics { stateDescription = if (legacyOpen) "Expanded" else "Collapsed" }) {
+            Text("Bring in an older web backup")
+        } }
+        if (legacyOpen) item { WebCard {
+            Text("For an encrypted ZIP exported from BuildLedger_Web, enter its original recovery password. The archive is checked before you confirm importing it.", color = WebColors.muted)
             OutlinedTextField(value=legacyPassword,onValueChange={legacyPassword=it;legacyPasswordError=false},
                 label={Text("Legacy recovery password")},visualTransformation=PasswordVisualTransformation(),
                 singleLine=true,modifier=Modifier.fillMaxWidth().testTag("legacyRecoveryPassword"))
             if(legacyPasswordError) Text("Enter at least 10 characters.",color=MaterialTheme.colorScheme.error)
-            Button({
+            OutlinedButton({
                 if(legacyPassword.length<10) legacyPasswordError=true
                 else {val password=legacyPassword;legacyPassword="";actions.importLegacy(password)}
             }) {Text("Choose legacy export")}
-        } }
-        item { Section("Exports") {
-            OutlinedButton({actions.exportCsv(state.projectId)}, enabled = state.hasActiveProject) {Text("Export CSV")}
-            OutlinedButton({actions.exportPdf(state.projectId)}, enabled = state.hasActiveProject) {Text("Export PDF")}
-            OutlinedButton({actions.exportProject(state.projectId)}, enabled = state.hasActiveProject) {Text("Export Excel")}
         } }
     }
 }
 
 @Composable
 internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAction: (() -> Unit)? = null, suppliersAction: (() -> Unit)? = null,
-    backupAction: (() -> Unit)? = null) {
+    categoriesAction: (() -> Unit)? = null, backupAction: (() -> Unit)? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val projects = remember(vm.repository) { vm.repository.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val selected = projects.firstOrNull { it.id == project }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Manage your project and app preferences.", color = WebColors.muted) } // the dialog already has the title
-        // Above the project form, and there with no project too: a restore is how an empty install gets its ledger back.
-        backupAction?.let { item(key = "backup") { OutlinedButton(it, Modifier.fillMaxWidth()) { Text("Backup and restore") } } }
-        if (selected != null) item(key = "project-settings") {
-            var name by rememberSaveable(selected.id) { mutableStateOf(selected.name) }
-            var budget by rememberSaveable(selected.id) { mutableStateOf(selected.budgetPaise?.let(Money::input).orEmpty()) }
-            var expectedRevision by rememberSaveable(selected.id) { mutableLongStateOf(selected.revision) }
-            LaunchedEffect(selected.revision) {
-                val formBudget = runCatching { budget.takeIf { it.isNotBlank() }?.let { Money.parse(it, true) } }.getOrNull()
-                if (selected.revision > expectedRevision && name.trim() == selected.name && formBudget == selected.budgetPaise) expectedRevision = selected.revision
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        item { SetupHeading("This project") }
+        item(key = "project-settings") { SetupCard {
+            if (selected != null) {
+                var name by rememberSaveable(selected.id) { mutableStateOf(selected.name) }
+                var budget by rememberSaveable(selected.id) { mutableStateOf(selected.budgetPaise?.let(Money::input).orEmpty()) }
+                var expectedRevision by rememberSaveable(selected.id) { mutableLongStateOf(selected.revision) }
+                LaunchedEffect(selected.revision) {
+                    val formBudget = runCatching { budget.takeIf { it.isNotBlank() }?.let { Money.parse(it, true) } }.getOrNull()
+                    if (selected.revision > expectedRevision && name.trim() == selected.name && formBudget == selected.budgetPaise) expectedRevision = selected.revision
+                }
+                var editing by rememberSaveable { mutableStateOf(false) }
+                SetupRow("Name and budget", "${selected.name}, ${selected.budgetPaise?.let(Money::format) ?: "no budget set"}", "home", divider = false,
+                    state = if (editing) "Expanded" else "Collapsed",
+                    trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (editing) 90f else 0f), WebColors.muted) }) { editing = !editing }
+                if (editing) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field("Project name", name, { name = it })
+                    Field("Project budget (₹)", budget, { budget = it }, numeric = true)
+                    Text("Changes to the budget affect planning only. Financial transactions are unchanged.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                    Button({
+                        val projectName = name.trim()
+                        val projectBudget = budget
+                        val revision = expectedRevision
+                        vm.command("Project settings saved") {
+                        vm.repository.saveProject(selected.copy(name = projectName, budgetPaise = projectBudget.takeIf { it.isNotBlank() }?.let { Money.parse(it, true) }, revision = revision), requireExisting = true)
+                        expectedRevision = Math.addExact(revision, 1L)
+                    } }, Modifier.fillMaxWidth(), enabled = !state.saving) { Text("Save project settings") }
+                }
+                categoriesAction?.let { SetupRow("Categories", "Cost heads, stages and places", "book", enabled = state.hasActiveProject, click = it) }
             }
-            WebCard {
-                Text("Project details", style = MaterialTheme.typography.titleMedium)
-                Field("Project name", name, { name = it })
-                Field("Project budget (₹)", budget, { budget = it }, numeric = true)
-                WebCard(color=WebColors.soft) { Text("Changes to the budget affect planning only. Financial transactions are unchanged.",color=WebColors.muted) }
-                Button({
-                    val projectName = name.trim()
-                    val projectBudget = budget
-                    val revision = expectedRevision
-                    vm.command("Project settings saved") {
-                    vm.repository.saveProject(selected.copy(name = projectName, budgetPaise = projectBudget.takeIf { it.isNotBlank() }?.let { Money.parse(it, true) }, revision = revision), requireExisting = true)
-                    expectedRevision = Math.addExact(revision, 1L)
-                } }, enabled = !state.saving) { Text("Save project settings") }
+            projectsAction?.let { SetupRow("Manage projects", "Switch, add or delete", "folder", divider = selected != null, click = it) }
+            suppliersAction?.let { SetupRow("Manage suppliers", "Names and balances", "pen", enabled = state.hasActiveProject, click = it) }
+        } }
+        item { SetupHeading("Reminders") }
+        item { SetupCard {
+            // Android 13 and newer ask first; older ones can still have the app's notifications switched off.
+            val allowed = LocalContext.current.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            // The whole row is the switch, so its state line is read with it.
+            Row(Modifier.fillMaxWidth().toggleable(state.reminders, role = Role.Switch, onValueChange = actions.setReminders).heightIn(min = 60.dp).padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                SetupIcon("bell")
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Remind me before a payment is due", style = MaterialTheme.typography.titleMedium)
+                    Text(when {
+                        !state.reminders -> "Off"
+                        allowed -> "Allowed by Android. It is a daily check, so it can arrive a little late."
+                        else -> "On, but Android has this app's notifications turned off."
+                    }, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(state.reminders, onCheckedChange = null, colors = switchColors())
             }
-        }
-        item { WebCard {
-            Text("About BuildLedger", style = MaterialTheme.typography.titleMedium)
-            AppUpdates(manual = true)
         } }
-        item { WebCard {
-            Text("Preferences", style = MaterialTheme.typography.titleMedium)
-            actions.manageRecoveryCopies?.let { TextButton(it) { Text("Manage retained originals") } }
-            Toggle("Local schedule reminders", state.reminders, actions.setReminders)
-            Toggle("Show archived categories", state.showArchived, { vm.settings(showArchived = it) })
-            projectsAction?.let { TextButton(it) {Text("Manage projects")} }
-            suppliersAction?.let { TextButton(it, enabled = state.hasActiveProject) {Text("Manage suppliers")} }
+        item { SetupHeading("Keep it safe") }
+        item { SetupCard {
+            // There with no project too: a restore is how an empty install gets its ledger back.
+            backupAction?.let { SetupRow("Backup and restore", "One file, locked with your password", "shield", divider = false, click = it) }
+            actions.manageCapturedPhotos?.let { review -> SetupRow("Kept camera photos", "Check for photos not yet added to Files", "camera", enabled = state.hasActiveProject) { review(project) } }
+            actions.manageRecoveryCopies?.let { SetupRow("Older originals", "Kept after a restore", "folder", click = it) }
         } }
-        item { WebCard { Text("Developer: Gurucharan S.", style = MaterialTheme.typography.bodyMedium) } }
+        item { SetupHeading("App") }
+        item { SetupCard { AppUpdates(manual = true) } }
+        item { Text("Developer: Gurucharan S.", Modifier.padding(start = 12.dp, top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
     }
 }

@@ -55,7 +55,7 @@ class VendorNavigationTest {
         }
     }
     private fun openProjects() {
-        if(compose.onAllNodesWithText("Project settings",substring=false).fetchSemanticsNodes().isEmpty()) openSettings()
+        if(compose.onAllNodesWithText("Settings",substring=false).fetchSemanticsNodes().isEmpty()) openSettings()
         compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Manage projects"))
         compose.onNodeWithText("Manage projects").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
@@ -68,6 +68,12 @@ class VendorNavigationTest {
             compose.onAllNodesWithTag("suppliers").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1
         }
+    }
+
+    /** The open add form can push every project card out of the lazy list, so it is scrolled to first. */
+    private fun askToDeleteFirstProject() {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete"))
+        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
     }
 
     @Test fun projectManagerCreatesSwitchesAndCancelsDeletionInAnEmptyLedger() {
@@ -89,21 +95,27 @@ class VendorNavigationTest {
 
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Manage projects").performClick()
+        // The header names the first project before its default categories are written, and the in-memory database reads only after that write.
+        compose.waitUntil(30_000) { compose.onAllNodesWithText("Add project", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Add project", substring = true).performClick()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onFirst().performTextInput("South house")
         compose.onNodeWithText("Save project", substring = false).performScrollTo().performClick()
-        compose.waitUntil(5_000) {
+        // A second project is selected only once its default categories are written.
+        compose.waitUntil(30_000) {
             compose.onAllNodesWithContentDescription("Select project. Current project: South house").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithContentDescription("Select project. Current project: South house").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Projects", substring = false).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("North house", substring = false).performClick()
+        // The sheet's row is the selectable one; the manager's card behind it is not.
+        compose.onNode(hasText("North house") and isSelectable()).performClick()
         compose.waitUntil(5_000) {
             compose.onAllNodesWithContentDescription("Select project. Current project: North house").fetchSemanticsNodes().isNotEmpty()
         }
 
         compose.onNodeWithContentDescription("Select project. Current project: North house").performClick()
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        compose.onNodeWithText("Manage projects").performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Export Project as Excel", substring = false).assertExists()
         compose.onNodeWithText("Type Yes to confirm deletion", substring = false).assertExists()
@@ -121,7 +133,7 @@ class VendorNavigationTest {
         val expenses = runBlocking { projects.map { repository.expenses(it.id).first() } }
         assertTrue(expenses.all { it.isEmpty() })
 
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onLast().performTextInput("Yes")
         compose.onNodeWithText("Delete Permanently", substring = false).performClick()
@@ -130,7 +142,7 @@ class VendorNavigationTest {
         }
         assertEquals(listOf("South house"), runBlocking { repository.projects.first() }.map { it.name })
 
-        compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
+        askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onLast().performTextInput("Yes")
         compose.onNodeWithText("Delete Permanently", substring = false).performClick()
@@ -190,6 +202,7 @@ class VendorNavigationTest {
         compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSettings()
+        compose.onNodeWithText("Name and budget").performClick()
         compose.onNodeWithText("Project name", substring = false).performTextReplacement("Unsaved first house")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
         openProjects()
@@ -198,6 +211,7 @@ class VendorNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Other house").fetchSemanticsNodes().size == 2 }
         compose.onNodeWithContentDescription("Back").performClick()
         openSettings()
+        compose.onNodeWithText("Name and budget").performClick()
         compose.onNodeWithText("Project name", substring = false).assertTextContains("Other house")
         compose.onNodeWithText("Project budget (₹)").assertTextContains("250.00")
         compose.onNodeWithText("Save project settings").performScrollTo().performClick()
@@ -324,6 +338,8 @@ class VendorNavigationTest {
         await(hasText("Project Files"))
         openSearch()
         compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+        await(hasText("Manage projects"))
+        compose.onNodeWithText("Manage projects").performClick()
         await(projects)
         openSearch()
         tab("Ledger")

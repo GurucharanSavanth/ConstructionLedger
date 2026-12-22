@@ -3,6 +3,7 @@ package com.constructioncost.nativeapp
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.Manifest
 import android.widget.Toast
@@ -30,6 +31,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.constructioncost.nativeapp.data.backup.BackupReport
+import com.constructioncost.nativeapp.data.backup.NativeBackupEncryption
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.domain.AttachmentInfo
@@ -47,10 +49,12 @@ import com.constructioncost.nativeapp.platform.pdf.PdfScreen
 import com.constructioncost.nativeapp.ui.BuildLedgerApp
 import com.constructioncost.nativeapp.ui.WebTheme
 import com.constructioncost.nativeapp.ui.RecoveryScreen
+import com.constructioncost.nativeapp.ui.RestorePasswordDialog
 import com.constructioncost.nativeapp.ui.StartupScreen
 import com.constructioncost.nativeapp.ui.LedgerViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
@@ -82,6 +86,11 @@ class MainActivity : ComponentActivity() {
     private var pendingLegacyPassword = ""
     private var pendingBackupPassword: String? = null
     private var pendingBackupEncrypted = false
+    // An encrypted backup the user has picked, waiting for its password. Only the address is kept, never the password.
+    private var pendingRestoreUri by mutableStateOf<Uri?>(null)
+    private var passwordRetryUri: Uri? = null
+    private var checkingRestoreUri by mutableStateOf<Uri?>(null)
+    private var restoreCheck: Job? = null
     private var pendingPhotoName: String? = null
     private var pendingPhotoProject: String? = null
     private var reminderChangePending = false
@@ -109,10 +118,7 @@ class MainActivity : ComponentActivity() {
         if (uri != null) operations.createBackup(uri, password)
     }
     private val restoreBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val password = pendingBackupPassword.also { pendingBackupPassword = null }
-        val encrypted = pendingBackupEncrypted.also { pendingBackupEncrypted = false }
-        if (uri != null && encrypted && password == null) { message("Re-enter the backup password after rotation or restart"); return@registerForActivityResult }
-        if (uri != null) operations.inspectRestore(uri, password)
+        if (uri != null) checkRestoreFile(uri)
     }
     private val exportDiagnostic = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         if (uri != null) lifecycleScope.launch {
@@ -181,6 +187,9 @@ class MainActivity : ComponentActivity() {
         revisionParentId = savedInstanceState?.getString("revisionParent")
         documentToExportId = savedInstanceState?.getString("exportDocument")
         pendingBackupEncrypted = savedInstanceState?.getBoolean("backupEncrypted") ?: false
+        pendingRestoreUri = savedInstanceState?.getString("restoreUri")?.let(Uri::parse)
+        passwordRetryUri = savedInstanceState?.getString("restoreRetryUri")?.let(Uri::parse)
+        savedInstanceState?.getString("checkingRestoreUri")?.let { checkRestoreFile(Uri.parse(it)) }
         pendingPhotoName = savedInstanceState?.getString("photoName")
         pendingPhotoProject = savedInstanceState?.getString("photoProject")
         pendingDocumentDetails = savedInstanceState?.getStringArrayList("documentDetails")?.takeIf { it.size == 7 }?.let {
@@ -202,7 +211,7 @@ class MainActivity : ComponentActivity() {
             } },
             newRevision = { info -> currentProject = info.projectId; revisionParentId = info.id; chooseDocument.launch(arrayOf("*/*")) },
             createBackup = { password -> pendingBackupPassword = password; pendingBackupEncrypted = password != null; createBackup.launch(if (password == null) "BuildLedger-backup.zip" else "BuildLedger-backup.blbackup") },
-            restoreBackup = { password -> pendingBackupPassword = password; pendingBackupEncrypted = password != null; restoreBackup.launch(arrayOf("application/zip", "application/octet-stream")) },
+            restoreBackup = { chooseBackupToRestore() },
             importLegacy = { password -> pendingLegacyPassword = password; restoreLegacy.launch(arrayOf("application/zip", "application/octet-stream")) },
             exportCsv = { project -> exportProject = project; exportCsv.launch("BuildLedger-ledger-${java.time.LocalDate.now()}.csv") },
             exportPdf = { project -> exportProject = project; exportPdf.launch("BuildLedger-report-${java.time.LocalDate.now()}.pdf") },
@@ -219,6 +228,9 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(operation.busy, operation.message, operation.refreshLedger) {
                     if (!operation.busy) {
                         operation.message?.let(::message)
+                        // A wrong password asks again for the same file, so the file need not be chosen twice.
+                        if (operation.message?.startsWith("Incorrect backup password") == true) passwordRetryUri?.let { pendingRestoreUri = it }
+                        passwordRetryUri = null
                         val refresh = operation.refreshLedger
                         operations.acknowledge()
                         if (refresh) restartAfterRestore()
@@ -234,11 +246,8 @@ class MainActivity : ComponentActivity() {
                             onRecoveryDiagnostic = { exportDiagnostic.launch("BuildLedger-diagnostic.txt") },
                             onRecoveryRetry = ::retryLedger)
                     }
-                    else -> RecoveryScreen(state, startupError, ::retryLedger, { password ->
-                        pendingBackupPassword = password
-                        pendingBackupEncrypted = password != null
-                        restoreBackup.launch(arrayOf("application/zip", "application/octet-stream"))
-                    }, { exportDiagnostic.launch("BuildLedger-diagnostic.txt") })
+                    else -> RecoveryScreen(state, startupError, ::retryLedger, { chooseBackupToRestore() },
+                        { exportDiagnostic.launch("BuildLedger-diagnostic.txt") })
                 }
                 else if (pdf.mimeType == "application/pdf") {
                     BackHandler { viewedPdf = null }
@@ -260,6 +269,12 @@ class MainActivity : ComponentActivity() {
                     text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { Text(restoreSummary(report)) } },
                     confirmButton = { TextButton(operations::confirmRestore) { Text("Restore") } },
                     dismissButton = { TextButton(operations::dismissConfirmation) { Text("Cancel") } }) }
+                pendingRestoreUri?.let { uri -> RestorePasswordDialog(
+                    submit = { password -> pendingRestoreUri = null; passwordRetryUri = uri; operations.inspectRestore(uri, password) },
+                    cancel = { pendingRestoreUri = null }) }
+                if (checkingRestoreUri != null) AlertDialog(onDismissRequest = {}, confirmButton = {},
+                    title = { Text("Checking the file") }, text = { LinearProgressIndicator() },
+                    dismissButton = { TextButton({ restoreCheck?.cancel(); checkingRestoreUri = null }) { Text("Cancel") } })
                 operation.recoveryCopies?.let { sets -> AlertDialog(onDismissRequest = operations::dismissConfirmation,
                     title = { Text("Retained originals") },
                     text = { Text("${sets.sumOf { it.totalBytes }} bytes in ${sets.size} known recovery sets. " +
@@ -289,6 +304,27 @@ class MainActivity : ComponentActivity() {
                 if (operation.busy) AlertDialog(onDismissRequest = {}, confirmButton = {},
                         title = { Text(operation.phase) },
                         text = { Column { LinearProgressIndicator(); Text("Please wait until this operation finishes.") } })
+            }
+        }
+    }
+
+    /** The file comes first. Only an encrypted one then asks for its password, before anything is read beyond its first bytes. */
+    private fun chooseBackupToRestore() = restoreBackup.launch(arrayOf("application/zip", "application/octet-stream"))
+
+    /** A document provider may have to fetch the file first, so the pick is kept (and saved) until this check ends. */
+    internal fun checkRestoreFile(uri: Uri) {
+        restoreCheck?.cancel()
+        checkingRestoreUri = uri
+        restoreCheck = lifecycleScope.launch {
+            val encrypted = try {
+                withContext(Dispatchers.IO) { contentResolver.openInputStream(uri)?.use { NativeBackupEncryption.isEncrypted(it) } }
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (failure: Exception) { null }
+            checkingRestoreUri = null
+            when (encrypted) {
+                null -> message("Cannot open the selected backup. Choose the file again.")
+                true -> pendingRestoreUri = uri
+                false -> operations.inspectRestore(uri, null)
             }
         }
     }
@@ -486,6 +522,9 @@ class MainActivity : ComponentActivity() {
         outState.putString("revisionParent", revisionParentId); outState.putString("exportDocument", documentToExportId)
         outState.putString("viewedPdf", viewedPdf?.id)
         outState.putBoolean("backupEncrypted", pendingBackupEncrypted)
+        outState.putString("restoreUri", pendingRestoreUri?.toString())
+        outState.putString("restoreRetryUri", passwordRetryUri?.toString())
+        outState.putString("checkingRestoreUri", checkingRestoreUri?.toString())
         outState.putBoolean("pendingReminder", pendingReminder)
         outState.putString("photoName", pendingPhotoName)
         outState.putString("photoProject", pendingPhotoProject)

@@ -86,21 +86,15 @@ class ZeroProjectNavigationTest {
             compose.onNodeWithText("Backup and restore").performClick()
         }
         openBackup()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Create encrypted backup").fetchSemanticsNodes().isNotEmpty() }
-        val exportsSection = hasText("Exports", substring = true) and hasClickAction()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Back up everything").fetchSemanticsNodes().isNotEmpty() }
         val modalList = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
-        compose.onNode(modalList).performScrollToNode(exportsSection)
-        compose.onNode(exportsSection).performClick()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Export CSV").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(modalList).performScrollToNode(hasText("Export CSV"))
-        compose.onNodeWithText("Export CSV").assertIsNotEnabled()
-        compose.onNode(modalList).performScrollToNode(hasText("Export PDF"))
-        compose.onNodeWithText("Export PDF").assertIsNotEnabled()
-        compose.onNode(modalList).performScrollToNode(hasText("Export Excel"))
-        compose.onNodeWithText("Export Excel").assertIsNotEnabled()
+        for (export in listOf("Spreadsheet package", "CSV of the whole project", "One-page PDF")) {
+            compose.onNode(modalList).performScrollToNode(hasText(export))
+            compose.onNodeWithText(export).assertIsNotEnabled()
+        }
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNode(modalList).performScrollToNode(hasText("Select backup to restore"))
-        compose.onNodeWithText("Select backup to restore").performClick()
+        compose.onNode(modalList).performScrollToNode(hasText("Choose a backup"))
+        compose.onNodeWithText("Choose a backup").performClick()
         compose.runOnIdle { assertEquals(1, restoreRequests) }
         compose.onNodeWithText(CREATE_PROJECT_MESSAGE).assertExists()
 
@@ -124,7 +118,7 @@ class ZeroProjectNavigationTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText(CREATE_PROJECT_MESSAGE).fetchSemanticsNodes().isNotEmpty() }
         restoration.emulateSavedInstanceStateRestore()
         openBackup()
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Create encrypted backup").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Back up everything").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Close").performClick()
         compose.onNodeWithText(CREATE_PROJECT_MESSAGE).assertExists()
         assertTrue(runBlocking { repository.projects.first() }.isEmpty())
