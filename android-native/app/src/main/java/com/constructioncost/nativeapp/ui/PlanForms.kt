@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,7 +100,7 @@ internal fun PlanForm(form: PayContext) {
         item(key = "details") {
             PayCard {
                 Field("What is it for?", draft.get("description"), { form.change("description", it) })
-                PaySupplier(form, "Who will you pay?")
+                PaySupplier(form, "Who will you pay? (optional)")
                 PayDateField("When is it due?", draft.date, { form.change("date", it) }, hint = dueHint(draft.date, today))
             }
         }
@@ -128,7 +127,8 @@ internal fun PlanForm(form: PayContext) {
                     form.commitments.filter { !it.archived || it.id == draft.get("commitment") }
                         .map { it.id to if (it.archived) "${it.title} · Archived" else it.title }, { form.change("commitment", it) })
                 PayClassFields(form, open)
-                if (noteShown) Field("Notes", draft.get("note"), { form.change("note", it) }, multiline = true)
+                // Once opened it stays, so clearing the text to retype it does not take the field away.
+                if (noteShown) Field("Notes", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
             }
         }
         item(key = "add") {
@@ -142,7 +142,7 @@ internal fun PlanForm(form: PayContext) {
         val part = form.commitments.firstOrNull { it.id == draft.get("commitment") }?.title
         PaySlipDialog(planSlip(amount, draft.get("description").trim(), form.vendorName(draft.get("vendor")), longDateWords(draft.date),
             if (remind) reminderStartWords(draft.date, lead.toIntOrNull() ?: 3) else null, form.editing)
-            .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form)),
+            .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form) + noteFacts(draft.get("note"))),
             form.state.saving, form.state.actionError, { review = false }) { form.vm.saveDraft { review = false; form.saved() } }
     }
 }
@@ -173,10 +173,14 @@ private fun ReminderLine(today: LocalDate, due: String, leadDays: Int) {
             drawCircle(WebColors.ink, 9.dp.toPx(), Offset(dueAt, y),
                 style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
         }
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Today", style = MaterialTheme.typography.labelLarge)
-            if (leadDays > 0 && start.isAfter(today)) Text("${start.format(day)}, reminds", style = MaterialTheme.typography.labelLarge)
-            Text("${date.format(day)}, due", style = MaterialTheme.typography.labelLarge)
+        val labels = listOfNotNull("Today", start.format(day).takeIf { leadDays > 0 && start.isAfter(today) }, "${date.format(day)}, due")
+        if (largeText()) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            labels.forEach { Text(it, style = MaterialTheme.typography.labelLarge) }
+        } else Row(Modifier.fillMaxWidth()) {
+            // Today under its dot; the other two keep to the end of the line, where their dots are.
+            labels.forEachIndexed { index, label ->
+                Text(label, if (index == 0) Modifier.weight(1f) else Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -212,8 +216,9 @@ internal fun ContractForm(form: PayContext) {
     val rows = payScheduleRows(draft)
     val saved = JSONArray(draft.get("originalSchedules").ifBlank { "[]" }).objects()
     val amounts = rows.objects().map { row -> runCatching { Money.parse(row.getString("amount")) }.getOrNull() }
+    // Amounts that each parse can still be too large to add up: the check below then says so.
     val totals = if (rows.length() > 0 && amounts.all { it != null })
-        contractTotals(amounts.map { it!! }, rows.objects().map { it.optLong("paid") }) else null
+        runCatching { contractTotals(amounts.map { it!! }, rows.objects().map { it.optLong("paid") }) }.getOrNull() else null
     // A supplier cannot change once one of the instalments has a payment.
     val locked = editing && saved.any { it.optLong("paid") > 0 } && draft.get("vendor") == draft.get("originalVendor", draft.get("vendor"))
     val remind = draft.get("remind") == "true"
@@ -313,10 +318,12 @@ internal fun ContractForm(form: PayContext) {
                 when {
                     !editing && !custom && (number == null || number !in 1..120) -> PayCheckLine("Choose 1 to 120 instalments.", false)
                     total == null -> Text("Enter the agreed amount to see the instalments.", color = WebColors.muted)
+                    failed is ArithmeticException -> PayCheckLine("Those amounts are too large to add up.", false)
                     failed != null -> PayCheckLine(failed.message ?: "Check the instalments.", false)
                     rows.length() == 0 -> Text("This contract has no instalments.", color = WebColors.muted)
                     totals != null && totals.sumPaise == total -> PayCheckLine("Adds up to the agreed ${Money.format(total)}", true)
-                    totals != null -> PayCheckLine("Instalments add up to ${Money.format(totals.sumPaise)} of the agreed ${Money.format(total)}", true)
+                    // Allowed, but no tick: the figures differ.
+                    totals != null -> Text("Instalments add up to ${Money.format(totals.sumPaise)} of the agreed ${Money.format(total)}", color = WebColors.muted)
                 }
             }
         }
@@ -330,7 +337,7 @@ internal fun ContractForm(form: PayContext) {
         if (noteShown || payClasses.any { classShown(form, it.dimension, open) }) item(key = "extras") {
             PayCard {
                 PayClassFields(form, open)
-                if (noteShown) Field("Notes", draft.get("note"), { form.change("note", it) }, multiline = true)
+                if (noteShown) Field("Notes", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
             }
         }
         item(key = "add") {
@@ -348,17 +355,17 @@ internal fun ContractForm(form: PayContext) {
         val title = draft.get("description").trim()
         val supplier = form.vendorName(draft.get("vendor"))
         val slip = if (!editing) contractSlip(input.amountPaise, title, supplier,
-            input.schedules.map { ContractLine(it.title, longDateWords(it.dueDate), it.amountPaise) }, if (remind) "From 3 days before each" else null)
+            input.schedules.map { ContractLine(it.title, longDateWords(it.dueDate), it.amountPaise) },
+            if (remind) "From 3 days before each" else null, ownRows = custom)
         else {
-            val before = saved.map { Money.parse(it.getString("amount")) }.distinct().singleOrNull()
-            val after = amounts.distinct().singleOrNull()
+            val before = saved.associate { it.getString("id") to Money.parse(it.getString("amount")) }
             val dates = saved.associate { it.getString("id") to it.getString("date") }
             contractEditSlip(input.amountPaise, draft.get("originalAmount").toLongOrNull() ?: input.amountPaise,
-                totals ?: contractTotals(emptyList(), emptyList()), title, supplier,
-                if (before != null && after != null && before != after) after to before else null,
+                totals ?: contractTotals(emptyList(), emptyList()), title, supplier, longDateWords(draft.date),
+                rows.objects().mapIndexed { index, row -> before[row.optString("id")] to (amounts[index] ?: 0L) },
                 rows.objects().any { dates[it.optString("id")] != it.getString("date") })
         }
-        PaySlipDialog(slip.plus(classFacts(form)), form.state.saving, form.state.actionError, { review = false }) {
+        PaySlipDialog(slip.plus(classFacts(form) + noteFacts(draft.get("note"))), form.state.saving, form.state.actionError, { review = false }) {
             form.vm.saveDraft { review = false; form.saved() }
         }
     }
@@ -368,8 +375,15 @@ internal fun ContractForm(form: PayContext) {
 @Composable
 private fun PayInstalment(number: Int, date: String, amountText: String, paidPaise: Long, amountPaise: Long?,
     changeDate: (String) -> Unit, changeAmount: (String) -> Unit) {
-    // Cells wrap under each other once the text is too large for them to sit side by side.
-    val cell = with(LocalDensity.current) { 120.sp.toDp() }
+    // Above text size 1.3 the date and amount stack and the amount shows its own name, as the column names are hidden.
+    val large = largeText()
+    val dateCell: @Composable (Modifier) -> Unit = { modifier ->
+        PayDateField("", date, changeDate, modifier, text = shortDate(date), describe = "Instalment $number due date, ${shortDate(date)}", icon = false)
+    }
+    val amountCell: @Composable (Modifier) -> Unit = { modifier ->
+        Field("Instalment $number amount (₹)", amountText, changeAmount, modifier, numeric = true, showLabel = large,
+            transformation = groupRupees, align = if (large) TextAlign.Start else TextAlign.End)
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.padding(top = 11.dp).widthIn(min = 30.dp).heightIn(min = 30.dp)
@@ -377,10 +391,12 @@ private fun PayInstalment(number: Int, date: String, amountText: String, paidPai
                 contentAlignment = Alignment.Center) {
                 Text("$number", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
             }
-            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PayDateField("", date, changeDate, Modifier.weight(1f).widthIn(min = cell), text = shortDate(date),
-                    describe = "Instalment $number due date, ${shortDate(date)}")
-                Field("Instalment $number amount (₹)", amountText, changeAmount, Modifier.weight(1f).widthIn(min = cell), numeric = true, showLabel = false)
+            if (large) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                dateCell(Modifier.fillMaxWidth())
+                amountCell(Modifier)
+            } else Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                dateCell(Modifier.weight(1f))
+                amountCell(Modifier.weight(1f))
             }
         }
         if (paidPaise > 0) FlowRow(Modifier.fillMaxWidth().padding(start = 40.dp), horizontalArrangement = Arrangement.SpaceBetween) {

@@ -305,7 +305,7 @@ class DashboardTest {
     @Test fun recordThePaymentOpensAPaymentFilledInForTheOverduePlan() {
         start()
         compose.onNodeWithText("Record the payment").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodes(hasText("How much did you pay?") and hasText("75000.00")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("How much did you pay?") and hasText("75,000.00")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals("Opening the form must not record money", 61_190_000L, runBlocking { repository.summary(project).first().paidPaise })
         screenshot("payment-form")
         compose.onNodeWithContentDescription("Add Entry").performClick()

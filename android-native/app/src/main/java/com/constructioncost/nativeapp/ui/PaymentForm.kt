@@ -23,7 +23,11 @@ internal fun PaymentForm(form: PayContext) {
     val vm = form.vm
     val project = form.project
     val today = rememberLedgerDate().today
-    var held by rememberSaveable { mutableStateOf(payTabFor(draft.get("expense"), draft.get("instalment"))) }
+    // A draft left and reopened comes back on the tab it was switched to.
+    var held by rememberSaveable {
+        mutableStateOf(vm.payTab?.takeIf { it.first == draft.id }?.let { PayTab.valueOf(it.second) }
+            ?: payTabFor(draft.get("expense"), draft.get("instalment")))
+    }
     // A linked record always shows on a tab that names it; "In advance" clears the links before it takes over.
     val tab = if (held == PayTab.ADVANCE) payTabFor(draft.get("expense"), draft.get("instalment")) else held
     var picker by rememberSaveable { mutableStateOf("") }
@@ -97,6 +101,7 @@ internal fun PaymentForm(form: PayContext) {
             form.change("expense", ""); form.change("expenseLabel", ""); form.change("instalment", "")
         }
         held = next
+        vm.payTab = draft.id to next.name
     }
     fun check() {
         try {
@@ -111,7 +116,7 @@ internal fun PaymentForm(form: PayContext) {
     }
 
     // Unfinished plans, the soonest first; a chosen one stays offered even if it has since been paid or cancelled.
-    val plans = form.plans.filter { it.id == plan?.id || !it.cancelled && it.outstandingPaise > 0 }.sortedBy { it.dueDate }
+    val plans = form.plans.filter { it.id == plan?.id || !it.cancelled && it.outstandingPaise > 0 }.sortedBy { epochDay(it.dueDate) }
     val figures = buildList {
         if (amount != null) {
             add(SaveFigure(MoneyKind.CASH, "Cash out", amount))
@@ -202,7 +207,8 @@ internal fun PaymentForm(form: PayContext) {
             else FilledRows(listOf(FilledDetail("What for", draft.get("description").ifBlank { "Not written" }) { whatOpen = true }))
         }
         if (receiptsShown) item(key = "receipts") { PayReceipts(form, files.toSet()) }
-        if (noteShown) item(key = "note") { PayCard { Field("Notes", draft.get("note"), { form.change("note", it) }, multiline = true) } }
+        // Once opened it stays, so clearing the text to retype it does not take the field away.
+        if (noteShown) item(key = "note") { PayCard { Field("Notes", draft.get("note"), { noteOpen = true; form.change("note", it) }, multiline = true) } }
         item(key = "add") {
             PayAddChips(listOfNotNull(("Receipt" to { receiptOpen = true }).takeIf { !receiptsShown },
                 ("Note" to { noteOpen = true }).takeIf { !noteShown }))
@@ -210,7 +216,8 @@ internal fun PaymentForm(form: PayContext) {
     }
 
     when (picker) {
-        "bill" -> PayBillPicker(vm, project, bill, if (tab == PayTab.PLAN) plan?.vendorId else null,
+        // On the plan tab only bills the save will accept: the plan's supplier, or the one already chosen.
+        "bill" -> PayBillPicker(vm, project, bill, if (tab == PayTab.PLAN) plan?.vendorId ?: draft.get("vendor").ifBlank { null } else null,
             "No bill".takeIf { tab == PayTab.PLAN }, { pickBill(it, tab == PayTab.BILL) }) { picker = "" }
         "plan" -> {
             val owner = if (tab == PayTab.BILL) bill?.vendorId ?: draft.get("vendor").ifBlank { null } else null
@@ -219,13 +226,14 @@ internal fun PaymentForm(form: PayContext) {
         }
     }
     if (review && amount != null) PaySlipDialog(paymentSlip(tab, amount, form.vendorName(draft.get("vendor")), draft.get("method"),
-        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan),
+        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan)
+        .plus(noteFacts(draft.get("note"), files.size)),
         form.state.saving, form.state.actionError, { review = false }) { vm.saveDraft { review = false; form.saved() } }
 }
 
 @Composable
 private fun PayPlanCard(form: PayContext, row: InstalmentRow, today: LocalDate, chosen: Boolean, click: () -> Unit) {
-    val late = !row.cancelled && row.outstandingPaise > 0 && row.dueDate < today.toString()
+    val late = !row.cancelled && row.outstandingPaise > 0 && planIsLate(row.dueDate, today)
     PayPickCard(if (late) RecordKind.LATE else RecordKind.PLAN, row.title,
         listOf(form.vendorName(row.vendorId), if (row.cancelled) "Cancelled" else planDueWords(row.dueDate, today)).filter { it.isNotBlank() }.joinToString(". "),
         row.outstandingPaise, "due", chosen, click = click)

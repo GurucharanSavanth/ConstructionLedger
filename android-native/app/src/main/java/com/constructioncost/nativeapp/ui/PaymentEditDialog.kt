@@ -10,7 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -42,10 +44,16 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
     // The bill's figures matter only when the whole payment sits on it; its limit counts this payment back in.
     val billId = if (followsAmount) original.allocations.single().expenseId else null
     val bill = billId?.let { id -> ledgerLookup(vm, id) { vm.repository.expenseRow(id) }?.value }
-    val upTo = bill?.let { Math.addExact(it.outstandingPaise, original.amountPaise) }
+    val billLimit = bill?.let { Math.addExact(it.outstandingPaise, original.amountPaise) }
+    // A correction stays on its planned payment, so the plan limits it too.
+    val plans = remember(original.projectId) { vm.repository.instalments(original.projectId) }.readLedger(vm)
+    val planLimit = plans?.firstOrNull { it.id == original.instalmentId }?.let { planRoom(it.outstandingPaise, it.cancelled, original.amountPaise) }
+    val upTo = listOfNotNull(billLimit, planLimit).minOrNull()
     val value = runCatching { Money.parse(amount) }.getOrNull()
     val over = value != null && upTo != null && value > upTo
-    val after = if (bill != null && value != null && !over) billAfter(bill.amountPaise, bill.settledPaise - original.amountPaise, upTo!!, value) else null
+    val overWords = if (planLimit != null && planLimit == upTo && (billLimit == null || planLimit < billLimit))
+        "That is more than this plan still allows." else "That is more than this bill still needs."
+    val after = if (bill != null && value != null && !over) billAfter(bill.amountPaise, bill.settledPaise - original.amountPaise, billLimit!!, value) else null
     val supplierName = vendors.firstOrNull { it.id == vendor }?.name.orEmpty()
 
     fun check() {
@@ -54,17 +62,18 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
             typedDate(date)
             require(reason.isNotBlank()) { "Enter a reason for this correction." }
             require(followsAmount || entered >= allocated) { "The payment cannot be less than its existing allocations." }
-            require(upTo == null || entered <= upTo) { "That is more than this bill still needs." }
+            require(upTo == null || entered <= upTo) { overWords }
         }.exceptionOrNull()?.message
         if (validation == null) review = true
     }
 
     val density = LocalDensity.current
-    Dialog(onDismissRequest = { if (!state.saving) dismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!state.saving) dismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // A dialog is its own window: carry the text size across to it.
         CompositionLocalProvider(LocalDensity provides density) {
             Surface(Modifier.fillMaxSize(), color = WebColors.background) {
-                Column(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         IconButton(dismiss, Modifier.semantics { contentDescription = "Back" }, enabled = !state.saving) { WebIcon("back", tint = WebColors.ink) }
@@ -80,13 +89,13 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                                     textDecoration = TextDecoration.LineThrough)
                             }
                         }
-                        val limitWords = if (bill != null && upTo != null) correctionLimitWords(upTo, bill.amountPaise) else null
+                        val limitWords = correctionLimitWords(billLimit, bill?.amountPaise, planLimit)
                         val allocationWords = if (followsAmount) null
                             else if (original.allocations.isEmpty()) "Not on a bill, so it stays an advance."
                             else "Existing allocations stay at ${Money.format(allocated)}. Any remaining amount is an advance."
                         PayCard {
-                            PayAmountField("What it should be", amount, if (over) "That is more than this bill still needs. $limitWords." else limitWords ?: allocationWords,
-                                over, !state.saving) { amount = it }
+                            PayAmountField("What it should be", amount, if (over) "$overWords $limitWords." else limitWords ?: allocationWords,
+                                over, !state.saving, inset = 0.dp) { amount = it }
                         }
                         PayCard {
                             Field("Why are you correcting it?", reason, { reason = it }, enabled = !state.saving)
@@ -99,7 +108,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                         Text("The old payment is reversed on its own date. Both stay in history, and linked receipts stay linked." +
                             if (original.instalmentId != null) " So does the planned payment." else "",
                             Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                        if (noteOpen || note.isNotBlank()) PayCard { Field("Notes", note, { note = it }, multiline = true, enabled = !state.saving) }
+                        if (noteOpen || note.isNotBlank()) PayCard { Field("Notes", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
                         else PayAddChips(listOf("Note" to { noteOpen = true }))
                         TextButton(dismiss, Modifier.heightIn(min = 48.dp), enabled = !state.saving,
                             colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {
@@ -107,7 +116,11 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                         }
                     }
                     SaveBar {
-                        (validation ?: state.actionError)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                        // Announced when it appears: a refused review changes nothing else on screen.
+                        (validation ?: state.actionError)?.let {
+                            Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium)
+                        }
                         if (value != null) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             MoneySwatch(MoneyKind.CASH)
                             Text("${Money.format(value)} replaces ${Money.format(original.amountPaise)}", style = MaterialTheme.typography.titleSmall)
@@ -121,7 +134,9 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
         }
     }
     if (review && value != null) PaySlipDialog(correctionSlip(value, original.amountPaise, original.date, date, supplierName, reason.trim(),
-        bill?.description, after?.unpaidPaise), state.saving, state.actionError, { review = false }) {
+        bill?.description, after?.unpaidPaise)
+        .plus(correctionFacts(reference, original.reference, note, original.note, supplierName,
+            vendors.firstOrNull { it.id == original.vendorId }?.name.orEmpty(), vendor != original.vendorId.orEmpty())), state.saving, state.actionError, { review = false }) {
         val newVendor = vendor.ifBlank { null }
         val explanation = reason.trim()
         val newDate = date

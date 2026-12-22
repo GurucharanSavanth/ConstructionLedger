@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -53,12 +54,11 @@ internal val payKinds = setOf("Payment", "Plan", "Contract", "Work log")
 internal class PayContext(
     val vm: LedgerViewModel, val state: LedgerUiState, val actions: UiActions, val saved: () -> Unit,
     val project: String, val projects: List<ProjectInfo>, val classes: List<ClassificationInfo>, val vendors: List<VendorInfo>,
-    val files: List<AttachmentInfo>, val commitments: List<CommitmentInfo>, val plans: List<InstalmentRow>,
+    val files: List<AttachmentInfo>, val commitments: List<CommitmentInfo>, val plans: List<InstalmentRow>, val paths: Map<String, String>,
 ) {
     val draft get() = state.draft
     val editing get() = draft.get("revision").isNotBlank()
     val stale get() = draft.projectId != state.projectId && projects.none { it.id == draft.projectId }
-    val paths = classificationPaths(classes)
     fun change(key: String, value: String) = vm.field(key, value)
     fun vendorName(id: String?) = vendors.firstOrNull { it.id == id }?.name.orEmpty()
 }
@@ -74,7 +74,9 @@ internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -
     val files = remember(project) { repo.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val commitments = remember(project) { repo.commitments(project, true) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val plans = remember(project) { repo.instalments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val form = PayContext(vm, state, actions, saved, project, projects, classes, vendors, files, commitments, plans)
+    // Kept between keystrokes: the form is rebuilt on each one.
+    val paths = remember(classes) { classificationPaths(classes) }
+    val form = PayContext(vm, state, actions, saved, project, projects, classes, vendors, files, commitments, plans, paths)
     // A new entry starts with everything its own: nothing opened for the last one stays open.
     key(state.draft.id) {
         when (state.draft.kind) {
@@ -168,13 +170,14 @@ internal fun PayNotice(color: Color, content: @Composable ColumnScope.() -> Unit
  * whole. Without [change] the app worked it out, so it is not drawn as a field.
  */
 @Composable
-internal fun PayAmountField(label: String, value: String, hint: String?, warn: Boolean = false, enabled: Boolean = true, change: ((String) -> Unit)?) {
+internal fun PayAmountField(label: String, value: String, hint: String?, warn: Boolean = false, enabled: Boolean = true, inset: Dp = 10.dp,
+    change: ((String) -> Unit)?) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val base = MaterialTheme.typography.displaySmall.copy(fontSize = 44.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold, color = WebColors.ink)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = inset)) {
         val room = with(density) { (maxWidth - 40.dp).toPx() }
-        val needed = measurer.measure("₹${value.ifEmpty { "0" }}", base, softWrap = false).size.width
+        val needed = measurer.measure("₹${groupedAmount(value).ifEmpty { "0" }}", base, softWrap = false).size.width
         val size = if (needed > room && needed > 0) (44f * room / needed).coerceAtLeast(20f).sp else 44.sp
         val line = if (warn) WebColors.alertText else WebColors.blue
         val words: @Composable (@Composable () -> Unit) -> Unit = { input ->
@@ -190,9 +193,9 @@ internal fun PayAmountField(label: String, value: String, hint: String?, warn: B
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
-        if (change == null) Box(Modifier.semantics(mergeDescendants = true) {}) { words { Text(value, style = base.copy(fontSize = size)) } }
+        if (change == null) Box(Modifier.semantics(mergeDescendants = true) {}) { words { Text(groupedAmount(value), style = base.copy(fontSize = size)) } }
         else BasicTextField(value, change, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true, textStyle = base.copy(fontSize = size),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next), visualTransformation = groupRupees,
             cursorBrush = SolidColor(WebColors.blue), decorationBox = { input -> words(input) })
     }
 }
@@ -258,8 +261,7 @@ internal fun PaySupplier(form: PayContext, label: String) {
         Field(label, name, { value ->
             form.change("supplierName", value)
             form.change("vendor", form.vendors.firstOrNull { it.name.equals(value.trim(), true) }?.id.orEmpty())
-        })
-        if (selected != null && name.isNotBlank()) PayMarked("Saved")
+        }, trailing = { if (selected != null && name.isNotBlank()) PayMarked("Saved") })
         if (name.isNotBlank() && selected == null) {
             form.vendors.filter { it.name.contains(name.trim(), true) }.take(5).forEach { vendor ->
                 TextButton({ form.change("vendor", vendor.id); form.change("supplierName", vendor.name) }, Modifier.heightIn(min = 48.dp)) { Text(vendor.name) }
@@ -396,11 +398,12 @@ internal fun PayBillPicker(vm: LedgerViewModel, project: String, chosen: Expense
 @Composable
 internal fun PaySlipDialog(slip: PaySlip, saving: Boolean, error: String?, back: () -> Unit, save: () -> Unit) {
     val density = LocalDensity.current
-    Dialog(onDismissRequest = { if (!saving) back() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (!saving) back() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // A dialog is its own window: carry the text size across to it.
         CompositionLocalProvider(LocalDensity provides density) {
             val large = largeText()
-            Column(Modifier.fillMaxSize().background(WebColors.ink).padding(horizontal = 16.dp, vertical = 12.dp),
+            Column(Modifier.fillMaxSize().background(WebColors.ink).safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                     Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -445,7 +448,7 @@ internal fun PaySlipDialog(slip: PaySlip, saving: Boolean, error: String?, back:
 
 @Composable
 internal fun PayDateField(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier, hint: String? = null,
-    text: String = longDateWords(value), describe: String = "$label: ${longDateWords(value)}") {
+    text: String = longDateWords(value), describe: String = "$label: ${longDateWords(value)}", icon: Boolean = true) {
     val context = LocalContext.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotBlank()) Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -455,7 +458,7 @@ internal fun PayDateField(label: String, value: String, change: (String) -> Unit
             Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                WebIcon("calendar", Modifier.size(18.dp))
+                if (icon) WebIcon("calendar", Modifier.size(18.dp))
             }
         }
         if (hint != null) Text(hint, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)

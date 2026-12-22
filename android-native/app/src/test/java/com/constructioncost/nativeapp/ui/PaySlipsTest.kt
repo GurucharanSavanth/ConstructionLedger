@@ -1,10 +1,13 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.ui.text.AnnotatedString
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaySlipsTest {
@@ -94,6 +97,8 @@ class PaySlipsTest {
         assertEquals(10_000_000L, slip.rows.last().paise)
         assertEquals(30_000_000L, slip.rows.sumOf { it.paise })
         assertEquals("date 9 to date 12", slip.rows.last().note)
+        // Rows the person changed are never folded away.
+        assertEquals(12, contractSlip(30_000_000L, "Work", "", lines, null, ownRows = true).rows.size)
     }
 
     @Test fun aCorrectionShowsTheReversalAndTheNewPayment() {
@@ -120,6 +125,55 @@ class PaySlipsTest {
         assertEquals(listOf("0", "1", "3", "7"), leadOptions("3").map { it.first })
         assertEquals(listOf("0", "1", "3", "7", "14"), leadOptions("14").map { it.first })
         assertEquals(listOf("0", "1", "3", "7"), leadOptions("").map { it.first })
+    }
+
+    @Test fun anEditedContractNamesEveryAmountAndDateThatChanged() {
+        val totals = contractTotals(listOf(1_000_000L, 3_000_000L), listOf(0L, 0L))
+        fun facts(amounts: List<Pair<Long?, Long>>) =
+            contractEditSlip(4_000_000L, 4_000_000L, totals, "Work", "", "2 January 2027", amounts, false).facts
+        val dates = listOf("Contract date" to "2 January 2027", "Instalment dates" to "Not changed")
+        val one = Money.format(1_000_000L)
+        val two = Money.format(2_000_000L)
+        // Money moved from one instalment to another leaves every total as it was.
+        assertEquals(listOf("Instalment 1" to "$one, was $two", "Instalment 2" to "${Money.format(3_000_000L)}, was $two") + dates,
+            facts(listOf(2_000_000L to 1_000_000L, 2_000_000L to 3_000_000L)))
+        assertEquals(listOf("Each" to "$two, was $one") + dates, facts(listOf(1_000_000L to 2_000_000L, 1_000_000L to 2_000_000L)))
+        assertEquals(dates, facts(listOf(1_000_000L to 1_000_000L, 3_000_000L to 3_000_000L)))
+    }
+
+    @Test fun notesReceiptsAndCorrectedWordsAreOnTheSlip() {
+        assertEquals(listOf("Notes" to "Paid at site", "Receipt" to "2 attached"), noteFacts(" Paid at site ", 2))
+        assertEquals(emptyList<Pair<String, String>>(), noteFacts("  "))
+        assertEquals(listOf("How" to "Method: UPI", "Notes" to "Removed", "Paid to" to "Ramesh, was no supplier"),
+            correctionFacts("Method: UPI", "Method: Cash", "", "Advance", "Ramesh", "", true))
+        assertEquals(emptyList<Pair<String, String>>(), correctionFacts("", "", "", "", "Ramesh", "Ramesh", false))
+    }
+
+    @Test fun aCorrectionOnAPlannedPaymentKeepsWithinThePlanToo() {
+        assertEquals(500_000L, planRoom(0L, false, 500_000L))
+        assertEquals(700_000L, planRoom(200_000L, false, 500_000L))
+        assertEquals(500_000L, planRoom(200_000L, true, 500_000L))
+        assertEquals("Up to ${Money.format(500_000L)} for this plan", correctionLimitWords(1_000_000L, 1_000_000L, 500_000L))
+        assertEquals("Up to ${Money.format(500_000L)} for this plan", correctionLimitWords(null, null, 500_000L))
+        assertEquals("Up to ${Money.format(1_000_000L)}, the full bill", correctionLimitWords(1_000_000L, 1_000_000L, 2_000_000L))
+        assertNull(correctionLimitWords(null, null))
+    }
+
+    @Test fun aPlanIsLateByItsDayNotByItsSpelling() {
+        val today = LocalDate.of(2026, 12, 15)
+        assertTrue(planIsLate("2026-12-14", today))
+        assertFalse(planIsLate("2026-12-15", today))
+        assertFalse(planIsLate("+10000-01-01", today))
+    }
+
+    @Test fun anAmountIsGroupedOnScreenAndTheCursorStillCountsTypedDigits() {
+        assertEquals("75,000", groupedAmount("75000"))
+        assertEquals("12,34,567.50", groupedAmount("1234567.50"))
+        for (left in listOf("", "100", "1,00,000", "1.5", "12a45")) assertEquals(left, groupedAmount(left))
+        val shown = groupRupees.filter(AnnotatedString("1234567.5"))
+        assertEquals("12,34,567.5", shown.text.text)
+        for (offset in 0..9) assertEquals(offset, shown.offsetMapping.transformedToOriginal(shown.offsetMapping.originalToTransformed(offset)))
+        assertEquals(shown.text.length, shown.offsetMapping.originalToTransformed(9))
     }
 
     @Test fun durationsReadAsHoursMinutesAndSeconds() {

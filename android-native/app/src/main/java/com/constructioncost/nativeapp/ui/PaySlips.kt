@@ -1,6 +1,11 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import com.constructioncost.nativeapp.domain.Money
+import com.constructioncost.nativeapp.domain.epochDay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -25,6 +30,29 @@ internal data class LinkedPlan(val title: String, val outstandingPaise: Long)
 
 internal fun longDateWords(iso: String, locale: Locale = Locale.getDefault()): String =
     runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale)) }.getOrDefault(iso)
+
+/** Commas in the whole rupees as [Money.format] puts them; anything that is not a plain number is left as typed. */
+internal fun groupedAmount(text: String): String {
+    val whole = text.substringBefore('.')
+    if (whole.length < 4 || !whole.all { it in '0'..'9' }) return text
+    val head = whole.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+    return head + "," + whole.takeLast(3) + text.substring(whole.length)
+}
+
+/** Draws an amount field with [groupedAmount]; what is typed and saved stays as it is. */
+internal val groupRupees = VisualTransformation { typed ->
+    val shown = groupedAmount(typed.text)
+    var next = 0
+    // Where each typed character sits once the commas are in.
+    val at = IntArray(typed.text.length) { index -> while (shown[next] != typed.text[index]) next++; next++ }
+    TransformedText(AnnotatedString(shown), object : OffsetMapping {
+        override fun originalToTransformed(offset: Int) = if (offset == 0) 0 else at[offset - 1] + 1
+        override fun transformedToOriginal(offset: Int) = at.count { it < offset }
+    })
+}
+
+/** Dates compare as text only up to the year 9999, so a plan is late by its day. */
+internal fun planIsLate(dueDate: String, today: LocalDate): Boolean = epochDay(dueDate) < today.toEpochDay()
 
 private fun dayMonthWords(date: LocalDate, locale: Locale) = date.format(DateTimeFormatter.ofPattern("d MMMM", locale))
 
@@ -100,9 +128,17 @@ internal fun applyLimitWords(availablePaise: Long, billOutstandingPaise: Long?):
     if (billOutstandingPaise == null || availablePaise <= billOutstandingPaise) "Up to ${Money.format(availablePaise)}, all of this advance"
     else "Up to ${Money.format(billOutstandingPaise)}, all that is unpaid on this bill"
 
-/** "the full bill" only when the most the payment can be is literally the bill's whole amount. */
-internal fun correctionLimitWords(limitPaise: Long, billAmountPaise: Long): String =
-    if (limitPaise == billAmountPaise) "Up to ${Money.format(limitPaise)}, the full bill" else "Up to ${Money.format(limitPaise)} on this bill"
+/** The most a linked plan lets a corrected payment be: what is due plus this payment; a cancelled plan only takes it back. */
+internal fun planRoom(outstandingPaise: Long, cancelled: Boolean, originalPaise: Long): Long =
+    if (cancelled) originalPaise else Math.addExact(outstandingPaise, originalPaise)
+
+/** The plan is named when it allows less than the bill; "the full bill" only when the limit is literally the bill's whole amount. */
+internal fun correctionLimitWords(billLimit: Long?, billAmount: Long?, planLimit: Long? = null): String? = when {
+    planLimit != null && (billLimit == null || planLimit < billLimit) -> "Up to ${Money.format(planLimit)} for this plan"
+    billLimit == null -> null
+    billLimit == billAmount -> "Up to ${Money.format(billLimit)}, the full bill"
+    else -> "Up to ${Money.format(billLimit)} on this bill"
+}
 
 /** A bill after a payment: settled grows and unpaid shrinks by the same paise. */
 internal data class BillAfter(val settledPaise: Long, val unpaidPaise: Long, val totalPaise: Long)
@@ -160,9 +196,15 @@ internal fun planSlip(amount: Long, title: String, supplier: String, dueText: St
         listOf(PaySlipRow(MoneyKind.PLAN, "Plan", "Due $dueText", amount)), "A plan only. Cost and cash do not change.",
         listOfNotNull(supplier.takeIf { it.isNotBlank() }?.let { "Who" to it }, reminder?.let { "Reminders" to "$it, until it is paid" }))
 
+/** What is saved besides the figures, so the slip shows the whole entry. */
+internal fun noteFacts(note: String, files: Int = 0): List<Pair<String, String>> = listOfNotNull(
+    note.trim().takeIf { it.isNotEmpty() }?.let { "Notes" to it }, files.takeIf { it > 0 }?.let { "Receipt" to "$it attached" })
+
 internal data class ContractLine(val title: String, val dateText: String, val paise: Long)
 
-internal fun contractSlip(total: Long, title: String, supplier: String, lines: List<ContractLine>, reminder: String?, shown: Int = 8): PaySlip {
+internal fun contractSlip(total: Long, title: String, supplier: String, lines: List<ContractLine>, reminder: String?, ownRows: Boolean = false): PaySlip {
+    // Only an untouched equal split is folded: rows the person changed are all shown before saving.
+    val shown = if (ownRows) lines.size else 8
     val rows = lines.take(shown).map { PaySlipRow(MoneyKind.PLAN, it.title, it.dateText, it.paise) } +
         lines.drop(shown).takeIf { it.isNotEmpty() }?.let { rest ->
             listOf(PaySlipRow(MoneyKind.PLAN, "${rest.size} more instalments", "${rest.first().dateText} to ${rest.last().dateText}", Money.sum(rest.map { it.paise })))
@@ -171,13 +213,32 @@ internal fun contractSlip(total: Long, title: String, supplier: String, lines: L
         "A plan only. Cost and cash do not change.", listOfNotNull(reminder?.let { "Reminders" to it }))
 }
 
-internal fun contractEditSlip(total: Long, was: Long, totals: ContractTotals, title: String, supplier: String, each: Pair<Long, Long>?, datesChanged: Boolean) =
-    PaySlip("Review changes", RecordKind.PLAN, Money.format(total), if (supplier.isBlank()) title else "$title, with $supplier",
+/** [amounts] is each instalment's saved amount beside the one about to be saved, in schedule order. */
+internal fun contractEditSlip(total: Long, was: Long, totals: ContractTotals, title: String, supplier: String, dateText: String,
+    amounts: List<Pair<Long?, Long>>, datesChanged: Boolean): PaySlip {
+    // One "Each" line when every instalment moves from one figure to another; otherwise the changed ones by number.
+    val before = amounts.map { it.first }.distinct().singleOrNull()
+    val after = amounts.map { it.second }.distinct().singleOrNull()
+    val changed = if (before != null && after != null && before != after) listOf("Each" to "${Money.format(after)}, was ${Money.format(before)}")
+        else amounts.mapIndexedNotNull { index, (old, new) ->
+            old?.takeIf { it != new }?.let { "Instalment ${index + 1}" to "${Money.format(new)}, was ${Money.format(it)}" }
+        }
+    return PaySlip("Review changes", RecordKind.PLAN, Money.format(total), if (supplier.isBlank()) title else "$title, with $supplier",
         listOf(PaySlipRow(MoneyKind.PLAN, "Agreed", "Was ${Money.format(was)}", total),
             PaySlipRow(MoneyKind.CASH, "Already paid", "Not changed", totals.paidPaise),
             PaySlipRow(MoneyKind.PLAN, "Left to pay", "Over ${totals.leftCount} instalment${if (totals.leftCount == 1) "" else "s"}", totals.leftPaise)),
         "A plan only. Cost and cash do not change.",
-        listOfNotNull(each?.let { "Each" to "${Money.format(it.first)}, was ${Money.format(it.second)}" }, "Dates" to if (datesChanged) "Changed" else "Not changed"))
+        changed + listOf("Contract date" to dateText, "Instalment dates" to if (datesChanged) "Changed" else "Not changed"))
+}
+
+/** What a correction changes besides the money. Words that were there and are now gone are said to be removed. */
+internal fun correctionFacts(reference: String, oldReference: String, note: String, oldNote: String,
+    supplier: String, oldSupplier: String, supplierChanged: Boolean): List<Pair<String, String>> {
+    fun words(label: String, now: String, was: String) =
+        if (now.isNotBlank()) label to now else if (was.isNotBlank()) label to "Removed" else null
+    return listOfNotNull(words("How", reference, oldReference), words("Notes", note, oldNote),
+        ("Paid to" to "${supplier.ifBlank { "No supplier" }}, was ${oldSupplier.ifBlank { "no supplier" }}").takeIf { supplierChanged })
+}
 
 internal fun correctionSlip(newAmount: Long, oldAmount: Long, oldDate: String, newDate: String, supplier: String, why: String,
     billDescription: String?, thenUnpaid: Long?, locale: Locale = Locale.getDefault()) =
