@@ -57,7 +57,9 @@ internal fun statementOrder(lines: List<SupplierLine>): List<SupplierLine> {
 private fun byDate(column: String, direction: String = "") = "CAST($column AS INTEGER)$direction,substr($column,-5)$direction"
 
 /** From and To filters on a stored date. A restored "+10000-…" date is later than any typed date, though as text it sorts first. */
-private fun fromBound(column: String, bound: String) = if (bound.startsWith("+")) "$column>=?" else "($column>=? OR $column LIKE '+%')"
+// A four-digit To already leaves such dates out, so From stays plain then and the date index serves both ends.
+private fun fromBound(column: String, bound: String, to: String) =
+    if (bound.startsWith("+") || to.isNotBlank() && !to.startsWith("+")) "$column>=?" else "($column>=? OR $column LIKE '+%')"
 private fun toBound(column: String, bound: String) = if (bound.startsWith("+")) "$column<=?" else "($column<=? AND $column NOT LIKE '+%')"
 
 private fun likeNeedle(value: String) = "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
@@ -311,7 +313,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             conditions += "(e.description LIKE ? ESCAPE '!' OR e.note LIKE ? ESCAPE '!' OR e.invoiceNumber LIKE ? ESCAPE '!' OR v.name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id AND (l.description LIKE ? ESCAPE '!' OR l.legacyJson LIKE ? ESCAPE '!' OR l.nature LIKE ? ESCAPE '!')) OR EXISTS(SELECT 1 FROM classification_allocations a JOIN classifications c ON c.id=a.classificationId WHERE a.expenseId=e.id AND c.name LIKE ? ESCAPE '!'))"
             repeat(8) { args += likeNeedle(filter.query) }
         }
-        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += fromBound("e.date", filter.fromDate); args += filter.fromDate }
+        if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += fromBound("e.date", filter.fromDate, filter.toDate); args += filter.fromDate }
         if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += toBound("e.date", filter.toDate); args += filter.toDate }
         filter.vendorId?.let { conditions += "e.vendorId=?"; args += it }
         if (filter.missingVendor) conditions += "e.vendorId IS NULL"
@@ -405,7 +407,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             UNION ALL SELECT c.id,'COMMITMENT',c.title,c.date,c.amountPaise,COALESCE(v.name,''),${recorded("commitments", "c")}
                 FROM commitments c LEFT JOIN vendors v ON v.id=c.vendorId WHERE c.projectId=?
             UNION ALL SELECT d.id,'ATTACHMENT',d.name,date(d.createdAt/1000,'unixepoch','localtime'),NULL,'',${recorded("attachments", "d")} FROM attachments d WHERE d.projectId=?
-            ) event WHERE (?='' OR ${fromBound("event.date", fromDate)}) AND (?='' OR ${toBound("event.date", toDate)})
+            ) event WHERE (?='' OR ${fromBound("event.date", fromDate, toDate)}) AND (?='' OR ${toBound("event.date", toDate)})
                 AND (?='' OR event.title LIKE ? ESCAPE '!' OR event.vendorName LIKE ? ESCAPE '!' OR event.type LIKE ? ESCAPE '!'
                     OR (event.type='NOTE' AND EXISTS(SELECT 1 FROM activity_entries n WHERE n.id=event.id AND n.note LIKE ? ESCAPE '!'))
                     OR (event.type IN ('PAYMENT','REFUND','REVERSAL') AND EXISTS(SELECT 1 FROM payments p WHERE p.id=event.id AND p.note LIKE ? ESCAPE '!'))

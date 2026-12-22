@@ -109,6 +109,9 @@ class RecordBoundariesTest {
             assertEquals(200L, repository.filteredExpenseSummary("house", since).first().outstandingPaise)
             assertEquals(List(4) { false }, repository.activity("house", toDate = "2026-12-31").first().map { it.id.endsWith("-far") })
             assertEquals(List(4) { true } + List(4) { false }, repository.activity("house", fromDate = "2026-01-01").first().map { it.id.endsWith("-far") })
+            val within = ExpenseFilter(fromDate = "2026-01-01", toDate = "2026-12-31")
+            assertEquals(listOf("bill-near"), repository.expenses("house", within).first().map { it.id })
+            assertEquals(100L, repository.filteredExpenseSummary("house", within).first().recordedPaise)
             // A day picked on the calendar is both ends, and may itself be past year 9999.
             assertEquals(List(4) { true }, repository.activity("house", fromDate = "+10000-01-01", toDate = "+10000-01-01").first().map { it.id.endsWith("-far") })
         } finally { repository.close() }
