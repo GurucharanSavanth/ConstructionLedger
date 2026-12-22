@@ -139,15 +139,15 @@ class DocumentNavigationTest {
             compose.onNode(modalList).performScrollToNode(hasText(text))
             return compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
         }
-        documentControl("▸ Document details").performClick()
+        documentControl("▸ Edit details").performClick()
         // The facts card above also says "Category", so ask for the text box.
         fun box(label: String) = compose.onNode(hasText(label) and hasSetTextAction())
         draft.forEach { (label, value) -> box(label).performScrollTo().performTextReplacement(value) }
-        compose.onNodeWithText("▾ Document details").performScrollTo().performClick()
+        compose.onNodeWithText("▾ Edit details").performScrollTo().performClick()
         fun assertDraft() {
-            documentControl("▸ Document details").performClick()
+            documentControl("▸ Edit details").performClick()
             draft.forEach { (label, value) -> box(label).performScrollTo().assertTextContains(value) }
-            compose.onNodeWithText("▾ Document details").performScrollTo().performClick()
+            compose.onNodeWithText("▾ Edit details").performScrollTo().performClick()
         }
         fun openViewer() {
             val open = hasText("Open") and hasAnyAncestor(isDialog())

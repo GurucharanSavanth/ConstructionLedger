@@ -124,7 +124,8 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
             EmptyPanel("No files found", if (documents.isEmpty()) "Add drawings, photos, receipts, CAD files or documents of any format."
                 else "Nothing matches. Choose All or change the search.")
         }
-        itemsIndexed(grid, key = { _, row -> row.first().id }, contentType = { _, _ -> "tiles" }) { index, row ->
+        // Record keys carry a prefix: a saved id can be any text, and one equal to a fixed key ("note") crashed the list.
+        itemsIndexed(grid, key = { _, row -> "tiles-${row.first().id}" }, contentType = { _, _ -> "tiles" }) { index, row ->
             Row(Modifier.fillMaxWidth().cardRow(index == 0, index == grid.lastIndex).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { file -> FileTile(file, store, tileSize, large, Modifier.weight(1f)) { detail(file.id, "DOCUMENT") } }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -132,7 +133,7 @@ internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (S
         }
         if (drawings.isNotEmpty()) {
             item(key = "drawings") { GroupLabel("Drawings") }
-            itemsIndexed(drawings, key = { _, file -> file.id }, contentType = { _, _ -> "drawing" }) { index, file ->
+            itemsIndexed(drawings, key = { _, file -> "drawing-${file.id}" }, contentType = { _, _ -> "drawing" }) { index, file ->
                 DrawingRow(file, drawingSummary(file, revisions), store, Modifier.cardRow(index == 0, index == drawings.lastIndex)) {
                     detail(file.id, "DOCUMENT")
                 }
@@ -429,13 +430,13 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             val others = files.filter { (it.id == rootId || it.parentId == rootId) && it.id != row.id }
             if (others.isNotEmpty()) {
                 item(key = "family") { GroupLabel("Revision family") }
-                items(others, key = { it.id }) { related ->
+                items(others, key = { "family-${it.id}" }) { related ->
                     RecordCard(related.name, "Original preserved · ${Formatter.formatShortFileSize(context, related.size)}") { detail(related.id, "DOCUMENT") }
                 }
             }
             state.actionError?.let { message -> item(key = "error") { Text(message, color = MaterialTheme.colorScheme.error) } }
             item(key = "history") { GroupLabel("Change history") }
-            items(audits, key = { it.id }) { audit ->
+            items(audits, key = { "audit-${it.id}" }) { audit ->
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Color.White) {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
                         Section("${changeTitle(audit.action, audit.recordType)} · ${Instant.ofEpochMilli(audit.createdAt).atZone(ZoneId.systemDefault())
