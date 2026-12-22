@@ -61,12 +61,12 @@ class EntryFlowTest {
         compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
-            compose.onAllNodes(hasText("Material / item") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("How much was it?") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Material / item").performTextInput("Cement bags")
-        compose.onNodeWithText("Final amount (₹)").performTextInput("18500")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review and save"))
-        compose.onNodeWithText("Review and save").performClick()
+        compose.onNodeWithText("How much was it?").performTextInput("18500")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Cement bags")
+        compose.onNodeWithText("Review").performClick()
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(30_000) { runBlocking { repository.expenses("default-project", ExpenseFilter()).first().size == 1 } }
         val rows = runBlocking { repository.expenses("default-project").first() }
@@ -88,18 +88,18 @@ class EntryFlowTest {
         compose.onNodeWithContentDescription("Add Entry").performClick()
         chooseBoughtMaterials()
         compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("Cost category: None").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText("How much was it?") and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithContentDescription("Cost category: None").performScrollTo().performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Cost head"))
+        compose.onNodeWithText("Cost head").performClick()
         compose.onNodeWithText("Create category…").performClick()
         compose.onNodeWithText("Category name").performTextInput("Pool equipment")
         compose.onNodeWithText("Create and select").performClick()
         compose.waitUntil(30_000) {
             runBlocking { repository.classifications("default-project").first().any { it.name == "Pool equipment" } }
         }
-        compose.waitUntil(30_000) {
-            compose.onAllNodesWithContentDescription("Cost category: Pool equipment").fetchSemanticsNodes().isNotEmpty()
-        }
+        val filled = hasText("Cost head") and hasText("Pool equipment")
+        compose.waitUntil(30_000) { compose.onAllNodes(filled).fetchSemanticsNodes().isNotEmpty() }
         val category = runBlocking { repository.classifications("default-project").first().single { it.name == "Pool equipment" } }
         val storedDraft = runBlocking { withTimeout(10_000) {
             preferences.preferences.store.data.first { values -> values.asMap().values.any { value ->
@@ -107,16 +107,18 @@ class EntryFlowTest {
             } }.asMap().values.filterIsInstance<String>().first { it.contains(category.id) && it.contains("COST") }
         } }
         assertEquals(category.id, EntryDraft.read(storedDraft).get("COST"))
-        compose.onNodeWithContentDescription("Cost category: Pool equipment").performScrollTo().performClick()
-        compose.onNodeWithText("Search Cost category").performTextInput("Pool equip")
-        compose.waitUntil(30_000) { compose.onAllNodes(hasText("Pool equipment") and hasClickAction() and !hasContentDescription("Cost category: Pool equipment")).fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithText("Close").performClick()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Search Cost category").fetchSemanticsNodes().isEmpty() }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(filled)
+        compose.onNode(filled).performClick()
+        compose.onNodeWithText("Search cost heads").performTextInput("Pool equip")
+        compose.waitUntil(30_000) { compose.onAllNodes(hasText("Pool equipment") and hasClickAction() and !hasText("Cost head") and !hasSetTextAction()).fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithContentDescription("Close").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Search cost heads").fetchSemanticsNodes().isEmpty() }
         assertTrue(runBlocking { repository.classifications("default-project").first().any { it.name == "Pool equipment" } })
-        compose.onNodeWithText("Material / item").performScrollTo().performTextInput("Pump")
-        compose.onNodeWithText("Final amount (₹)").performScrollTo().performTextInput("50")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review and save"))
-        compose.onNodeWithText("Review and save").performClick()
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Pump")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("How much was it?"))
+        compose.onNodeWithText("How much was it?").performTextInput("50")
+        compose.onNodeWithText("Review").performClick()
         compose.onNodeWithText("Save entry").performClick()
         compose.waitUntil(30_000) { runBlocking { repository.expenses("default-project").first().size == 1 } }
         val saved = runBlocking { repository.expense(repository.expenses("default-project").first().single().id)!! }

@@ -21,7 +21,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -214,10 +213,9 @@ class WidgetStageTest {
         }
         compose.runOnUiThread { model.preparePayment(instalment = plan) }
         compose.setContent { WebTheme { EntryScreen(model, actions, {}, {}) } }
-        compose.waitUntil(15_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText("Review and save"))
-        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Review and save") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("Review and save").performClick()
+        // The payment form keeps its Review button at the foot, outside the list.
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Review") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Review").performClick()
         compose.onNodeWithText("Review entry").assertExists()
         compose.runOnUiThread { model.preparePayment(instalment = plan); model.confirmDraftReplacement() }
         compose.waitForIdle()

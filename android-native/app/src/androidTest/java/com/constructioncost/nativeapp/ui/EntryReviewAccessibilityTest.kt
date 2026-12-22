@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -95,10 +96,9 @@ class EntryReviewAccessibilityTest(private val fontScale: Float, private val ori
 
         fun review() {
             compose.waitUntil(10_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().size == 1 }
-            compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Review and save"))
-            compose.onNodeWithText("Review and save").performClick()
+            compose.onNodeWithText("Review").assertIsDisplayed().performClick()
             compose.waitUntil(5_000) { compose.onAllNodesWithText("Review entry").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText("Amount: ${Money.format(12_345)}").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Amount: ${Money.format(12_345)}").performScrollTo().assertIsDisplayed()
             compose.onNodeWithText("Save entry").assertIsDisplayed()
             compose.onNodeWithText("Back to edit").assertIsDisplayed()
         }

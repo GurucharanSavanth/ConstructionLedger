@@ -220,7 +220,9 @@ class LedgerViewModel(
 
     fun field(key: String, value: String) {
         if (mutable.value.saving) return
-        val draft = mutable.value.draft.with(key, value)
+        var draft = mutable.value.draft.with(key, value)
+        // A pick, "Not set" included, changes that dimension only; the saved split of the others stays.
+        if (key == "COST" || key == "WORK" || key == "PLACE") draft = draft.with("changed$key", "true")
         mutable.value = mutable.value.copy(draft = draft, actionError = null, message = null)
         savedState["draft"] = draft.json()
         viewModelScope.launch { persistDraft(draft) }
@@ -616,6 +618,7 @@ class LedgerViewModel(
                 if (lines.isEmpty()) listOf("discountAmount", "discountPercent", "taxAmount", "taxPercent", "transport", "adjustment")
                     .forEach { put(it, "0") }
                 if (before != lineClasses(line)) put("classesChanged", "true")
+                listOf("WORK", "COST", "PLACE").filter { before[it] != lineClasses(line)[it] }.forEach { put("changed$it", "true") }
                 put("invoiceLines", JSONArray(updated.map { lineJson(it) }).toString())
                 put("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
                 put("mode", "DIRECT_AMOUNT")
@@ -770,17 +773,25 @@ class LedgerViewModel(
                     legacyJson = if (draft.get("mode") == "CALCULATED") draft.json() else "", nature = draft.get("nature")
                 ))
             }
-            val classifications = if (extraLines.isNotBlank() && lines.any { lineClasses(it).isNotEmpty() }) invoiceClassifications(lines, draft)
-            else if (draft.get("originalClasses").isNotBlank() && draft.get("classesChanged") != "true") {
-                val parts = JSONArray(draft.get("originalClasses"))
+            // The saved categories by dimension, rescaled to the new total.
+            val saved = draft.get("originalClasses").takeIf { it.isNotBlank() }?.let { text ->
+                val parts = JSONArray(text)
                 List(parts.length()) { index -> parts.getJSONObject(index).let { ClassificationPart(it.getString("id"), it.getString("dimension"), it.getLong("amount")) } }
-                    .groupBy { it.dimension }.flatMap { (_, rows) ->
+                    .groupBy { it.dimension }.mapValues { (_, rows) ->
                         val amounts = Money.proportional(total, rows.map { it.amountPaise })
-                        rows.mapIndexed { index, row -> row.copy(amountPaise = amounts[index]) }.filter { it.amountPaise > 0 }
+                        rows.mapIndexed { index, row -> row.copy(amountPaise = amounts[index]) }
                     }
-            } else listOf("WORK", "COST", "PLACE").mapNotNull { dimension ->
-                draft.get(dimension).takeIf { it.isNotBlank() }?.let { ClassificationPart(it, dimension, total) }
-            }
+            }.orEmpty()
+            val fromLines = extraLines.isNotBlank() && lines.any { lineClasses(it).isNotEmpty() }
+            val classifications = (if (!fromLines && draft.get("originalClasses").isNotBlank() && draft.get("classesChanged") != "true") saved.values.flatten()
+            else {
+                val now = if (fromLines) invoiceClassifications(lines, draft) else listOf("WORK", "COST", "PLACE").mapNotNull { dimension ->
+                    draft.get(dimension).takeIf { it.isNotBlank() }?.let { ClassificationPart(it, dimension, total) }
+                }
+                // A saved split leaves its draft field blank. It stays unless the owner changed that dimension.
+                now + saved.filter { (dimension, parts) -> parts.size > 1 && draft.get("changed$dimension") != "true" && now.none { it.dimension == dimension } }
+                    .values.flatten()
+            }).filter { it.amountPaise > 0 }
             val paid = paidAmount(draft, total)
             return ExpenseInput(id = draft.id, idempotencyKey = draft.get("key"), projectId = draft.projectId,
                 description = draft.get("description").trim(), amountPaise = total, date = draft.date,

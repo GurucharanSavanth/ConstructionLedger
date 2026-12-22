@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,6 +91,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     var lastTab by rememberSaveable { mutableStateOf("home") }
     var projectSheet by rememberSaveable { mutableStateOf(false) }
     var addingProject by rememberSaveable { mutableStateOf(false) }
+    var addTarget by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(route) { if(route in webDestinations.map { it.first }) lastTab=route }
     val activeTab = when { route in listOf("entry-form",ALLOCATE) -> "entry"; route in listOf("explore","calendar","payments") -> "activity"; route == STATEMENT -> "vendors"; route in webDestinations.map { it.first } -> route; else -> lastTab }
     val snackbar = remember { SnackbarHostState() }
@@ -180,7 +180,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             }
                         }
                     },
-                    bottomBar={ if(!wide && !statement) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
+                    bottomBar={ if(!wide && !statement && !(route=="entry-form" && state.draft.kind !in otherEntryKinds)) Surface(color=Color.White,shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp)) {
                         Row(Modifier.fillMaxWidth().testTag("nav").windowInsetsPadding(WindowInsets.navigationBars).padding(start=8.dp,end=14.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
                             webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> Box(Modifier.weight(1f)) { WebNavItem(target,label,activeTab==target,true) { navigate(target, restore = true) } } }
                             // Adding is the app's main action, so it is a button of its own rather than a fifth equal tab.
@@ -202,7 +202,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                             !state.ready -> StartupScreen()
                             else -> NavHost(nav,startDestination="home") {
                                 composable("home") { ProjectContent { key(state.projectId) { WebHomeScreen(vm,::activity,::detail,::navigate) } } }
-                                composable("entry") { ProjectContent { EntryChoices(vm) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
+                                composable("entry") { ProjectContent { AddList(vm, { addTarget = it }) { kind -> if(kind=="Allocate advance") navigate("allocate") else navigate("entry-form") } } }
                                 composable(ALLOCATE, arguments = listOf(navArgument("supplier") { defaultValue = "" }, navArgument("amount") { defaultValue = "" })) { entry ->
                                     // A supplier's Apply belongs to the project it was tapped in; another project gets a plain form of its own.
                                     val openedFor = rememberSaveable { state.projectId }
@@ -252,11 +252,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         if (projectSheet && state.ready && !state.recoveryRequired) ProjectSheet(vm, projects, state.projectId, { projectSheet = false },
             select = { id -> projectSheet = false; vm.selectProject(id) }, manage = { projectSheet = false; navigate("projects") },
             create = { projectSheet = false; navigate("projects"); addingProject = true })
-        if (state.pendingDraftReplacement) AlertDialog(onDismissRequest = vm::cancelDraftReplacement,
-            title = { Text("Discard current draft?") },
-            text = { Text("The current entry has unsaved changes. Start another entry?") },
-            confirmButton = { TextButton(vm::confirmDraftReplacement) { Text("Discard current draft") } },
-            dismissButton = { TextButton(vm::cancelDraftReplacement) { Text("Cancel") } })
+        if (state.pendingDraftReplacement) KeepOrDiscard(vm, addTarget.takeIf { route == "entry" })
         state.actionError?.let { message -> AlertDialog(onDismissRequest = vm::dismissActionError,
             title = { Text("Action failed") }, text = { Text(message) },
             confirmButton = { TextButton(vm::dismissActionError) { Text("OK") } }) }
@@ -308,37 +304,11 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
 internal data class EntryChoice(val kind: String,val icon: String,val title: String,val description: String)
 internal val webEntryChoices = listOf(
     EntryChoice("Purchase","purchase","Bought materials","Enter the total directly or calculate by quantity"),
-    EntryChoice("Payment","money","Paid someone","Bill settlement or supplier advance"),
+    EntryChoice("Payment","money","Paid someone","Pay a bill or a plan, or give an advance"),
     EntryChoice("Labour","labour","Labour or work","Wages, contractor or service"),
     EntryChoice("Other cost","other","Other expense","Transport, fees, hire, utilities"),
-    EntryChoice("Received bill","file","Received a bill","Record now, pay later"),
-    EntryChoice("Plan","calendar","Plan a payment","Instalment, due date, reminder"),
-    EntryChoice("Contract","contract","Contract & instalments","Engineer and contractor agreements"),
-    EntryChoice("Allocate advance","allocate","Apply an advance","Use existing advance on a bill"),
-    EntryChoice("Work log","time","Work log / timer","Site visit, notes, clocked time"))
-
-private val entryGroups = listOf("A new cost" to listOf("Purchase","Labour","Other cost","Received bill"),"Money paid out" to listOf("Payment","Allocate advance"),
-    "Plan ahead" to listOf("Plan","Contract"),"On site" to listOf("Work log"))
-
-@Composable
-private fun EntryChoices(vm: LedgerViewModel,open: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp),contentPadding=PaddingValues(top=8.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        item { Box(Modifier.padding(horizontal=8.dp)) { PageHeading("What happened?","") } }
-        entryGroups.forEach { (group,kinds) -> item { Surface(shape=RoundedCornerShape(28.dp),color=Color.White) { Column(Modifier.padding(vertical=10.dp)) {
-            Text(group,Modifier.padding(start=20.dp,end=20.dp,top=8.dp,bottom=4.dp).semantics { heading() },style=MaterialTheme.typography.titleSmall,color=WebColors.muted)
-            kinds.forEach { kind -> val choice=webEntryChoices.first { it.kind==kind }
-                Surface(onClick={ vm.openNewEntry(choice.kind) { open(choice.kind) } },modifier=Modifier.fillMaxWidth(),color=Color.Transparent) {
-                    Row(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-                        Box(Modifier.size(48.dp).background(WebColors.blueSoft,RoundedCornerShape(16.dp)),contentAlignment=Alignment.Center) { WebIcon(choice.icon,Modifier.size(24.dp)) }
-                        Column(Modifier.weight(1f)) {
-                            Text(choice.title,style=MaterialTheme.typography.titleMedium)
-                            Text(choice.description,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
-                        }
-                        WebIcon("chevron",Modifier.size(18.dp),WebColors.muted)
-                    }
-                }
-            }
-        } } } }
-        item { Text("A bill is a cost. A payment is money leaving. A plan is neither until you pay it.",Modifier.padding(horizontal=8.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium) }
-    }
-}
+    EntryChoice("Received bill","file","Received a bill","Record it now, pay later"),
+    EntryChoice("Plan","calendar","Plan a payment","One due date and a reminder"),
+    EntryChoice("Contract","contract","Contract and instalments","An agreement paid in parts"),
+    EntryChoice("Allocate advance","allocate","Use an advance on a bill","No new cash. You already paid it."),
+    EntryChoice("Work log","time","Work log","Notes and a timer, no money"))

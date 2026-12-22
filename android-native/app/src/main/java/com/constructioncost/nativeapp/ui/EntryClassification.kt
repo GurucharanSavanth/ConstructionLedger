@@ -1,6 +1,7 @@
 package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +20,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,7 +44,6 @@ internal fun SupplierField(vm:LedgerViewModel,draft:EntryDraft,vendors:List<Vend
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ClassificationChoice(
     vm: LedgerViewModel,
@@ -58,35 +59,56 @@ internal fun ClassificationChoice(
     onCreated: ((ClassificationInfo) -> Unit)? = null
 ) {
     var open by rememberSaveable(projectId, label) { mutableStateOf(false) }
-    var level by rememberSaveable(projectId, label, parentId) { mutableStateOf(parentId.orEmpty()) }
+    val current = options.firstOrNull { it.first == selected }?.second ?: selected?.takeIf { it.isNotBlank() } ?: "None"
+    ChoiceTrigger(label, current) { open = true }
+    if (open) ClassificationSheet(vm, projectId, label, selected, options, classes, kind, { open = false }, parentId, nested,
+        choose = choose, onCreated = onCreated)
+}
+
+/** The category picker itself, for callers that open it from their own chip or row. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ClassificationSheet(
+    vm: LedgerViewModel,
+    projectId: String,
+    label: String,
+    selected: String?,
+    options: List<Pair<String, String>>,
+    classes: List<ClassificationInfo>,
+    kind: String,
+    dismiss: () -> Unit,
+    parentId: String? = null,
+    nested: Boolean = true,
+    createNote: String = "Saved to Categories now.",
+    choose: (String) -> Unit,
+    onCreated: ((ClassificationInfo) -> Unit)? = null
+) {
+    val byId = remember(classes) { classes.associateBy { it.id } }
+    val allowed = remember(options) { options.toMap() }
+    val parents = remember(options, byId) { options.mapNotNull { byId[it.first]?.parentId?.takeIf(allowed::containsKey) }.toSet() }
+    var level by rememberSaveable(projectId, label, parentId) {
+        mutableStateOf(selected?.let { byId[it]?.parentId }?.takeIf(allowed::containsKey) ?: parentId.orEmpty())
+    }
     var query by rememberSaveable(projectId, label) { mutableStateOf("") }
     var creating by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf(false) }
     var name by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf("") }
     var attempted by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf(false) }
     var localError by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf<String?>(null) }
     val state by vm.state.collectAsStateWithLifecycle()
-    val byId = remember(classes) { classes.associateBy { it.id } }
-    val allowed = remember(options) { options.toMap() }
-    val parents = remember(options, byId) { options.mapNotNull { byId[it.first]?.parentId?.takeIf(allowed::containsKey) }.toSet() }
     val levelNode = byId[level]
     val createKind = if (level.isEmpty() || level == parentId) kind else childKind(levelNode?.kind) ?: kind.takeIf { it == "PLACE" }
     val createParentId = level.ifEmpty { null }
-    val current = allowed[selected] ?: selected?.takeIf { it.isNotBlank() } ?: "None"
-    fun close() { open = false; creating = false; query = "" }
-    fun pick(id: String) { choose(id); close() }
-    ChoiceTrigger(label, current) {
-        level = selected?.let { byId[it]?.parentId }?.takeIf(allowed::containsKey) ?: parentId.orEmpty()
-        open = true
-    }
-    if (!open) return
+    fun pick(id: String) { choose(id); dismiss() }
     val recents = remember(projectId, kind) { vm.repository.recentClassifications(projectId, kindDimension(kind)) }.readLedger(vm).orEmpty()
-    ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Choose $label", Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                TextButton(::close, Modifier.heightIn(min = 48.dp)) { Text("Close") }
+                Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                IconButton(dismiss, Modifier.size(48.dp).semantics { contentDescription = "Close" }) { WebIcon("close", tint = WebColors.ink) }
             }
-            Field("Search $label", query, { query = it })
+            val plural = when (kindDimension(kind)) { "WORK" -> "stages"; "PLACE" -> "places"; else -> "cost heads" }
+            BillInput(query, { query = it }, description = "Search $plural", placeholder = "Search $plural",
+                leading = { WebIcon("search", Modifier.size(22.dp), WebColors.muted) })
             val place = levelNode?.let { " in ${it.name}" }.orEmpty()
             // Mirrors the repository rule (same kind and parent, trimmed, case-insensitive, active) so the existing one can be picked instead.
             fun clash(value: String) = classes.firstOrNull { !it.archived && it.kind == createKind && it.parentId == createParentId && it.name.trim().equals(value, true) }
@@ -107,7 +129,7 @@ internal fun ClassificationChoice(
                         if ((latest.projectId == projectId || latest.draft.get("projectId") == projectId) && latest.draft.id == sourceDraft.id &&
                             latest.draft.get("key") == sourceDraft.get("key")) {
                             if (onCreated == null) choose(info.id) else onCreated(info)
-                            close()
+                            dismiss()
                         }
                     }) { vm.repository.saveClassification(info) }
                 }
@@ -116,24 +138,27 @@ internal fun ClassificationChoice(
                 if (!creating) TextButton({ name = ""; attempted = false; localError = null; creating = true }, Modifier.heightIn(min = 48.dp)) {
                     Text("Create category…")
                     Text("  ${kindLabel(createKind)}$place", color = WebColors.muted)
-                } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("New ${kindLabel(createKind).lowercase()}$place", style = MaterialTheme.typography.titleMedium)
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                    Field("Category name", name, { name = it; localError = null }, modifier = Modifier.focusRequester(focus), enabled = !state.saving,
-                        error = localError ?: state.actionError?.takeIf { attempted }, imeAction = ImeAction.Done, onDone = ::create)
-                    clash(name.trim().replace(Regex("\\s+"), " "))?.let { existing ->
-                        TextButton({ if (onCreated == null) pick(existing.id) else { onCreated(existing); close() } }, Modifier.heightIn(min = 48.dp)) {
-                            Text("Select existing “${existing.name}”")
+                } else Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = WebColors.blueSoft) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("New ${kindLabel(createKind).lowercase()}$place", style = MaterialTheme.typography.titleMedium)
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        Field("Category name", name, { name = it; localError = null }, modifier = Modifier.focusRequester(focus), enabled = !state.saving,
+                            error = localError ?: state.actionError?.takeIf { attempted }, imeAction = ImeAction.Done, onDone = ::create)
+                        Text(createNote, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                        clash(name.trim().replace(Regex("\\s+"), " "))?.let { existing ->
+                            TextButton({ if (onCreated == null) pick(existing.id) else { onCreated(existing); dismiss() } }, Modifier.heightIn(min = 48.dp)) {
+                                Text("Select existing “${existing.name}”")
+                            }
                         }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton({ creating = false }, enabled = !state.saving) { Text("Cancel") }
-                        Button(::create, enabled = !state.saving) { Text("Create and select") }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton({ creating = false }, enabled = !state.saving,
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = WebColors.ink)) { Text("Cancel") }
+                            Button(::create, enabled = !state.saving) { Text("Create and select") }
+                        }
                     }
                 }
             }
-            HorizontalDivider()
             val search = query.trim()
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 440.dp)) {
                 if (search.isNotEmpty()) {
@@ -160,11 +185,17 @@ internal fun ClassificationChoice(
                     } else {
                         val recent = recents.filter { it.id in allowed }
                         if (recent.isNotEmpty()) {
-                            item(key = "recent-title") { Text("Recently used", Modifier.padding(top = 8.dp).semantics { heading() }, color = WebColors.muted) }
-                            items(recent, key = { "recent-${it.id}" }) { CategoryRow(allowed.getValue(it.id), it.id == selected, false) { pick(it.id) } }
-                            item(key = "all-title") { Text("All categories", Modifier.padding(top = 8.dp).semantics { heading() }, color = WebColors.muted) }
+                            item(key = "recent") {
+                                Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Recently used", Modifier.semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        recent.forEach { PickChip(allowed.getValue(it.id), it.id == selected) { pick(it.id) } }
+                                    }
+                                }
+                            }
+                            item(key = "all-title") { Text("All $plural", Modifier.padding(vertical = 8.dp).semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall) }
                         }
-                        item(key = "none") { CategoryRow("None / unclassified", selected.isNullOrBlank(), false) { pick("") } }
+                        item(key = "none") { CategoryRow("Not set", selected.isNullOrBlank(), false) { pick("") } }
                     }
                     val children = options.mapNotNull { byId[it.first] }
                         .filter { node -> if (levelNode == null) node.parentId == null || node.parentId !in allowed else node.parentId == level }
@@ -188,15 +219,20 @@ internal fun ClassificationChoice(
 
 @Composable
 internal fun CategoryRow(text: String, selected: Boolean, opens: Boolean, enter: (() -> Unit)? = null, click: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = if (opens) "Open" else "Select", role = Role.Button, onClick = click)
-        .semantics { this.selected = selected }.padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, Modifier.weight(1f), color = if (selected) WebColors.blue else WebColors.ink,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-        // The row already announces "selected" and its action; keep TalkBack from reading the symbols.
-        if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = WebColors.blue)
-        if (opens) Text("›", Modifier.clearAndSetSemantics {}, color = WebColors.muted, style = MaterialTheme.typography.titleLarge)
-        if (enter != null) TextButton(enter, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Open $text" }) {
-            Text("›", color = WebColors.muted, style = MaterialTheme.typography.titleLarge)
+    Column {
+        HorizontalDivider(color = WebColors.line)
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable(onClickLabel = if (opens) "Open" else "Select", role = Role.Button, onClick = click)
+            .semantics { this.selected = selected }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // The tick stays beside the name, and the arrows line up at the right edge.
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                // The row already announces "selected" and its action; keep TalkBack from reading the symbols.
+                if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = WebColors.settled, fontWeight = FontWeight.Bold)
+            }
+            if (opens) Text("›", Modifier.clearAndSetSemantics {}, color = WebColors.ink, style = MaterialTheme.typography.titleLarge)
+            if (enter != null) TextButton(enter, Modifier.size(48.dp).semantics { contentDescription = "Open $text" }) {
+                Text("›", color = WebColors.ink, style = MaterialTheme.typography.titleLarge)
+            }
         }
     }
 }
