@@ -9,12 +9,15 @@ Production package base is `app/src/main/java/com/constructioncost/nativeapp/`.
 - `ConstructionApplication.kt` owns the shared LedgerRepository. MainActivity, the ViewModel and reminder work must use the existing owner; do not create competing Room instances per Activity or close the shared repository in Activity destruction.
 - `LedgerOperations.kt` belongs to ConstructionApplication and owns long file/backup/restore/export operations, retained confirmations/progress, the interrupted-operation journal and committed restore outcomes. It shares `ledgerLifecycleMutex` with startup/reminders. Never capture an Activity in retained work or automatically replay an interrupted write.
 - `MainActivity.kt` owns startup/recovery, SAF/camera/export activity results and viewer host/back handling. `platform/UiActions.kt` is the existing UI/platform boundary.
-- `ui/BuildLedgerApp.kt` owns navigation. `ui/WebReplicaScreens.kt` and `ui/Screens.kt` are native Compose screens, not a web runtime. `ui/LedgerViewModel.kt` owns drafts, preference persistence and serialized commands.
+- `ui/BuildLedgerApp.kt` owns navigation (Today, Ledger, Suppliers, Files tabs and the Add button). `ui/LedgerViewModel.kt` owns drafts, preference persistence and serialized commands.
+- Screens: `TodayScreen`, `LedgerScreen`, `SuppliersScreen` (list and statement), `RecordDetail`/`DetailScreen`, `FilesScreen`/`FilesModel`, `SetupScreens`, with shared `LedgerParts`. `ui/WebReplicaScreens.kt` (Ledger lists, groups, search) and `ui/Screens.kt` (calendar, projects, categories, backup, settings) are native Compose, not a web runtime.
+- Forms: `AddEntry` (Add list), `Bill*.kt`, `PaymentForm`, `PlanForms`, `WorkLogForm`, `ApplyAdvance`, `PaySlips`/`PayParts`, `PaymentEditDialog`. `ui/WideScreens.kt` owns the rail width and side-by-side rules.
+- `LedgerWidget.kt` draws the home-screen widget; amounts stay out of it unless the owner switches them on.
 - `ui/LedgerReads.kt` owns shared loading/read recovery and date refresh. Preserve verified-empty versus loading states in screen and one-time dialog reads.
 - `domain/Money.kt` owns decimal parsing, posted rounding, units and allocations. UI ratios may use floating point; posted paise must not.
 - `data/repository/LedgerRepository.kt` owns transactional finance/audits, project deletion journals, SQL read models and snapshot validation. `data/local/LedgerDatabase.kt`, `LedgerEntities.kt`, `LedgerDao.kt` and `LedgerRecoveryStateStore.kt` own Room schema/reads/recovery.
 - `data/backup/BackupService.kt`, `ArchiveIO.kt`, `NativeBackupEncryption.kt` and `LegacyArchiveReader.kt` own native/legacy archive boundaries. `platform/LegacyImportMapper.kt` preserves original evidence and identifiers.
-- `platform/files/AttachmentStore.kt` and `DocumentPolicy.kt` own private file operations; preview rendering is in DocumentPreviewScreen and `platform/pdf/PdfScreen.kt`.
+- `platform/files/AttachmentStore.kt` and `DocumentPolicy.kt` own private file operations; preview rendering is in `platform/files/DocumentPreviewScreen.kt` and `platform/pdf/PdfScreen.kt`.
 - `LedgerExports.kt` owns CSV/PDF export. `ReminderScheduler.kt` also declares InstalmentReminderService. Daily jobs can be delayed; do not promise exact alarms.
 - `data/export/ProjectWorkbookExport.kt` owns project-scoped Open XML workbooks and verified ZIP packages. `platform/files/AttachmentStore.kt` owns verified project-original quarantine, deletion cleanup and restart retry.
 
@@ -80,7 +83,7 @@ Match existing Kotlin formatting and Compose components. No new framework or dep
 
 ## Lifecycle verification follow-up
 
-- Current clean ordinary gate:269/269 cases, zero failures/errors/skips, recorded in `../.tools/device-runs/20261111-230646-ordinary-120ca75f/summary.json`. Lifecycle matrix and phase commands: `../output/android-lifecycle-2026-11-11.md`.
+- Clean ordinary gate on 2026-11-11 (later state is in the parent memory): 269/269 cases, zero failures/errors/skips, recorded in `../.tools/device-runs/20261111-230646-ordinary-120ca75f/summary.json`. Lifecycle matrix and phase commands: `../output/android-lifecycle-2026-11-11.md`.
 - Windows emulator graphics stalls were observed across app, SystemUI and launcher. Existing AVD ran the clean gate with process-local `-no-snapshot-load -no-snapshot-save -gpu swiftshader -no-window`; do not wipe or replace its data to reproduce this setup. Preserve prior failed reports and avoid concurrent UI captures during instrumentation.
 - `WorkflowRestartTest` and `ReminderOverflowProcessTest` are guarded `SeparateVerification` two-phase tests requiring different PIDs. Ordinary Gradle teardown removes disposable packages; install only metadata-verified `.verification` app/test APKs for direct phases. Preserve receipts and synthetic campaign evidence before teardown. Reminder continuity uses `am kill`, since force-stop removes notifications. See the lifecycle report for exact commands and cleanup guards.
 

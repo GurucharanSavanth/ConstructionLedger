@@ -50,7 +50,7 @@ and the [NASA Systems Engineering Handbook](https://www.nasa.gov/reference/syste
 
 ## Screenshots
 
-These images use synthetic data.
+These images use synthetic data. They show the screens before the ledger redesign ([patch notes](android-native/CHANGELOG.md)).
 
 <p align="center">
   <img src="android-native/screenshots/dashboard.png" width="31%" alt="Project overview dashboard with sample bill totals" />

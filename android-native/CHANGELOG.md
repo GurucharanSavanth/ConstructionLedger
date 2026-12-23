@@ -1,18 +1,33 @@
 # BuildLedger Android patch notes
 
-## New look and simpler screens (unreleased)
+## Ledger redesign and audit fixes (unreleased, branch `feature/ledger-redesign`)
 
-- **Home** opens with the next thing to do. An overdue payment has a button that opens the payment form already filled in.
-- **Budget gauge** shows what is paid, what is still owed on bills and what is left.
-- **Coming up** charts planned payments by week for the next four weeks, plus anything late.
-- **Monthly chart** states the month's cost and how it compares with the month before. Tap a month to switch.
-- **Activity** has four tabs: All, Unpaid, Planned and Paid. Part-paid bills show how much is settled. Every active filter appears as a chip you can remove.
-- **Change log** entries moved out of the main Activity list to Filters > Show only > Changes, and now read in plain words.
-- **Add** is a button of its own, available on every screen, with choices grouped by what happened.
-- **Files and Activity** show photo thumbnails.
-- New typeface (Figtree), colours and shapes throughout, and a two-column Home on tablets.
+Updating keeps your data: Room stays at schema 6, and the redesign does not change what is saved, the backup format or exports.
+
+### Screens
+- **Today** shows what needs doing, where the money stands, what is planned, who is owed most and what was entered last. Each figure opens a list that adds up to it.
+- **Ledger** replaces Activity and Explore, with Bills, Cash, Plans and All. Cost grouping and the plan calendar are inside it; search and settings are in the top bar.
+- **Suppliers** shows balances and a billed-and-paid statement for each, with actions to pay a bill or use an advance.
+- **Add** is its own button with choices grouped by what happened. Bill, payment, advance, plan, contract and work-log forms are redrawn, with a review slip before saving. Correcting a payment is a full screen.
+- **Record details** for bills, payments, contracts, plans and work logs are redrawn.
+- **Files** is a grid with linked badges, a drawings list, a camera button and a page for one file.
+- **Settings, Categories, the project switcher, Backup and Recovery** are redrawn. Restore asks for the file first, then for a password only if the backup is encrypted.
+- **Home-screen widget** for the next planned payment, with buttons to add and to pay. Amounts are hidden unless you switch them on in Settings.
+- **Tablets and wide screens** have a side rail; a record or supplier account opens beside its list where there is room, and add forms show the slip alongside.
+- **Large text** (1.3 and 2.0) stacks instead of clipping.
+- New typeface (Figtree), colours, icons and shapes throughout.
+
+### Fixes
+- New or changed invoices share leftover paise of discount, tax and transport one at a time across lines, instead of piling them on the last line. Saved bills keep their stored shares until their total or lines change.
+- Invoice charges are no longer counted twice when the first invoice line is added, a payment method is saved only when picked, and typed charges survive adding and reopening lines.
+- Bill, payment, contract and plan lists order by calendar date, including restored years past 9999. New entries and legacy imports need a four-digit year.
+- Ledger filters, category totals, reminder overflow and dismissal, supplier Apply across a project switch, long project names in the PDF report and damaged category IDs on legacy import are corrected.
+- A bad bill number is refused without opening recovery.
+- Forms put away on one tab no longer come back after an entry is saved.
 
 ## Visual refresh (unreleased, branch `release/ledger-patch`)
+
+The ledger redesign above replaced parts of this: Activity and Explore are now Ledger, the cost donut is gone, and the charts moved from Home into the Ledger's cost views.
 
 ### Charts
 - **Cost and payments by month:** recorded cost and cash paid are shown side by side on one scale. Tap a month for its exact figures; the newest month is selected first. Months scroll sideways when the screen is too narrow for 48dp touch targets. Each month has a screen-reader description.
