@@ -144,6 +144,21 @@ class InvoiceLineEditorTest {
         }
     }
 
+    @Test fun reopeningACarriedChargedCalculationKeepsItsCharges() {
+        val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement").with("mode", "CALCULATED")
+            .with("quantity", "10").with("rate", "100").with("discountAmount", "100").with("taxPercent", "18"))
+        val model = viewModel()
+        compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
+        compose.onNodeWithText("Add a line").performClick()
+        compose.onNodeWithText("What is it?").performTextReplacement("Sand")
+        compose.onNodeWithText("Line final amount (₹)").performTextReplacement("50")
+        compose.onNodeWithText("Keep line").performClick()
+        compose.runOnIdle { assertEquals(111_200L, LedgerViewModel.amount(draft.value)) }
+        compose.onNodeWithText("Cement").performClick()
+        compose.onNodeWithText("Keep line").performClick()
+        compose.runOnIdle { assertEquals(listOf(106_200L, 5_000L), LedgerViewModel.expense(draft.value).lines.map { it.amountPaise }) }
+    }
+
     @Test fun invoiceChargeSharesDoNotDependOnLineOrder() {
         fun draft(vararg ids: String) = EntryDraft.fresh("project").with("description", "Invoice").with("invoiceCharges", "true").with("taxPercent", "18")
             .with("invoiceLines", JSONArray(ids.map { id -> LedgerViewModel.lineJson(ExpenseLineInput(id, id, mapOf("a" to 333L, "b" to 333L, "c" to 334L).getValue(id))) }).toString())

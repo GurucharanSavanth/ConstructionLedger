@@ -606,7 +606,12 @@ class LedgerViewModel(
         /** The draft fields that change when an invoice line is added or edited. */
         internal fun keepInvoiceLine(draft: EntryDraft, line: ExpenseLineInput, editId: String?): Map<String, String> {
             val lines = draft.get("invoiceLines").let { if (it.isBlank()) emptyList() else readLines(it) }
-            val firstLine = if (lines.isEmpty() && editId == null && carriesFirstLine(draft)) expense(draft).lines else emptyList()
+            val firstLine = if (lines.isEmpty() && editId == null && carriesFirstLine(draft)) expense(draft).lines.map {
+                // Discount, tax and the like are in this amount but not in quantity x rate: reopening must not work it out again.
+                val charged = draft.get("mode") == "CALCULATED" && draft.get("originalLines").isBlank() &&
+                    calculation(draft).let { sum -> sum.totalPaise != sum.basePaise }
+                if (charged) it.copy(mode = "DIRECT_AMOUNT") else it
+            } else emptyList()
             val updated = (lines + firstLine).toMutableList().also {
                 if (editId != null) {
                     val index = it.indexOfFirst { existing -> existing.id == editId }
