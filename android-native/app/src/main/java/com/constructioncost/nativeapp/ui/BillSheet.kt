@@ -57,14 +57,14 @@ internal fun BillSheet(dismiss: () -> Unit, tapOutsideCloses: Boolean = true, co
 
 /**
  * A dialog drawn edge to edge picks its own bar icons, whatever the app theme asks for: light over the dark review page
- * or the dimmed top, and dark over a white sheet's foot.
+ * or the dimmed top, and dark over a white sheet's foot or a pale page.
  */
 @Composable
-internal fun DialogBars(darkNavigationIcons: Boolean) {
+internal fun DialogBars(darkNavigationIcons: Boolean, darkStatusIcons: Boolean = false) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
     SideEffect {
         WindowCompat.getInsetsController(window, window.decorView).run {
-            isAppearanceLightStatusBars = false
+            isAppearanceLightStatusBars = darkStatusIcons
             isAppearanceLightNavigationBars = darkNavigationIcons
         }
     }

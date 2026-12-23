@@ -84,6 +84,20 @@ class RecordDetailUiTest {
         compose.onNodeWithText("Reverse it all").assertExists()
     }
 
+    @Test fun correctingAPaymentKeepsTheStatusIconsDarkOnItsPalePage() {
+        show("PAYMENT", "cash") { savePayment(PaymentInput("cash", projectId = project, amountPaise = 5_000, date = "2026-01-01")) }
+        await(hasText("Edit payment"))
+        scrollTo(hasText("Edit payment"))
+        compose.onNodeWithText("Edit payment").performClick()
+        await(isDialog())
+        val view = (compose.onNode(isDialog()).fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+        val window = (view.parent as androidx.compose.ui.window.DialogWindowProvider).window
+        compose.runOnIdle {
+            assertTrue("White status icons on a pale page",
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars)
+        }
+    }
+
     @Test fun movingCashFromAnUpperBillBringsTheFormIntoView() {
         show("PAYMENT", "cash") {
             (1..12).forEach { saveExpense(ExpenseInput(id = "bill$it", projectId = project, description = "Bill $it",

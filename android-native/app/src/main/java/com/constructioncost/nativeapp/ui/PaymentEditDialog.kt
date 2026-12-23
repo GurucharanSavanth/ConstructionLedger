@@ -70,6 +70,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
     val density = LocalDensity.current
     Dialog(onDismissRequest = { if (!state.saving) dismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        DialogBars(darkNavigationIcons = true, darkStatusIcons = true)
         // A dialog is its own window: carry the text size across to it.
         CompositionLocalProvider(LocalDensity provides density) {
             Surface(Modifier.fillMaxSize(), color = WebColors.background) {
