@@ -25,4 +25,13 @@ class InvoiceLineChargesTest {
         draft = draft.with("invoiceCharges", "true")
         assertEquals(111_200L, LedgerViewModel.amount(draft))
     }
+
+    /** Tax typed before quantity and rate is in no line when nothing is carried over, so it must not be wiped. */
+    @Test fun chargesTypedOnABillThatIsNotCarriedAreKept() {
+        val draft = EntryDraft.fresh("project", "Purchase").with("description", "Invoice").with("mode", "CALCULATED")
+            .with("taxPercent", "18").with("transport", "500")
+        val changes = LedgerViewModel.keepInvoiceLine(draft, ExpenseLineInput("first", "Cement", 100_000L), null)
+        assertEquals(null, changes["taxPercent"])
+        assertEquals(null, changes["transport"])
+    }
 }

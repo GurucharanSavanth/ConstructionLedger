@@ -628,7 +628,8 @@ class LedgerViewModel(
             val before = lines.firstOrNull { it.id == editId }?.let { lineClasses(it) }.orEmpty()
             return buildMap {
                 // Quantity-and-rate charges are already inside line 1; left here, invoice charges would apply them again.
-                if (lines.isEmpty()) listOf("discountAmount", "discountPercent", "taxAmount", "taxPercent", "transport", "adjustment")
+                // With no line carried they are in no amount yet, so they stay for the invoice charges switch to show.
+                if (firstLine.isNotEmpty()) listOf("discountAmount", "discountPercent", "taxAmount", "taxPercent", "transport", "adjustment")
                     .forEach { put(it, "0") }
                 if (before != lineClasses(line)) put("classesChanged", "true")
                 listOf("WORK", "COST", "PLACE").filter { before[it] != lineClasses(line)[it] }.forEach { put("changed$it", "true") }
