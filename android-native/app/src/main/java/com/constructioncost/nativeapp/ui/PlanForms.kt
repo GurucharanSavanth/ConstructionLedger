@@ -12,14 +12,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -151,6 +156,10 @@ internal fun PlanForm(form: PayContext) {
     }
 }
 
+/** Where the dots for the start of reminders and the due date stand, as shares of the line. */
+private const val REMIND_DOT = .66f
+private const val DUE_DOT = .82f
+
 /** Today, when reminders start and the due date, drawn in order. The sentence below says the same in words. */
 @Composable
 private fun ReminderLine(today: LocalDate, due: String, leadDays: Int) {
@@ -158,12 +167,12 @@ private fun ReminderLine(today: LocalDate, due: String, leadDays: Int) {
     if (!date.isAfter(today)) return
     val start = date.minusDays(leadDays.toLong())
     val day = DateTimeFormatter.ofPattern("d MMM")
-    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().testTag("reminder-line").semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Canvas(Modifier.fillMaxWidth().height(24.dp)) {
             val y = size.height / 2
             val first = 8.dp.toPx()
-            val dueAt = size.width * .82f
-            val startAt = when { !start.isAfter(today) -> first; leadDays <= 0 -> dueAt; else -> size.width * .66f }
+            val dueAt = size.width * DUE_DOT
+            val startAt = when { !start.isAfter(today) -> first; leadDays <= 0 -> dueAt; else -> size.width * REMIND_DOT }
             val tip = size.width - 3.dp.toPx()
             val thick = 6.dp.toPx()
             drawLine(WebColors.track, Offset(first, y), Offset(startAt, y), thick, StrokeCap.Round)
@@ -177,14 +186,32 @@ private fun ReminderLine(today: LocalDate, due: String, leadDays: Int) {
             drawCircle(WebColors.ink, 9.dp.toPx(), Offset(dueAt, y),
                 style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
         }
-        val labels = listOfNotNull("Today", start.format(day).takeIf { leadDays > 0 && start.isAfter(today) }, "${date.format(day)}, due")
-        if (largeText()) FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            labels.forEach { Text(it, style = MaterialTheme.typography.labelLarge) }
-        } else Row(Modifier.fillMaxWidth()) {
-            // Today under its dot; the other two keep to the end of the line, where their dots are.
-            labels.forEachIndexed { index, label ->
-                Text(label, if (index == 0) Modifier.weight(1f) else Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelLarge)
-            }
+        ReminderDates(start.format(day).takeIf { leadDays > 0 && start.isAfter(today) }, "${date.format(day)}, due")
+    }
+}
+
+/** The words under the line, each centred on its dot. A start date with no room beside the due date goes under it, still centred. */
+@Composable
+private fun ReminderDates(start: String?, due: String) {
+    Layout({ listOfNotNull("Today", start, due).forEach { Text(it, style = MaterialTheme.typography.labelLarge) } },
+        Modifier.fillMaxWidth()) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val words = measurables.map { it.measure(Constraints(maxWidth = width)) }
+        val today = words.first()
+        val last = words.last()
+        val first = words.getOrNull(1)?.takeIf { words.size == 3 }
+        val gap = 8.dp.roundToPx()
+        fun under(word: Placeable, dot: Float) = (width * dot - word.width / 2f).roundToInt().coerceIn(0, width - word.width)
+        val lastX = under(last, DUE_DOT)
+        val lastY = if (lastX < today.width + gap) today.height else 0
+        // Beside the due date it may move left, as far as it still covers its dot; otherwise it takes a line of its own.
+        val beside = first?.let { minOf(under(it, REMIND_DOT), lastX - gap - it.width) }
+        val fits = first != null && beside != null && beside >= today.width + gap && beside + first.width >= width * REMIND_DOT
+        val firstY = if (fits) 0 else lastY + last.height
+        layout(width, maxOf(today.height, lastY + last.height, if (first == null) 0 else firstY + first.height)) {
+            today.place(0, 0)
+            last.place(lastX, lastY)
+            first?.place(if (fits) beside!! else under(first, REMIND_DOT), firstY)
         }
     }
 }

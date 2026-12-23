@@ -16,9 +16,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -165,6 +169,27 @@ class S5bFormsTest {
 
     @Test fun anEmptyContractMarksTheAmountAndWhatWasAgreed() =
         refused(open("Contract"), "Enter a description.", "Agreed amount" to "Enter the amount", "What was agreed?" to "Enter a description.")
+
+    private fun reminderDatesStandUnderTheirDots(fontScale: Float) {
+        val vm = open("Plan", fontScale)
+        val due = LocalDate.now().plusDays(20)
+        compose.runOnUiThread { vm.field("date", due.toString()); vm.field("remind", "true") }
+        show(hasTestTag("reminder-line"))
+        val day = DateTimeFormatter.ofPattern("d MMM")
+        fun bounds(matcher: SemanticsMatcher) = compose.onNode(matcher, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val line = bounds(hasTestTag("reminder-line"))
+        val width = line.right - line.left
+        val start = bounds(hasText(due.minusDays(3).format(day)))
+        val last = bounds(hasText("${due.format(day)}, due"))
+        val startDot = line.left + width * .66f
+        val dueDot = line.left + width * .82f
+        assertTrue("$last is not centred on its dot at $dueDot", abs(((last.left + last.right) / 2 - dueDot).value) < 2)
+        assertTrue("$start is not under its dot at $startDot", start.left <= startDot && start.right >= startDot)
+        assertTrue("$start covers $last", start.right <= last.left || start.top >= last.bottom)
+    }
+
+    @Test fun theReminderDatesStandUnderTheirDots() = reminderDatesStandUnderTheirDots(1f)
+    @Test fun atLargerTextTheReminderDatesStillStandUnderTheirDots() = reminderDatesStandUnderTheirDots(2f)
 
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
         val vm = open("Contract")
