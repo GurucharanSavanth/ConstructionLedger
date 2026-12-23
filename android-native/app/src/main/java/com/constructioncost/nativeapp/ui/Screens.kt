@@ -250,7 +250,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
         // Keyed, so that asking for a new project opens the form even when this screen is already showing.
         item { key(asked) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || asked > 0) {
             Field("Project name", name, { name = it })
-            Field("Budget (₹, optional)", budget, { budget = it }, numeric = true)
+            Field("Budget (₹, optional)", budget, { budget = it }, numeric = true, transformation = groupRupees)
             Toggle("Archived project", archived, { archived = it })
             Button({
                 val editing = id.isNotBlank()
@@ -275,7 +275,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
             RecordCard(project.name, "${if (project.id == state.projectId) "Selected" else if (project.archived) "Archived" else "Tap to select"} · ID ${project.id.take(8)}",
                 project.budgetPaise?.let(Money::format)) { if (!project.archived) vm.selectProject(project.id) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ id = project.id; name = project.name; budget = project.budgetPaise?.let(Money::input).orEmpty(); archived = project.archived; expectedRevision = project.revision }, enabled = !state.saving) { Text("Edit") }
+                TextButton({ id = project.id; name = project.name; budget = project.budgetPaise?.let(::filledAmount).orEmpty(); archived = project.archived; expectedRevision = project.revision }, enabled = !state.saving) { Text("Edit") }
                 TextButton({ askDelete(project) }, enabled = !deleteLoading && !state.saving) { Text("Delete") }
             }
         }
@@ -511,7 +511,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
         item(key = "project-settings") { SetupCard {
             if (selected != null) {
                 var name by rememberSaveable(selected.id) { mutableStateOf(selected.name) }
-                var budget by rememberSaveable(selected.id) { mutableStateOf(selected.budgetPaise?.let(Money::input).orEmpty()) }
+                var budget by rememberSaveable(selected.id) { mutableStateOf(selected.budgetPaise?.let(::filledAmount).orEmpty()) }
                 var expectedRevision by rememberSaveable(selected.id) { mutableLongStateOf(selected.revision) }
                 LaunchedEffect(selected.revision) {
                     val formBudget = runCatching { budget.takeIf { it.isNotBlank() }?.let { Money.parse(it, true) } }.getOrNull()
@@ -523,7 +523,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
                     trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (editing) 90f else 0f), WebColors.muted) }) { editing = !editing }
                 if (editing) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("Project name", name, { name = it })
-                    Field("Project budget (₹)", budget, { budget = it }, numeric = true)
+                    Field("Project budget (₹)", budget, { budget = it }, numeric = true, transformation = groupRupees)
                     Text("Changes to the budget affect planning only. Financial transactions are unchanged.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                     Button({
                         val projectName = name.trim()

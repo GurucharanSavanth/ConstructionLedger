@@ -151,6 +151,7 @@ class MoneyPathsTest {
         val before = rows()
         reach(hasText("Refund or reversal reason")).performTextInput("Returned bags")
         reach(hasText("Refund amount (₹)")).performTextInput("1000")
+        compose.onNodeWithText("Refund amount (₹)").assertTextContains("1,000")
         reach(hasText("Refund, up to ${Money.format(400_000)}")).performClick()
         compose.onNodeWithText("Refund settled funds").performClick()
         compose.waitUntil(10_000) { vm.state.value.message == "Refund recorded" }

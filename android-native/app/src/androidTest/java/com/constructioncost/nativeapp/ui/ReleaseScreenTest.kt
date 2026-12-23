@@ -83,7 +83,7 @@ class ReleaseScreenTest {
 
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unsaved house name").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Project name").assertTextContains("Unsaved house name")
-        compose.onNodeWithText("Project budget (₹)").assertTextContains("1234.56")
+        compose.onNodeWithText("Project budget (₹)").assertTextContains("1,234.56")
         assertEquals(original, runBlocking { repository.projects.first().single { it.id == original.id } })
         compose.onNodeWithText("Save project settings").performScrollTo().performClick()
         compose.waitUntil(5_000) {
@@ -95,7 +95,7 @@ class ReleaseScreenTest {
         compose.runOnUiThread { vm.selectProject("other") }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Other project").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Project name").assertTextContains("Other project")
-        compose.onNodeWithText("Project budget (₹)").assertTextContains("250.00")
+        compose.onNodeWithText("Project budget (₹)").assertTextContains("250")
         compose.runOnUiThread { vm.selectProject(original.id) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Unsaved house name").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Project name").assertTextContains("Unsaved house name")

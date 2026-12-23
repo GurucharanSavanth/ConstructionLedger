@@ -214,7 +214,7 @@ class VendorNavigationTest {
         openSettings()
         compose.onNodeWithText("Name and budget").performClick()
         compose.onNodeWithText("Project name", substring = false).assertTextContains("Other house")
-        compose.onNodeWithText("Project budget (₹)").assertTextContains("250.00")
+        compose.onNodeWithText("Project budget (₹)").assertTextContains("250")
         compose.onNodeWithText("Save project settings").performScrollTo().performClick()
         compose.waitUntil(5_000) { runBlocking { repository.projects.first().single { it.id == "other-house" }.revision > 0 } }
         val other = runBlocking { repository.projects.first().single { it.id == "other-house" } }
