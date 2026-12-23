@@ -135,10 +135,8 @@ internal fun billProblem(draft: EntryDraft): BillProblem? {
         }
 }
 
-private val longBillDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
 private val dayMonth = DateTimeFormatter.ofPattern("d MMMM")
 
-internal fun billDate(iso: String): String = runCatching { LocalDate.parse(iso).format(longBillDate) }.getOrDefault(iso)
 internal fun billDay(iso: String): String = runCatching { LocalDate.parse(iso).format(dayMonth) }.getOrDefault(iso)
 
 /** How the cash of a new bill is described, e.g. "Paid by UPI, 15 December". */

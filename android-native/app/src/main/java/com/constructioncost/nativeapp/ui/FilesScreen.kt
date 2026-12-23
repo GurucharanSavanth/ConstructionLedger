@@ -56,7 +56,6 @@ import java.time.format.DateTimeFormatter
 // Same saved documents, links and actions as before; only how they are shown changed.
 
 private val tileCorner = 18.dp
-private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
 
 @Composable
 internal fun DocumentsScreen(vm: LedgerViewModel, actions: UiActions, detail: (String, String) -> Unit, backup: (() -> Unit)? = null) {
@@ -380,7 +379,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             }
             item(key = "facts") {
                 WhiteCard {
-                    val added = Instant.ofEpochMilli(row.createdAt).atZone(ZoneId.systemDefault()).toLocalDate().format(longDate)
+                    val added = longDateWords(Instant.ofEpochMilli(row.createdAt).atZone(ZoneId.systemDefault()).toLocalDate().toString())
                     listOfNotNull("Category" to row.category.ifBlank { "Unclassified" },
                         ("Stage" to row.work).takeIf { row.work.isNotBlank() }, ("Place" to row.place).takeIf { row.place.isNotBlank() },
                         ("Status" to row.status).takeIf { row.status.isNotBlank() }, ("Revision" to row.revisionLabel).takeIf { row.revisionLabel.isNotBlank() },
@@ -439,8 +438,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             items(audits, key = { "audit-${it.id}" }) { audit ->
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Color.White) {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                        Section("${changeTitle(audit.action, audit.recordType)} · ${Instant.ofEpochMilli(audit.createdAt).atZone(ZoneId.systemDefault())
-                            .format(DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") { AuditChanges(audit) }
+                        Section("${changeTitle(audit.action, audit.recordType)} · ${changedAtWords(audit.createdAt)}") { AuditChanges(audit) }
                     }
                 }
             }

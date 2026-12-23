@@ -439,8 +439,6 @@ internal fun PickChip(text: String, selected: Boolean, modifier: Modifier = Modi
     }
 }
 
-private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
-
 /** Today, Yesterday or a date from the picker. [value] stays the same yyyy-MM-dd text that [DateField] edits. */
 @Composable
 internal fun DateChips(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
@@ -452,7 +450,7 @@ internal fun DateChips(label: String, value: String, change: (String) -> Unit, m
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, Modifier.padding(end = 10.dp), style = MaterialTheme.typography.titleSmall)
-            Text(day?.format(longDate) ?: value, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+            Text(longDateWords(value), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // The picked date shows only itself, so TalkBack is told that a tap picks again.

@@ -67,7 +67,7 @@ internal fun ColumnScope.BillSlipBody(title: String, draft: EntryDraft, money: B
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(if (draft.get("vendor").isBlank()) "No supplier, same bill number." else "Same supplier, same bill number.",
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            duplicates.forEach { Text("${it.description}, ${billDate(it.date)}, ${Money.format(it.amountPaise)}.", style = MaterialTheme.typography.bodyLarge) }
+            duplicates.forEach { Text("${it.description}, ${longDateWords(it.date)}, ${Money.format(it.amountPaise)}.", style = MaterialTheme.typography.bodyLarge) }
             Text("Check before saving another cost.", style = MaterialTheme.typography.bodyLarge)
         }
     }
