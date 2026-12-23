@@ -158,10 +158,11 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, shape=RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)) {
                     BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
-                        Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                            Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp))
-                            Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
-                        }
+                        val mark: @Composable () -> Unit = { Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp)) }
+                        val words: @Composable () -> Unit = { Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) } }
+                        // Beside the mark the name has under 100 dp, which very large text cuts; under it, it has the whole rail.
+                        if (largeText()) Column(Modifier.padding(11.dp).padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { mark(); words() }
+                        else Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) { mark(); words() }
                         Button({ navigate("entry", restore = true) }, Modifier.fillMaxWidth().padding(bottom=12.dp).semanticsLabel("Add Entry")) { WebIcon("add",tint=Color.White);Text("Add",Modifier.padding(start=8.dp)) }
                         Column(Modifier.testTag("nav")) { webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } } }
                         Spacer(Modifier.weight(1f))
