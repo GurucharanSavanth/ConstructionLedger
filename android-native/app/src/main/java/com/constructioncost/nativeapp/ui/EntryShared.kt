@@ -14,7 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -81,8 +83,10 @@ internal fun HowPaid(draft: EntryDraft, change: (String, String) -> Unit) {
 /** The foot of a form: what will be saved above the one button that goes on. [split] is settled out of the total. */
 @Composable
 internal fun ReviewBar(figures: List<SaveFigure>, label: String, enabled: Boolean, click: () -> Unit, error: String? = null,
-    button: Modifier = Modifier, split: Pair<Long, Long>? = null) {
+    button: Modifier = Modifier, split: Pair<Long, Long>? = null, notice: String? = null) {
     SaveBar {
+        // Something the app did on its own: said plainly, as nothing failed.
+        notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall) }
         error?.let { ErrorText(it) }
         split?.let { SplitBar(it.first, it.second, height = 8.dp) }
         if (figures.isNotEmpty()) SaveColumns(figures)

@@ -87,7 +87,7 @@ internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -
  */
 @Composable
 internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
-    live: PaySlip?, unready: String? = null, content: LazyListScope.() -> Unit) {
+    live: PaySlip?, unready: String? = null, notice: String? = null, content: LazyListScope.() -> Unit) {
     var discard by remember { mutableStateOf(false) }
     val large = largeText()
     val draft = form.draft
@@ -106,7 +106,7 @@ internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnab
                     item(key = "discard") { QuietDanger(if (form.editing) "Discard changes" else "Discard entry", enabled = !saving) { discard = true } }
                 }
                 ReviewBar(if (two || figuresInList) emptyList() else figures, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
-                    reviewEnabled && !saving && !form.stale, review, form.state.actionError)
+                    reviewEnabled && !saving && !form.stale, review, form.state.actionError, notice = notice)
             }
         }
     }

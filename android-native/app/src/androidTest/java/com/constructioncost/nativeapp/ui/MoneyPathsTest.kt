@@ -15,6 +15,7 @@ import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -221,6 +222,8 @@ class MoneyPathsTest {
         reach(hasText("Plan One")).performClick()
         vm.linked("", "p1")
         compose.onNodeWithText("The bill was taken off: it is for another supplier.").assertIsDisplayed()
+        // The pick worked: it is a notice on the form, not the app's "Action failed".
+        assertNull(vm.state.value.actionError)
         val before = rows()
         saveEntry()
 
@@ -238,6 +241,8 @@ class MoneyPathsTest {
         reach(hasText("Floor tiles")).performClick()
         vm.linked("tiles", "")
         compose.onNodeWithText("The planned payment was taken off: it is for another supplier.").assertIsDisplayed()
+        // The pick worked: it is a notice on the form, not the app's "Action failed".
+        assertNull(vm.state.value.actionError)
         val before = rows()
         saveEntry()
 

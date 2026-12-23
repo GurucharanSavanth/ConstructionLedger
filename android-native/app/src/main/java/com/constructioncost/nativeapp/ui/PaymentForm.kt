@@ -34,6 +34,8 @@ internal fun PaymentForm(form: PayContext) {
     var receiptOpen by rememberSaveable { mutableStateOf(false) }
     var noteOpen by rememberSaveable { mutableStateOf(false) }
     var review by remember { mutableStateOf(false) }
+    // What the last pick took off, said above Review: a link must not come off unnoticed.
+    var takenOff by rememberSaveable { mutableStateOf("") }
     // Once Review is refused, an empty amount says so at its field: the shared message goes when it is read.
     var tried by rememberSaveable { mutableStateOf(false) }
 
@@ -68,6 +70,7 @@ internal fun PaymentForm(form: PayContext) {
         if (typed.isBlank() || amount != null && amount > to) form.change("amount", filledAmount(to))
     }
     fun pickBill(row: ExpenseRow?, main: Boolean) {
+        takenOff = ""
         if (main) retitle(bill?.description, row?.description)
         form.change("expense", row?.id.orEmpty())
         form.change("expenseLabel", row?.let { "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)}" }.orEmpty())
@@ -78,14 +81,14 @@ internal fun PaymentForm(form: PayContext) {
             val vendor = row.vendorId ?: plan?.vendorId?.takeUnless { clash }
             supplier(vendor, row.vendorName.ifBlank { form.vendorName(vendor) })
             form.change("amount", filledAmount(row.outstandingPaise))
-            // Said after the changes, which clear the message: a link must not come off unnoticed.
-            if (clash) vm.showError("The planned payment was taken off: it is for another supplier.")
+            if (clash) takenOff = "The planned payment was taken off: it is for another supplier."
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId, row.vendorName)
             lower(row.outstandingPaise)
         }
     }
     fun pickPlan(row: InstalmentRow?, main: Boolean) {
+        takenOff = ""
         if (main) retitle(plan?.title, row?.title)
         form.change("instalment", row?.id.orEmpty())
         if (row == null) return
@@ -94,7 +97,7 @@ internal fun PaymentForm(form: PayContext) {
             if (clash) { form.change("expense", ""); form.change("expenseLabel", "") }
             supplier(row.vendorId ?: bill?.vendorId?.takeUnless { clash })
             form.change("amount", filledAmount(row.outstandingPaise))
-            if (clash) vm.showError("The bill was taken off: it is for another supplier.")
+            if (clash) takenOff = "The bill was taken off: it is for another supplier."
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId)
             lower(row.outstandingPaise)
@@ -105,6 +108,7 @@ internal fun PaymentForm(form: PayContext) {
             retitle(bill?.description, null); retitle(plan?.title, null)
             form.change("expense", ""); form.change("expenseLabel", ""); form.change("instalment", "")
         }
+        takenOff = ""
         held = next
         vm.payTab = draft.id to next.name
     }
@@ -146,7 +150,7 @@ internal fun PaymentForm(form: PayContext) {
         .plus(noteFacts(draft.get("note"), files.size))
 
     PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check, live = slip.takeIf { loaded != null && !over },
-        unready = overMessage.takeIf { over }) {
+        unready = overMessage.takeIf { over }, notice = takenOff.ifBlank { null }) {
         item(key = "tabs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallHeading("What is this payment for?", Modifier.padding(horizontal = 10.dp))
