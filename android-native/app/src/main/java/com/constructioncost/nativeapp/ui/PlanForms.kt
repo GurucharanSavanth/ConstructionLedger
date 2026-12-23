@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -357,7 +358,9 @@ internal fun ContractForm(form: PayContext) {
                 // Column names while the cells sit side by side; at larger text each field still carries its own name.
                 if (rows.length() > 0 && !largeText()) Column {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("No.", Modifier.width(30.dp), color = WebColors.muted, style = MaterialTheme.typography.labelLarge)
+                        // Larger text runs into the gap rather than losing the stop to a second line; Due stays over the dates.
+                        Text("No.", Modifier.width(30.dp), color = WebColors.muted, style = MaterialTheme.typography.labelLarge,
+                            softWrap = false, overflow = TextOverflow.Visible)
                         Text("Due", Modifier.weight(1f), color = WebColors.muted, style = MaterialTheme.typography.labelLarge)
                         Text("Amount (₹)", Modifier.weight(1f), color = WebColors.muted, style = MaterialTheme.typography.labelLarge,
                             textAlign = TextAlign.End)

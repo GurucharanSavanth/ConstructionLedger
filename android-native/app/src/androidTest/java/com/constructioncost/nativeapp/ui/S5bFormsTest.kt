@@ -1,6 +1,9 @@
 package com.constructioncost.nativeapp.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +47,7 @@ class S5bFormsTest {
     private var saved = 0
     private var onScreen by mutableStateOf(true)
 
-    private fun open(kind: String, fontScale: Float = 1f, shrink: Float = 1f): LedgerViewModel {
+    private fun open(kind: String, fontScale: Float = 1f, shrink: Float = 1f, appFont: Boolean = false): LedgerViewModel {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         repository = LedgerRepository.inMemory(context)
         runBlocking {
@@ -63,7 +66,8 @@ class S5bFormsTest {
         compose.setContent {
             // Below 1 the same screen holds more dp, as a tablet does.
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * shrink, fontScale)) {
-                MaterialTheme { if (onScreen) EntryScreen(vm, actions, { saved++ }) }
+                val form = @Composable { if (onScreen) EntryScreen(vm, actions, { saved++ }) }
+                if (appFont) WebTheme(form) else MaterialTheme { form() }
             }
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
@@ -262,6 +266,15 @@ class S5bFormsTest {
             compose.onNodeWithContentDescription("Instalment $row amount (₹)").performTextReplacement("60000000000000000")
         }
         show(hasText("Those amounts are too large to add up."))
+    }
+
+    @Test fun atLargerTextTheNumberColumnKeepsItsNameOnOneLine() {
+        val vm = open("Contract", fontScale = 1.3f, appFont = true) // The width of "No." depends on the font.
+        compose.runOnUiThread { vm.field("description", "Work"); vm.field("amount", "3000"); vm.field("count", "2") }
+        show(hasText("No."))
+        fun height(text: String) = compose.onNodeWithText(text, useUnmergedTree = true).getUnclippedBoundsInRoot().run { bottom - top }
+        // A wrapped stop makes the name two lines tall, and the second line is easily lost under what follows.
+        assertEquals(height("Due").value, height("No.").value, 1f)
     }
 
     @Test fun atLargerTextEachInstalmentAmountKeepsItsName() {
