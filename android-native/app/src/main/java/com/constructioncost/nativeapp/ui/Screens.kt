@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
@@ -201,7 +202,7 @@ internal fun advanceBalances(payments: List<PaymentRow>): Map<String, Long> {
 }
 
 @Composable
-internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boolean = false) {
+internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boolean = false, added: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val state by vm.state.collectAsStateWithLifecycle()
     val projects = remember(vm.repository) { vm.repository.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -229,7 +230,18 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
         }
     }
     val visible = projects.filter { "${it.name} ${it.id}".contains(search.trim(), ignoreCase = true) }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val list = rememberLazyListState()
+    var asked by rememberSaveable { mutableIntStateOf(0) }
+    // "New project" may arrive while another project is being edited here; Save would then rename that one.
+    LaunchedEffect(addNew) {
+        if (addNew) {
+            if (id.isNotBlank()) { id = ""; name = ""; budget = ""; archived = false }
+            asked++
+            list.scrollToItem(0)
+            added()
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Title("Projects") }
         item { if (!state.hasActiveProject) WebCard(color = WebColors.blueSoft) {
             Text("Start your project", style = MaterialTheme.typography.titleLarge)
@@ -237,7 +249,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
             Text(if (projects.isEmpty()) "Give it a name to begin. You can add a budget now or later." else "Select an active project or create a new one.", color = WebColors.muted)
         } }
         // Keyed, so that asking for a new project opens the form even when this screen is already showing.
-        item { key(addNew) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || addNew) {
+        item { key(asked) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || asked > 0) {
             Field("Project name", name, { name = it })
             Field("Budget (₹, optional)", budget, { budget = it }, numeric = true)
             Toggle("Archived project", archived, { archived = it })

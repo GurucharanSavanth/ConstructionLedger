@@ -1,0 +1,88 @@
+package com.constructioncost.nativeapp.ui
+
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import androidx.test.espresso.Espresso
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.domain.ExpenseFilter
+import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.runner.RunWith
+
+/** Moving between the Add list, the forms, the project switcher and the widget buttons. */
+@RunWith(AndroidJUnit4::class)
+class FlowFixesTest {
+    @get:Rule(order = 0) val preferences = TestPreferencesRule()
+    private lateinit var repository: LedgerRepository
+    private val models = ViewModelStore()
+    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
+        override fun after() {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { models.clear() }
+            if (::repository.isInitialized) repository.close()
+        }
+    }
+    @get:Rule(order = 2) val compose = createComposeRule()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
+        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
+        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
+
+    private fun await(matcher: SemanticsMatcher) =
+        compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    private fun scrollTo(matcher: SemanticsMatcher) = compose.onNode(hasScrollToNodeAction()).performScrollToNode(matcher)
+
+    private fun app(shortcut: MutableState<String?>? = null) {
+        repository = LedgerRepository.inMemory(context)
+        runBlocking { repository.ensureDefaultProject() }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store, shortcut = shortcut) }
+        await(hasTestTag("today"))
+    }
+
+    private fun add(title: String) {
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        await(hasText("What happened?"))
+        scrollTo(hasText(title))
+        compose.onNodeWithText(title).performClick()
+    }
+
+    private fun boughtMaterials() {
+        add("Bought materials")
+        await(hasText("How much was it?") and hasSetTextAction())
+    }
+
+    private fun openProjectSheet() {
+        compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+        await(hasText("Manage projects"))
+    }
+
+    @Test fun newProjectWhileEditingAddsOneAndLeavesTheEditedOne() {
+        app()
+        val before = runBlocking { repository.projects.first().single() }
+        openProjectSheet()
+        compose.onNodeWithText("Manage projects").performClick()
+        await(hasText("Edit"))
+        scrollTo(hasText("Edit"))
+        compose.onNodeWithText("Edit").performClick()
+        openProjectSheet()
+        compose.onNodeWithText("New project").performClick()
+        await(hasText("Project name"))
+        compose.onNodeWithText("Project name").performTextReplacement("Second site")
+        compose.onNodeWithText("Save project").performClick()
+        compose.waitUntil(15_000) { runBlocking { repository.projects.first().any { it.name == "Second site" } } }
+        val after = runBlocking { repository.projects.first() }
+        assertEquals(2, after.size)
+        assertEquals(before, after.single { it.id == before.id })
+    }
+}

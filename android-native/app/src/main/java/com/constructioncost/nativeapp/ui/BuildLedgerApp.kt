@@ -259,7 +259,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 composable(STATEMENT, arguments = listOf(navArgument("supplier") { defaultValue = "" })) { entry -> ProjectContent { key(state.projectId) {
                                     SupplierStatement(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, { nav.navigateUp() }, ::activity, ::detail, ::navigate)
                                 } } }
-                                composable("projects") { ProjectsScreen(vm,actions,addingProject) }
+                                composable("projects") { ProjectsScreen(vm,actions,addingProject) { addingProject = false } }
                                 dialog("backup",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Backup and restore",{nav.navigateUp()},back=true) {
                                     BackupScreen(vm,actions.copy(restoreBackup={ password -> if (nav.popBackStack("backup", true)) actions.restoreBackup(password) }))
                                 } }
