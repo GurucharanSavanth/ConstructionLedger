@@ -21,12 +21,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.DrawStyle
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -50,7 +46,6 @@ import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import kotlinx.coroutines.flow.flowOf
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 // Files: a grid of everything that is not a drawing, drawings as a list, and one file's page (FileDetail).
 // Same saved documents, links and actions as before; only how they are shown changed.
