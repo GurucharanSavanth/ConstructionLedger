@@ -158,7 +158,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                                 val snapshot = vm.repository.allocationCorrectionState(allocation.allocationId)
                                     ?: error("Allocation no longer exists")
                                 correction = snapshot
-                                correctionAmount = Money.input(snapshot.amountPaise)
+                                correctionAmount = filledAmount(snapshot.amountPaise)
                                 correctionMode = "release"
                                 correctionTarget = ""
                                 correctionTargetLabel = ""

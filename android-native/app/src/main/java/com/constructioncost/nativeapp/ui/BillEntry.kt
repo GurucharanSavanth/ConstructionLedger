@@ -112,7 +112,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         }
     }
     fun applyMode(next: String) {
-        if (next == "DIRECT_AMOUNT") runCatching { Money.input(LedgerViewModel.amount(draft)) }.getOrNull()?.let { change("amount", it) }
+        if (next == "DIRECT_AMOUNT") runCatching { filledAmount(LedgerViewModel.amount(draft)) }.getOrNull()?.let { change("amount", it) }
         change("mode", next)
         linesTab = false
     }
@@ -214,7 +214,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                         val sum = runCatching { Money.sum(LedgerViewModel.readLines(invoiceText).map { it.amountPaise }) }.getOrNull()
                         if (sum != null && draft.get("invoiceCharges") != "true" &&
                             (mode == "CALCULATED" || runCatching { Money.parse(draft.get("amount")) }.getOrNull() != sum))
-                            SoftButton("Use the lines total", Modifier.fillMaxWidth()) { change("amount", Money.input(sum)); change("mode", "DIRECT_AMOUNT") }
+                            SoftButton("Use the lines total", Modifier.fillMaxWidth()) { change("amount", filledAmount(sum)); change("mode", "DIRECT_AMOUNT") }
                     } else StackingSwitch(choices, view, select = ::chooseMode)
                 }
                 if (view == "CALCULATED") {

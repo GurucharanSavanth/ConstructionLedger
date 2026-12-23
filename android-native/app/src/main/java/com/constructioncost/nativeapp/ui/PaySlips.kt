@@ -31,6 +31,9 @@ internal data class LinkedPlan(val title: String, val outstandingPaise: Long)
 internal fun longDateWords(iso: String, locale: Locale = Locale.getDefault()): String =
     runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale)) }.getOrDefault(iso)
 
+/** An amount the app puts in a field itself: no ".00", which the same figure beside it does not show. Parses to the same paise. */
+internal fun filledAmount(paise: Long): String = Money.input(paise).removeSuffix(".00")
+
 /** Commas in the whole rupees as [Money.format] puts them; anything that is not a plain number is left as typed. */
 internal fun groupedAmount(text: String): String {
     val whole = text.substringBefore('.')

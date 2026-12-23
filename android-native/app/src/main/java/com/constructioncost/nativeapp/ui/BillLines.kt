@@ -92,7 +92,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
     if (editId != null || adding) {
         val original = editId?.let { selected -> lines.firstOrNull { it.id == selected } }
         var description by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.description.orEmpty()) }
-        var amount by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.amountPaise?.let(Money::input).orEmpty()) }
+        var amount by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.amountPaise?.let(::filledAmount).orEmpty()) }
         var quantity by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.quantity.orEmpty()) }
         var rate by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.rate.orEmpty()) }
         var multiplier by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.multiplier ?: "1") }
@@ -135,7 +135,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
             if (LedgerViewModel.lineClasses(line).isNotEmpty()) change("classesChanged", "true")
             LedgerViewModel.lineClasses(line).keys.forEach { change("changed$it", "true") }
             change("invoiceLines", JSONArray(updated.map { LedgerViewModel.lineJson(it) }).toString())
-            if (updated.isNotEmpty()) change("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
+            if (updated.isNotEmpty()) change("amount", filledAmount(Money.sum(updated.map { it.amountPaise })))
             else { change("invoiceLines", ""); change("invoiceCharges", "false"); change("mode", "DIRECT_AMOUNT") }
             close()
         }

@@ -29,7 +29,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
     val state by vm.state.collectAsStateWithLifecycle()
     val loadedVendors = remember(original.projectId) { vm.repository.vendors(original.projectId) }.readLedger(vm)
     val vendors = loadedVendors.orEmpty()
-    var amount by rememberSaveable(snapshot.fingerprint) { mutableStateOf(Money.input(original.amountPaise)) }
+    var amount by rememberSaveable(snapshot.fingerprint) { mutableStateOf(filledAmount(original.amountPaise)) }
     var date by rememberSaveable(snapshot.fingerprint) { mutableStateOf(original.date) }
     var vendor by rememberSaveable(snapshot.fingerprint) { mutableStateOf(original.vendorId.orEmpty()) }
     var reference by rememberSaveable(snapshot.fingerprint) { mutableStateOf(original.reference) }

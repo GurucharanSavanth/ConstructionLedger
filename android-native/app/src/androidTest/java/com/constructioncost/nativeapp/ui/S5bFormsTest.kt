@@ -88,7 +88,7 @@ class S5bFormsTest {
         compose.onNodeWithText("Cement, 40 bags").performClick()
         compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
         show(hasText("How much did you pay?"))
-        compose.onNodeWithText("How much did you pay?").assertTextContains("16,800", substring = true)
+        compose.onNodeWithText("How much did you pay?").assertTextContains("16,800")
         compose.onNodeWithText("How much did you pay?").performTextReplacement("6800")
         show(hasText("${Money.format(1_000_000)} unpaid"))
         compose.onNodeWithText("Review").performClick()
@@ -207,6 +207,8 @@ class S5bFormsTest {
         show(hasText("Agreed amount"))
         compose.onNodeWithText("Agreed amount").performTextInput("3000")
         show(hasText("Adds up to the agreed ${Money.format(300_000)}"))
+        show(hasContentDescription("Instalment 1 amount (₹)"))
+        compose.onNodeWithContentDescription("Instalment 1 amount (₹)").assertTextContains("1,000")
         compose.runOnUiThread { vm.field("note", "Old note") }
         show(hasText("Note"))
         compose.onNodeWithText("Note").performTextReplacement("")

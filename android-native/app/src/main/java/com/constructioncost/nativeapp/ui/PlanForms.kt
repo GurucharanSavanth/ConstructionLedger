@@ -223,7 +223,7 @@ private fun ReminderDates(start: String?, due: String) {
 internal fun payScheduleRows(draft: EntryDraft): JSONArray =
     if (draft.get("revision").isBlank() && draft.get("schedules").isBlank())
         JSONArray(runCatching { LedgerViewModel.commitment(draft).schedules }.getOrDefault(emptyList()).map {
-            JSONObject().put("id", it.id).put("amount", Money.input(it.amountPaise)).put("date", it.dueDate)
+            JSONObject().put("id", it.id).put("amount", filledAmount(it.amountPaise)).put("date", it.dueDate)
         })
     else runCatching { LedgerViewModel.commitmentScheduleRows(draft) }
         .getOrElse { JSONArray(draft.get("schedules").ifBlank { draft.get("originalSchedules").ifBlank { "[]" } }) }
@@ -305,7 +305,7 @@ internal fun ContractForm(form: PayContext) {
             val typed = draft.get("amount")
             val problem = worked.exceptionOrNull()?.message?.takeIf { if (calculated) draft.get("quantity").isNotBlank() else typed.isNotBlank() }
                 ?: "Enter the amount".takeIf { tried && !calculated && typed.isBlank() }
-            if (calculated) PayAmountField("Agreed amount", total?.let(Money::input).orEmpty(),
+            if (calculated) PayAmountField("Agreed amount", total?.let(::filledAmount).orEmpty(),
                 problem ?: listOfNotNull("Worked out from quantity and rate", was).joinToString(". "), problem != null, change = null)
             else PayAmountField("Agreed amount", typed, problem ?: was, problem != null, !form.state.saving) { form.change("amount", it) }
         }
@@ -321,7 +321,7 @@ internal fun ContractForm(form: PayContext) {
                 Choice("Contract quantity unit", draft.get("quantityUnit", "unit"), units, { form.change("quantityUnit", it) }, allowNone = false)
                 Choice("Contract rate unit", draft.get("rateUnit", "unit"), units, { form.change("rateUnit", it) }, allowNone = false)
                 TextButton({
-                    if (total != null) form.change("amount", Money.input(total))
+                    if (total != null) form.change("amount", filledAmount(total))
                     form.change("mode", "DIRECT_AMOUNT")
                 }, Modifier.heightIn(min = 48.dp)) { Text("Use one amount instead") }
             }

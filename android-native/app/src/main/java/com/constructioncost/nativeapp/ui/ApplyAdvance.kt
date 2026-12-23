@@ -26,7 +26,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
     fun available(id: String): Long = balances[id] ?: 0L
     val advances = payments.filter { it.kind == "PAYMENT" && available(it.id) > 0 && (amountPaise == null || it.vendorId == supplier) }
     // The most one advance can cover; the total on a supplier's button can be more than any single advance holds.
-    fun prefill(id: String, whole: Long) = Money.input(minOf(whole, balances[id] ?: whole))
+    fun prefill(id: String, whole: Long) = filledAmount(minOf(whole, balances[id] ?: whole))
     // A lone advance is already chosen.
     var source by rememberSaveable(project) { mutableStateOf(advances.singleOrNull()?.id.orEmpty()) }
     var target by rememberSaveable(project) { mutableStateOf("") }
@@ -53,7 +53,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
     }
     fun pickBill(row: ExpenseRow) {
         target = row.id
-        if (amount.isBlank() && selected != null) amount = Money.input(minOf(available(source), row.outstandingPaise))
+        if (amount.isBlank() && selected != null) amount = filledAmount(minOf(available(source), row.outstandingPaise))
     }
     fun apply() {
         vm.command("Advance applied") {

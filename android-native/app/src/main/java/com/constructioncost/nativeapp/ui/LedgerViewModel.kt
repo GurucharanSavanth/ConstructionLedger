@@ -460,7 +460,7 @@ class LedgerViewModel(
             val nodes = repository.classifications(row.projectId).first()
             val draft = EntryDraft(mapOf(
                 "id" to row.id, "key" to newId(), "projectId" to row.projectId, "kind" to "Plan",
-                "description" to row.title, "amount" to Money.input(row.amountPaise), "date" to row.dueDate,
+                "description" to row.title, "amount" to filledAmount(row.amountPaise), "date" to row.dueDate,
                 "vendor" to row.vendorId.orEmpty(), "commitment" to row.commitmentId.orEmpty(),
                 "remind" to row.remind.toString(), "revision" to row.revision.toString(),
                 "reminderDays" to row.reminderDays.toString(), "note" to row.note
@@ -512,9 +512,9 @@ class LedgerViewModel(
     fun preparePayment(expense: ExpenseRow? = null, instalment: InstalmentRow? = null, then: () -> Unit = {}) {
         requestDraftReplacement {
             var draft = EntryDraft.fresh(mutable.value.projectId, "Payment")
-            expense?.let { draft = draft.with("amount", Money.input(it.outstandingPaise)).with("expense", it.id)
+            expense?.let { draft = draft.with("amount", filledAmount(it.outstandingPaise)).with("expense", it.id)
                 .with("vendor", it.vendorId.orEmpty()).with("description", "Payment for ${it.description}") }
-            instalment?.let { draft = draft.with("amount", Money.input(it.outstandingPaise)).with("instalment", it.id)
+            instalment?.let { draft = draft.with("amount", filledAmount(it.outstandingPaise)).with("instalment", it.id)
                 .with("vendor", it.vendorId.orEmpty()).with("description", "Payment for ${it.title}") }
             loadDraft(draft.fields, then)
         }
@@ -628,7 +628,7 @@ class LedgerViewModel(
                 if (before != lineClasses(line)) put("classesChanged", "true")
                 listOf("WORK", "COST", "PLACE").filter { before[it] != lineClasses(line)[it] }.forEach { put("changed$it", "true") }
                 put("invoiceLines", JSONArray(updated.map { lineJson(it) }).toString())
-                put("amount", Money.input(Money.sum(updated.map { it.amountPaise })))
+                put("amount", filledAmount(Money.sum(updated.map { it.amountPaise })))
                 put("mode", "DIRECT_AMOUNT")
             }
         }
@@ -664,12 +664,12 @@ class LedgerViewModel(
         fun draftForCommitment(row: CommitmentInfo, plans: List<InstalmentRow>,
                                planned: List<String> = emptyList(), nodes: List<ClassificationInfo> = emptyList()) = EntryDraft(mapOf(
             "id" to row.id, "key" to newId(), "projectId" to row.projectId, "kind" to "Contract",
-            "description" to row.title, "amount" to Money.input(row.amountPaise), "originalAmount" to row.amountPaise.toString(),
+            "description" to row.title, "amount" to filledAmount(row.amountPaise), "originalAmount" to row.amountPaise.toString(),
             "originalDescription" to row.title, "originalVendor" to row.vendorId.orEmpty(),
             "date" to row.date, "vendor" to row.vendorId.orEmpty(), "revision" to row.revision.toString(), "note" to row.note,
             "mode" to if (row.calculationJson.isBlank()) "DIRECT_AMOUNT" else "CALCULATED",
             "originalSchedules" to JSONArray(plans.map { JSONObject().put("id", it.id).put("title", it.title)
-                .put("amount", Money.input(it.amountPaise)).put("date", it.dueDate).put("vendor", it.vendorId.orEmpty())
+                .put("amount", filledAmount(it.amountPaise)).put("date", it.dueDate).put("vendor", it.vendorId.orEmpty())
                 .put("revision", it.revision).put("remind", it.remind).put("reminderDays", it.reminderDays)
                 .put("paid", it.paidPaise).put("note", it.note) }).toString()
         ) + plannedFields(planned, nodes) + if (row.calculationJson.isBlank()) emptyMap() else JSONObject(row.calculationJson).let { json ->
@@ -688,7 +688,7 @@ class LedgerViewModel(
             val fields = linkedMapOf(
                 "id" to expense.id, "key" to newId(), "projectId" to expense.projectId,
                 "kind" to "Direct cost", "description" to expense.description,
-                "amount" to Money.input(expense.amountPaise), "date" to expense.date,
+                "amount" to filledAmount(expense.amountPaise), "date" to expense.date,
                 "mode" to if (nativeInvoice) "DIRECT_AMOUNT" else expense.mode, "vendor" to expense.vendorId.orEmpty(), "note" to expense.note,
                 "revision" to expense.revision.toString(), "originalAmount" to expense.amountPaise.toString(),
                 "originalLines" to if (preserveLines) JSONArray(expense.lines.map { lineJson(it) }).toString() else "",
@@ -700,7 +700,7 @@ class LedgerViewModel(
             if (nativeInvoice) {
                 fields["invoiceLines"] = JSONArray(baseLines.map(::lineJson)).toString()
                 fields["invoiceCharges"] = "true"
-                fields["amount"] = Money.input(Money.sum(baseLines.map { it.amountPaise }))
+                fields["amount"] = filledAmount(Money.sum(baseLines.map { it.amountPaise }))
                 fields["originalShares"] = JSONObject(expense.lines.associate { it.id to it.amountPaise }).toString()
                 fields["originalBases"] = JSONObject(baseLines.associate { it.id to it.amountPaise }).toString()
             }
@@ -861,7 +861,7 @@ class LedgerViewModel(
             } else null
             repeat(rows.length()) { index ->
                 val row = rows.getJSONObject(index)
-                redistributed?.let { row.put("amount", Money.input(it[index])) }
+                redistributed?.let { row.put("amount", filledAmount(it[index])) }
                 val value = Money.parse(row.getString("amount"))
                 require(value >= row.optLong("paid", 0)) { "Instalment ${index + 1} cannot be less than its recorded payments. Edit the schedule amounts." }
                 if (editing) {

@@ -278,7 +278,7 @@ class WidgetStageTest {
         assertEquals("Payment", draft.kind)
         assertEquals(project, draft.projectId)
         assertEquals("late", draft.get("instalment"))
-        assertEquals("75000.00", draft.get("amount"))
+        assertEquals("75000", draft.get("amount"))
 
         press("pay:late")
         assertTrue(model.state.value.pendingDraftReplacement)

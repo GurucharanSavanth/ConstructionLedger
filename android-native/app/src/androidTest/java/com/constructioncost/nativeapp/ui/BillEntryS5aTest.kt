@@ -117,7 +117,7 @@ class BillEntryS5aTest {
         await(hasText("Change to a final amount?"))
         compose.onNodeWithText("Use a final amount").performClick()
         compose.waitUntil(10_000) { model.state.value.draft.get("mode") == "DIRECT_AMOUNT" }
-        assertEquals("16800.00", model.state.value.draft.get("amount"))
+        assertEquals("16800", model.state.value.draft.get("amount"))
         // The quantity typed earlier stays with the bill, shown as a row.
         scrollTo(hasText("Quantity, for reference"))
 
@@ -185,7 +185,7 @@ class BillEntryS5aTest {
         assertEquals("350", model.state.value.draft.get("amount"))
         scrollTo(hasText("Use the lines total"))
         compose.onNodeWithText("Use the lines total").performClick()
-        compose.waitUntil(10_000) { model.state.value.draft.get("amount") == "300.00" }
+        compose.waitUntil(10_000) { model.state.value.draft.get("amount") == "300" }
         awaitGone(hasText("Use the lines total"))
     }
 
