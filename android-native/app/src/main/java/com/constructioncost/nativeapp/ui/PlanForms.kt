@@ -314,7 +314,7 @@ internal fun ContractForm(form: PayContext) {
                 Text("Quantity and rate", style = MaterialTheme.typography.titleMedium)
                 Field("Contract quantity", draft.get("quantity"), { form.change("quantity", it) }, numeric = true,
                     error = "Enter the quantity.".takeIf { tried && draft.get("quantity").isBlank() })
-                Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true,
+                Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true, transformation = groupRupees,
                     error = "Enter the rate.".takeIf { tried && draft.get("rate").isBlank() })
                 Field("Contract multiplier", draft.get("multiplier", "1"), { form.change("multiplier", it) }, numeric = true)
                 val units = billUnits.map { it to unitName(it) }

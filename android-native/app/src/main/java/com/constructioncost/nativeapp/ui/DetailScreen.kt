@@ -178,7 +178,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                     Text("Move this cash", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                     Text("Now on ${allocationNames[snapshot.expenseId] ?: snapshot.expenseId}: ${Money.format(snapshot.amountPaise)}")
                     Text("The cash you recorded does not change. What you move leaves this bill and is kept as an advance or goes to another unpaid bill.")
-                    Field("Amount to move (₹)", correctionAmount, { correctionAmount = it }, numeric = true)
+                    Field("Amount to move (₹)", correctionAmount, { correctionAmount = it }, numeric = true, transformation = groupRupees)
                     Choice("Where it goes", correctionMode, listOf("release" to "Keep it as an advance", "transfer" to "Move it to another bill"),
                         { correctionMode = it }, allowNone = false)
                     if (correctionMode == "transfer") {

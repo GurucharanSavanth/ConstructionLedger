@@ -160,7 +160,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                     if (calculated) "CALCULATED" else "DIRECT_AMOUNT") { calculated = it == "CALCULATED" } }
                 item { Field("What is it?", description, { description = it }) }
                 if (!calculated) {
-                    item { Field(if (charges) "Line base amount (₹)" else "Line final amount (₹)", amount, { amount = it }, numeric = true) }
+                    item { Field(if (charges) "Line base amount (₹)" else "Line final amount (₹)", amount, { amount = it }, numeric = true, transformation = groupRupees) }
                     item { Text("Quantity and rate are optional reference details. The entered final amount stays authoritative.",
                         color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) }
                 }
@@ -170,7 +170,8 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                 }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        WithUnit({ BillInput(rate, { rate = it }, it, label = if (calculated) "Rate (₹)" else "Rate (optional, ₹)", numeric = true) },
+                        WithUnit({ BillInput(rate, { rate = it }, it, label = if (calculated) "Rate (₹)" else "Rate (optional, ₹)", numeric = true,
+                            transformation = groupRupees) },
                             { UnitButton("Rate unit", rateUnit, "per ") { rateUnit = it } })
                         if (calculated && !unitsConvert(quantityUnit, rateUnit)) ErrorText("Unsupported unit conversion.")
                     }

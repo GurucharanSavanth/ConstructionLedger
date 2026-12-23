@@ -277,7 +277,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                             }
                             "quantity" -> DetailCard("Quantity, for reference", close) {
                                 BillInput(draft.get("quantity"), { change("quantity", it) }, label = "Quantity", numeric = true)
-                                BillInput(draft.get("rate"), { change("rate", it) }, label = "Rate (₹)", numeric = true)
+                                BillInput(draft.get("rate"), { change("rate", it) }, label = "Rate (₹)", numeric = true, transformation = groupRupees)
                                 Text("The final amount stays the cost.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             "plan" -> DetailCard("Planned payment", close) {
@@ -388,7 +388,7 @@ private fun QuantityRate(draft: EntryDraft, change: (String, String) -> Unit, wa
         WithUnit({ BillInput(quantity, { change("quantity", it) }, it,
             label = if (was != null && was != quantity) "Quantity, was $was" else "Quantity", numeric = true) },
             { UnitButton("Quantity unit", from) { change("quantityUnit", it) } })
-        WithUnit({ BillInput(draft.get("rate"), { change("rate", it) }, it, label = "Rate (₹)", numeric = true) },
+        WithUnit({ BillInput(draft.get("rate"), { change("rate", it) }, it, label = "Rate (₹)", numeric = true, transformation = groupRupees) },
             { UnitButton("Rate unit", to, "per ") { change("rateUnit", it) } })
         // On its own line, so the unit button stays level with its box.
         if (!unitsConvert(from, to)) ErrorText("Unsupported unit conversion.")
@@ -458,7 +458,8 @@ private fun PaidAlready(draft: EntryDraft, change: (String, String) -> Unit, cos
                 change("paid", when (next) { "Full" -> cost?.let(Money::input).orEmpty(); "Unpaid" -> "0"; else -> "" })
             }
         }
-        if (status == "Partial") Field("How much was paid?", draft.get("paid"), { change("paid", it) }, numeric = true, error = error)
+        if (status == "Partial") Field("How much was paid?", draft.get("paid"), { change("paid", it) }, numeric = true, error = error,
+            transformation = groupRupees)
         else error?.let { ErrorText(it) }
         if (status == "Partial" || status == "Full") Text((if (status == "Full" && cost != null) "${Money.format(cost)} paid. " else "") +
             "Dated ${billDay(draft.date)}, like the bill. Paid on another day? Choose Not yet, then use Paid someone.",

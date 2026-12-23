@@ -143,6 +143,19 @@ class BillEntryS5aTest {
         assertEquals("Invalid invoice number", model.state.value.actionError)
     }
 
+    @Test fun thePartPaidFieldGroupsItsDigits() {
+        form("description" to "Cement", "amount" to "16800", "paidStatus" to "Partial", "paid" to "6800")
+        scrollTo(hasText("How much was paid?"))
+        compose.onNodeWithText("How much was paid?").assertTextContains("6,800")
+    }
+
+    @Test fun aRateGroupsItsDigitsAndAQuantityDoesNot() {
+        form("description" to "Steel", "mode" to "CALCULATED", "quantity" to "1700", "rate" to "62000")
+        scrollTo(hasText("Rate (₹)"))
+        compose.onNodeWithText("Rate (₹)").assertTextContains("62,000")
+        compose.onNodeWithText("Quantity").assertTextContains("1700")
+    }
+
     @Test fun aMissingDescriptionIsSaidBesideItsFieldAndNothingOpens() {
         val model = form("amount" to "125")
         compose.onNodeWithText("Review").performClick()

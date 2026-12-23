@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -93,7 +94,8 @@ internal fun SmallHeading(text: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun BillInput(value: String, change: (String) -> Unit, modifier: Modifier = Modifier, label: String? = null,
     description: String? = null, placeholder: String = "", numeric: Boolean = false, enabled: Boolean = true, error: String? = null,
-    alignEnd: Boolean = false, trailing: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null) {
+    alignEnd: Boolean = false, trailing: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null,
+    transformation: VisualTransformation = VisualTransformation.None) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     BasicTextField(value, change, modifier.then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
@@ -103,6 +105,7 @@ internal fun BillInput(value: String, change: (String) -> Unit, modifier: Modifi
         cursorBrush = SolidColor(WebColors.blue),
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text,
             capitalization = if (numeric) KeyboardCapitalization.None else KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+        visualTransformation = transformation,
         decorationBox = { input ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (label != null) Text(label, style = MaterialTheme.typography.titleSmall)

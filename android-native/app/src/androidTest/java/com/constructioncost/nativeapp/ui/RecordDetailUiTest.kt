@@ -98,6 +98,20 @@ class RecordDetailUiTest {
         }
     }
 
+    @Test fun theMoveFieldIsFilledAsMoneyReads() {
+        show("PAYMENT", "cash") {
+            saveExpense(ExpenseInput(id = "bill", projectId = project, description = "Bricks", amountPaise = 8_250_000, date = "2026-01-01"))
+            savePayment(PaymentInput("cash", projectId = project, amountPaise = 8_250_000, date = "2026-01-01",
+                allocations = listOf(PaymentAllocationInput("bill", 8_250_000))))
+        }
+        await(hasText("Edit payment"))
+        scrollTo(hasText("Where this cash went"))
+        compose.onAllNodesWithText("Move it").onFirst().performClick()
+        await(hasText("Move this cash"))
+        scrollTo(hasText("Amount to move (₹)"))
+        compose.onNodeWithText("Amount to move (₹)").assertTextContains("82,500")
+    }
+
     @Test fun movingCashFromAnUpperBillBringsTheFormIntoView() {
         show("PAYMENT", "cash") {
             (1..12).forEach { saveExpense(ExpenseInput(id = "bill$it", projectId = project, description = "Bill $it",

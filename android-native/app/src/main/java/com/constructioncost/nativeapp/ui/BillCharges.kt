@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.constructioncost.nativeapp.domain.Calculation
 import com.constructioncost.nativeapp.domain.Money
@@ -127,5 +128,6 @@ private fun ChargeBox(description: String, draft: EntryDraft, change: (String, S
     var typed by rememberSaveable(draft.id, key) { mutableStateOf(false) }
     val value = draft.get(key)
     BillInput(if (!typed && value == "0") "" else value, { typed = true; change(key, it) }, modifier,
-        description = description, placeholder = "0", numeric = true, alignEnd = true)
+        description = description, placeholder = "0", numeric = true, alignEnd = true,
+        transformation = if (key.endsWith("Percent")) VisualTransformation.None else groupRupees)
 }
