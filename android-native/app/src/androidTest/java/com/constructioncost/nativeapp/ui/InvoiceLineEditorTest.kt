@@ -144,6 +144,18 @@ class InvoiceLineEditorTest {
         }
     }
 
+    @Test fun anAmountLeftFromBeforeQuantityAndRateDoesNotCarryTheBill() {
+        fun draft(quantity: String) = EntryDraft.fresh("project").with("description", "Cement").with("amount", "500")
+            .with("mode", "CALCULATED").with("quantity", quantity)
+        val line = ExpenseLineInput("second", "Sand", 30_000L)
+        val kept = draft("").with(LedgerViewModel.keepInvoiceLine(draft(""), line, null))
+        assertEquals(listOf("Sand"), LedgerViewModel.expense(kept).lines.map { it.description })
+        val refusal = runCatching { LedgerViewModel.keepInvoiceLine(draft("2"), line, null) }.exceptionOrNull()?.message
+        assertEquals("The bill's rate is missing. Fill it in, or clear both.", refusal)
+    }
+
+    private fun EntryDraft.with(changes: Map<String, String>) = changes.entries.fold(this) { draft, (key, value) -> draft.with(key, value) }
+
     @Test fun reopeningACarriedChargedCalculationKeepsItsCharges() {
         val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement").with("mode", "CALCULATED")
             .with("quantity", "10").with("rate", "100").with("discountAmount", "100").with("taxPercent", "18"))

@@ -601,12 +601,17 @@ class LedgerViewModel(
 
         /** Whether the first line added beside [draft] keeps the bill as typed so far as line 1: it needs a name and a figure. */
         internal fun carriesFirstLine(draft: EntryDraft) = draft.get("description").isNotBlank() &&
-            (draft.get("amount").isNotBlank() || draft.get("mode") == "CALCULATED" && (draft.get("quantity") + draft.get("rate")).isNotBlank())
+            // Quantity and rate hide the amount box, so an amount left over from before the switch does not count.
+            (if (draft.get("mode") == "CALCULATED") (draft.get("quantity") + draft.get("rate")).isNotBlank() else draft.get("amount").isNotBlank())
 
         /** The draft fields that change when an invoice line is added or edited. */
         internal fun keepInvoiceLine(draft: EntryDraft, line: ExpenseLineInput, editId: String?): Map<String, String> {
             val lines = draft.get("invoiceLines").let { if (it.isBlank()) emptyList() else readLines(it) }
-            val firstLine = if (lines.isEmpty() && editId == null && carriesFirstLine(draft)) expense(draft).lines.map {
+            val carried = lines.isEmpty() && editId == null && carriesFirstLine(draft)
+            if (carried && draft.get("mode") == "CALCULATED") require(draft.get("quantity").isNotBlank() && draft.get("rate").isNotBlank()) {
+                "The bill's ${if (draft.get("quantity").isBlank()) "quantity" else "rate"} is missing. Fill it in, or clear both."
+            }
+            val firstLine = if (carried) expense(draft).lines.map {
                 // Discount, tax and the like are in this amount but not in quantity x rate: reopening must not work it out again.
                 val charged = draft.get("mode") == "CALCULATED" && draft.get("originalLines").isBlank() &&
                     calculation(draft).let { sum -> sum.totalPaise != sum.basePaise }
