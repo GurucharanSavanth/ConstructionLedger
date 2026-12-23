@@ -101,10 +101,10 @@ internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, empty: String
     }
 }
 
-/** The mint behind the line whose record is open. It reaches a little past the words, into the card's padding. */
+/** The pale green behind the line whose record is open. It reaches a little past the words, into the card's padding. */
 internal fun Modifier.chosen(on: Boolean) = if (!on) this else drawBehind {
     val out = 10.dp.toPx()
-    drawRoundRect(WebColors.mint, Offset(-out, 0f), Size(size.width + 2 * out, size.height), CornerRadius(12.dp.toPx()))
+    drawRoundRect(WebColors.blueSoft, Offset(-out, 0f), Size(size.width + 2 * out, size.height), CornerRadius(12.dp.toPx()))
 }
 
 /** Bills as a table needs this much list, at normal text. */
