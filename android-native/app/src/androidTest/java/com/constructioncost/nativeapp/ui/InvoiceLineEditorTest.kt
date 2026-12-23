@@ -128,6 +128,22 @@ class InvoiceLineEditorTest {
         }
     }
 
+    @Test fun describedBillWithNoAmountKeepsItsFirstLine() {
+        val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement and sand"))
+        val model = viewModel()
+        compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
+        compose.onNodeWithText("becomes line 1", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Add a line").performClick()
+        compose.onNodeWithText("Line 1").assertExists()
+        compose.onNodeWithText("What is it?").performTextReplacement("Sand")
+        compose.onNodeWithText("Line final amount (₹)").performTextReplacement("500")
+        compose.onNodeWithText("Keep line").performClick()
+        compose.runOnIdle {
+            assertEquals(listOf("Sand"), LedgerViewModel.expense(draft.value).lines.map { it.description })
+            assertEquals(50_000L, LedgerViewModel.amount(draft.value))
+        }
+    }
+
     @Test fun invoiceChargeSharesDoNotDependOnLineOrder() {
         fun draft(vararg ids: String) = EntryDraft.fresh("project").with("description", "Invoice").with("invoiceCharges", "true").with("taxPercent", "18")
             .with("invoiceLines", JSONArray(ids.map { id -> LedgerViewModel.lineJson(ExpenseLineInput(id, id, mapOf("a" to 333L, "b" to 333L, "c" to 334L).getValue(id))) }).toString())

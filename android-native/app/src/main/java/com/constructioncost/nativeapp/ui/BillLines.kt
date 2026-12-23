@@ -53,7 +53,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
             }
         }
         if (lines.isEmpty()) Text("Add each item on the bill here." +
-            if (draft.get("description").isNotBlank()) " What you have entered so far becomes line 1." else "",
+            if (LedgerViewModel.carriesFirstLine(draft)) " What you have entered so far becomes line 1." else "",
             color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
         lines.forEachIndexed { index, line ->
             HorizontalDivider(color = WebColors.line)
@@ -107,9 +107,9 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
         var multiplierOpen by rememberSaveable(draft.id, editId, adding) { mutableStateOf(false) }
         var picking by rememberSaveable(draft.id, editId, adding) { mutableStateOf("") }
         fun close() { editId = null; adding = false }
-        // A described bill becomes line 1 when the first line is added, so that new line is line 2.
+        // A bill carried over becomes line 1 when the first line is added, so that new line is line 2.
         val number = if (editId != null) lines.indexOfFirst { it.id == editId } + 1
-            else if (lines.isEmpty() && draft.get("description").isNotBlank()) 2 else lines.size + 1
+            else if (lines.isEmpty() && LedgerViewModel.carriesFirstLine(draft)) 2 else lines.size + 1
         fun keep() {
             try {
                 require(description.isNotBlank()) { "Enter a line description." }

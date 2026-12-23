@@ -599,11 +599,14 @@ class LedgerViewModel(
                 }
             }
 
+        /** Whether the first line added beside [draft] keeps the bill as typed so far as line 1: it needs a name and a figure. */
+        internal fun carriesFirstLine(draft: EntryDraft) = draft.get("description").isNotBlank() &&
+            (draft.get("amount").isNotBlank() || draft.get("mode") == "CALCULATED" && (draft.get("quantity") + draft.get("rate")).isNotBlank())
+
         /** The draft fields that change when an invoice line is added or edited. */
         internal fun keepInvoiceLine(draft: EntryDraft, line: ExpenseLineInput, editId: String?): Map<String, String> {
             val lines = draft.get("invoiceLines").let { if (it.isBlank()) emptyList() else readLines(it) }
-            // The first line added beside a described bill keeps that bill as line 1.
-            val firstLine = if (lines.isEmpty() && editId == null && draft.get("description").isNotBlank()) expense(draft).lines else emptyList()
+            val firstLine = if (lines.isEmpty() && editId == null && carriesFirstLine(draft)) expense(draft).lines else emptyList()
             val updated = (lines + firstLine).toMutableList().also {
                 if (editId != null) {
                     val index = it.indexOfFirst { existing -> existing.id == editId }
