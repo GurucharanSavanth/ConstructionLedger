@@ -78,7 +78,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
             listOf("From" to selected.vendorName.ifBlank { "No supplier named" }, "Paid on" to shortDate(selected.date)))
     }
     val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live) } }
-    WithSlip(slip) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
+    WithSlip(slip, problem) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         val figuresInList = large || maxHeight < 520.dp
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("apply-advance"), verticalArrangement = Arrangement.spacedBy(12.dp),

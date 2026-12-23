@@ -44,7 +44,7 @@ class S5bFormsTest {
     private var saved = 0
     private var onScreen by mutableStateOf(true)
 
-    private fun open(kind: String, fontScale: Float = 1f): LedgerViewModel {
+    private fun open(kind: String, fontScale: Float = 1f, shrink: Float = 1f): LedgerViewModel {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         repository = LedgerRepository.inMemory(context)
         runBlocking {
@@ -61,7 +61,8 @@ class S5bFormsTest {
         compose.runOnUiThread { vm.openNewEntry(kind) {} }
         compose.waitUntil(10_000) { vm.state.value.draft.kind == kind }
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+            // Below 1 the same screen holds more dp, as a tablet does.
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * shrink, fontScale)) {
                 MaterialTheme { if (onScreen) EntryScreen(vm, actions, { saved++ }) }
             }
         }
@@ -199,6 +200,18 @@ class S5bFormsTest {
         val name = compose.onNodeWithText("Cement, 40 bags", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val amount = compose.onNodeWithText(Money.format(1_680_000), useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("$amount is beside $name", amount.top >= name.bottom)
+    }
+
+    @Test fun besideAFilledFormTheEmptySlipSaysWhy() {
+        val vm = open("Payment", shrink = .3f)
+        tab("A bill")
+        await(hasText("Cement, 40 bags"))
+        show(hasText("Cement, 40 bags"))
+        compose.onNodeWithText("Cement, 40 bags").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
+        show(hasText("How much did you pay?"))
+        compose.onNodeWithText("How much did you pay?").performTextReplacement("900000")
+        await(hasText("That is more than", substring = true) and hasAnyAncestor(hasTestTag("live-slip")))
     }
 
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {

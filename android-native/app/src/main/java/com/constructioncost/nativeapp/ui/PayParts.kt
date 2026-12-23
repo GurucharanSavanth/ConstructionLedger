@@ -87,13 +87,13 @@ internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -
  */
 @Composable
 internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
-    live: PaySlip?, content: LazyListScope.() -> Unit) {
+    live: PaySlip?, unready: String? = null, content: LazyListScope.() -> Unit) {
     var discard by remember { mutableStateOf(false) }
     val large = largeText()
     val draft = form.draft
     val saving = form.state.saving
     val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live, "This will post") } }
-    WithSlip(slip) { two ->
+    WithSlip(slip, unready) { two ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val figuresInList = large || maxHeight < 520.dp
             Column(Modifier.fillMaxSize()) {

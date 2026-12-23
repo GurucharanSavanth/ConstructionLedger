@@ -72,11 +72,12 @@ internal fun Beside(open: String, close: () -> Unit, pane: @Composable (String) 
 }
 
 /**
- * A form and, where there is room, beside it the slip it is writing. [slip] is null until there is something to show.
+ * A form and, where there is room, beside it the slip it is writing. [slip] is null while there is nothing to show, and [empty]
+ * then says why, where "nothing typed yet" is not the reason.
  * [form] is told whether the slip is showing, so it need not repeat the figures. It keeps its place in the tree either way.
  */
 @Composable
-internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, form: @Composable (two: Boolean) -> Unit) {
+internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, empty: String? = null, form: @Composable (two: Boolean) -> Unit) {
     val density = LocalDensity.current
     val height = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -89,7 +90,7 @@ internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, form: @Compos
                 TornSlip(Modifier.testTag("live-slip")) {
                     if (slip != null) slip() else {
                         Text("This will post", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        Text("It fills in as you type.", Modifier.padding(top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+                        Text(empty ?: "It fills in as you type.", Modifier.padding(top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }

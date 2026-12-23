@@ -145,7 +145,8 @@ internal fun PaymentForm(form: PayContext) {
         draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan)
         .plus(noteFacts(draft.get("note"), files.size))
 
-    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check, live = slip.takeIf { loaded != null && !over }) {
+    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check, live = slip.takeIf { loaded != null && !over },
+        unready = overMessage.takeIf { over }) {
         item(key = "tabs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallHeading("What is this payment for?", Modifier.padding(horizontal = 10.dp))
