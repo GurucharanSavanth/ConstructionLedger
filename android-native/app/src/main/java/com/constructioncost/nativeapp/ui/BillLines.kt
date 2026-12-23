@@ -99,7 +99,11 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
         var quantityUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.quantityUnit ?: "unit") }
         var rateUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.rateUnit ?: "unit") }
         var nature by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.nature.orEmpty()) }
-        var calculated by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.mode == "CALCULATED") }
+        // A line carried over by an older build holds its charges inside its amount: working it out again would drop them.
+        var calculated by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.mode == "CALCULATED" && runCatching {
+            Money.calculate(original.quantity.orEmpty(), original.rate.orEmpty(), original.multiplier,
+                quantityUnit = original.quantityUnit, rateUnit = original.rateUnit).totalPaise
+        }.getOrNull() == original.amountPaise) }
         var lineWork by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["WORK"] }.orEmpty()) }
         var lineCost by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["COST"] }.orEmpty()) }
         var linePlace by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.let { LedgerViewModel.lineClasses(it)["PLACE"] }.orEmpty()) }

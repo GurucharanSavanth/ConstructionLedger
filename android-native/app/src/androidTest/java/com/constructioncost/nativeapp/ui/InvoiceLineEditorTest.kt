@@ -171,6 +171,18 @@ class InvoiceLineEditorTest {
         compose.runOnIdle { assertEquals(listOf(106_200L, 5_000L), LedgerViewModel.expense(draft.value).lines.map { it.amountPaise }) }
     }
 
+    /** The released app saved a carried bill as quantity and rate with its discount and tax already in the amount. */
+    @Test fun aLineSavedWithItsChargesKeepsThemWhenKeptAgain() {
+        val cement = ExpenseLineInput("a", "Cement", 106_200L, "CALCULATED", "10", "100", legacyJson = "{\"mode\":\"CALCULATED\"}")
+        val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement").with("amount", "1112")
+            .with("invoiceLines", JSONArray(listOf(cement, ExpenseLineInput("b", "Sand", 5_000L)).map(LedgerViewModel::lineJson)).toString()))
+        val model = viewModel()
+        compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
+        compose.onNodeWithText("Cement").performClick()
+        compose.onNodeWithText("Keep line").performClick()
+        compose.runOnIdle { assertEquals(listOf(106_200L, 5_000L), LedgerViewModel.expense(draft.value).lines.map { it.amountPaise }) }
+    }
+
     @Test fun invoiceChargeSharesDoNotDependOnLineOrder() {
         fun draft(vararg ids: String) = EntryDraft.fresh("project").with("description", "Invoice").with("invoiceCharges", "true").with("taxPercent", "18")
             .with("invoiceLines", JSONArray(ids.map { id -> LedgerViewModel.lineJson(ExpenseLineInput(id, id, mapOf("a" to 333L, "b" to 333L, "c" to 334L).getValue(id))) }).toString())
