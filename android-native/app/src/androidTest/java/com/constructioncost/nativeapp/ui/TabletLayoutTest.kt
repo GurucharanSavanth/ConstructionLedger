@@ -103,7 +103,8 @@ class TabletLayoutTest {
         compose.onNode(hasText("Wrong supplier")).assertExists()
         restoration.emulateSavedInstanceStateRestore()
         await(title("Payment details"))
-        compose.onNode(hasText("Wrong supplier")).assertExists()
+        // The title is drawn at once and the record a moment later, once it is read: wait for it before looking.
+        await(hasText("Wrong supplier"))
         Espresso.pressBack()
         await(hasTestTag("books"))
     }
