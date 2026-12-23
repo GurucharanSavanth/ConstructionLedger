@@ -198,7 +198,7 @@ internal fun planSlip(amount: Long, title: String, supplier: String, dueText: St
 
 /** What is saved besides the figures, so the slip shows the whole entry. */
 internal fun noteFacts(note: String, files: Int = 0): List<Pair<String, String>> = listOfNotNull(
-    note.trim().takeIf { it.isNotEmpty() }?.let { "Notes" to it }, files.takeIf { it > 0 }?.let { "Receipt" to "$it attached" })
+    note.trim().takeIf { it.isNotEmpty() }?.let { "Note" to it }, files.takeIf { it > 0 }?.let { "Receipt" to "$it attached" })
 
 internal data class ContractLine(val title: String, val dateText: String, val paise: Long)
 
@@ -236,7 +236,7 @@ internal fun correctionFacts(reference: String, oldReference: String, note: Stri
     supplier: String, oldSupplier: String, supplierChanged: Boolean): List<Pair<String, String>> {
     fun words(label: String, now: String, was: String) =
         if (now.isNotBlank()) label to now else if (was.isNotBlank()) label to "Removed" else null
-    return listOfNotNull(words("How", reference, oldReference), words("Notes", note, oldNote),
+    return listOfNotNull(words("How", reference, oldReference), words("Note", note, oldNote),
         ("Paid to" to "${supplier.ifBlank { "No supplier" }}, was ${oldSupplier.ifBlank { "no supplier" }}").takeIf { supplierChanged })
 }
 

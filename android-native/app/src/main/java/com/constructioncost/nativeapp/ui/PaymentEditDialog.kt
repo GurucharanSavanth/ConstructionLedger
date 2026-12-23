@@ -108,7 +108,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                         Text("The old payment is reversed on its own date. Both stay in history, and linked receipts stay linked." +
                             if (original.instalmentId != null) " So does the planned payment." else "",
                             Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                        if (noteOpen || note.isNotBlank()) BillCard { Field("Notes", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
+                        if (noteOpen || note.isNotBlank()) BillCard { Field("Note", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
                         else PayAddChips(listOf("Note" to { noteOpen = true }))
                         TextButton(dismiss, Modifier.heightIn(min = 48.dp), enabled = !state.saving,
                             colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {

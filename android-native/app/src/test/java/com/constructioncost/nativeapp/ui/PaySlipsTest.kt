@@ -142,9 +142,9 @@ class PaySlipsTest {
     }
 
     @Test fun notesReceiptsAndCorrectedWordsAreOnTheSlip() {
-        assertEquals(listOf("Notes" to "Paid at site", "Receipt" to "2 attached"), noteFacts(" Paid at site ", 2))
+        assertEquals(listOf("Note" to "Paid at site", "Receipt" to "2 attached"), noteFacts(" Paid at site ", 2))
         assertEquals(emptyList<Pair<String, String>>(), noteFacts("  "))
-        assertEquals(listOf("How" to "Method: UPI", "Notes" to "Removed", "Paid to" to "Ramesh, was no supplier"),
+        assertEquals(listOf("How" to "Method: UPI", "Note" to "Removed", "Paid to" to "Ramesh, was no supplier"),
             correctionFacts("Method: UPI", "Method: Cash", "", "Advance", "Ramesh", "", true))
         assertEquals(emptyList<Pair<String, String>>(), correctionFacts("", "", "", "", "Ramesh", "Ramesh", false))
     }
