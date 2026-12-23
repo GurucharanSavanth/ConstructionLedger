@@ -98,7 +98,9 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
         var multiplier by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.multiplier ?: "1") }
         var quantityUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.quantityUnit ?: "unit") }
         var rateUnit by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.rateUnit ?: "unit") }
-        var nature by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.nature.orEmpty()) }
+        // With nothing to carry over as line 1, the first line starts with the kind picked for the bill: that row goes once a line exists.
+        var nature by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.nature
+            ?: draft.get("nature").takeIf { lines.isEmpty() && !LedgerViewModel.carriesFirstLine(draft) }.orEmpty()) }
         // A line carried over by an older build holds its charges inside its amount: working it out again would drop them.
         var calculated by rememberSaveable(draft.id, editId, adding) { mutableStateOf(original?.mode == "CALCULATED" && runCatching {
             Money.calculate(original.quantity.orEmpty(), original.rate.orEmpty(), original.multiplier,

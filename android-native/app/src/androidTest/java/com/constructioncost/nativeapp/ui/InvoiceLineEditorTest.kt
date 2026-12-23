@@ -129,7 +129,7 @@ class InvoiceLineEditorTest {
     }
 
     @Test fun describedBillWithNoAmountKeepsItsFirstLine() {
-        val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement and sand"))
+        val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Cement and sand").with("nature", "Transport"))
         val model = viewModel()
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
         compose.onNodeWithText("becomes line 1", substring = true).assertDoesNotExist()
@@ -140,6 +140,7 @@ class InvoiceLineEditorTest {
         compose.onNodeWithText("Keep line").performClick()
         compose.runOnIdle {
             assertEquals(listOf("Sand"), LedgerViewModel.expense(draft.value).lines.map { it.description })
+            assertEquals("Transport", LedgerViewModel.expense(draft.value).lines.single().nature)
             assertEquals(50_000L, LedgerViewModel.amount(draft.value))
         }
     }
