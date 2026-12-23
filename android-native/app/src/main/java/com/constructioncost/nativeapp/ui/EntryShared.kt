@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -43,7 +44,8 @@ internal fun LazyListScope.draftNotices(vm: LedgerViewModel, state: LedgerUiStat
     val draft = state.draft
     val editing = draft.get("revision").isNotBlank()
     if (!editing && state.recoveryState != LedgerRecoveryState.PREFERENCES_UNAVAILABLE) item(key = "kept") {
-        Text("Kept on this phone as you type", Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+        val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= railFrom
+        Text("Kept on this ${if (wide) "device" else "phone"} as you type", Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
     }
     if (editing) item(key = "editing") {
         PayNotice(WebColors.blueSoft) { Text(editingNote, style = MaterialTheme.typography.titleSmall) }

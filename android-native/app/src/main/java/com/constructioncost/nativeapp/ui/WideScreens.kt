@@ -34,6 +34,9 @@ import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+/** From this width the app has a rail in place of its tabs, and calls what it runs on a device, not a phone. */
+internal val railFrom = 760.dp
+
 /**
  * Whether a list and a record fit side by side. [width] is what the rail leaves; [height] is the whole window's, so the keyboard
  * opening does not change the answer. Larger text needs proportionally more width.

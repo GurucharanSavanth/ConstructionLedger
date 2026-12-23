@@ -214,6 +214,11 @@ class S5bFormsTest {
         await(hasText("That is more than", substring = true) and hasAnyAncestor(hasTestTag("live-slip")))
     }
 
+    @Test fun onAWideScreenANewEntryIsKeptOnThisDevice() {
+        open("Payment", shrink = .3f)
+        await(hasText("Kept on this device as you type"))
+    }
+
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
         val vm = open("Contract")
         compose.runOnUiThread { vm.field("description", "Electrical work"); vm.field("count", "3") }

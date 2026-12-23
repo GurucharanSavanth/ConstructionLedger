@@ -159,7 +159,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     } }
     WebTheme {
         BoxWithConstraints(Modifier.fillMaxSize().background(WebColors.background)) {
-            val wide = maxWidth >= 760.dp
+            val wide = maxWidth >= railFrom
             // A statement draws its own header and has no tab bar.
             val statement = page == STATEMENT && state.ready && !state.recoveryRequired
             // An open form is one screen on its own: back and its title above it, no project bar and no tabs.
