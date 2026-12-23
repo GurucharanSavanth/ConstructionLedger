@@ -72,7 +72,8 @@ class VendorNavigationTest {
 
     /** The open add form can push every project card out of the lazy list, so it is scrolled to first. */
     private fun askToDeleteFirstProject() {
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete"))
+        // The manager may still be opening: there is no list to scroll until its projects are read.
+        compose.waitUntil(30_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete")) }.isSuccess }
         compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
     }
 

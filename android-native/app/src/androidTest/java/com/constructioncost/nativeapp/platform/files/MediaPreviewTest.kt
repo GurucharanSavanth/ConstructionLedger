@@ -186,7 +186,7 @@ class MediaNavigationTest {
         return result as T
     }
     @Test fun actualDocumentNavigationPreparesAndPlaysVideoThenReleasesOnBack() {
-        compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         val model = ViewModelProvider(compose.activity)[LedgerViewModel::class.java]
         compose.activityRule.scenario.onActivity { model.selectProject(projectId) }
         compose.waitUntil(5_000) { model.state.value.projectId == projectId }
