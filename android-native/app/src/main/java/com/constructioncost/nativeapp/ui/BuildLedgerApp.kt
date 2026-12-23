@@ -179,7 +179,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     } }
                 }
                 Scaffold(Modifier.weight(1f),containerColor=WebColors.background,
-                    snackbarHost={ SavedSnackbarHost(snackbar) },
+                    // A form's button is pinned to the foot, so there the message goes to the top (below).
+                    snackbarHost={ if (!form) SavedSnackbarHost(snackbar) },
                     topBar={
                         if (!statement) Surface(color=WebColors.header) {
                             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
@@ -274,6 +275,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 } } }
                             }
                         }
+                        if (form) Box(Modifier.align(Alignment.TopCenter)) { SavedSnackbarHost(snackbar) }
                         }
                     }
                 }

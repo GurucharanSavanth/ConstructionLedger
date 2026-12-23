@@ -85,4 +85,20 @@ class FlowFixesTest {
         assertEquals(2, after.size)
         assertEquals(before, after.single { it.id == before.id })
     }
+
+    @Test fun aMessageOnAnOpenFormLeavesReviewFree() {
+        app()
+        boughtMaterials()
+        scrollTo(hasText("Who from?"))
+        compose.onNodeWithText("Who from?").performTextInput("Ravi")
+        val addSupplier = "Add “Ravi” as a new supplier"
+        scrollTo(hasText(addSupplier))
+        compose.onNodeWithText(addSupplier).performClick()
+        await(hasText("Supplier selected"))
+        Espresso.closeSoftKeyboard()
+        compose.waitForIdle()
+        val message = compose.onNodeWithText("Supplier selected").getUnclippedBoundsInRoot()
+        val review = compose.onNodeWithText("Review").getUnclippedBoundsInRoot()
+        assertTrue("$message covers $review", message.bottom <= review.top || message.top >= review.bottom)
+    }
 }
