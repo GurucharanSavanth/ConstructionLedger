@@ -454,7 +454,7 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
                     SetupIcon("shield", size = 46.dp, tint = WebColors.mint, strokeWidth = 1.8f)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Back up everything", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        Text("Every entry and every original file, in one locked file. Keep it off this phone.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                        Text("Every entry and every original file, in one locked file. Keep it off this ${deviceWord()}.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 val wrongLength = backupPassword.length !in 10..1024

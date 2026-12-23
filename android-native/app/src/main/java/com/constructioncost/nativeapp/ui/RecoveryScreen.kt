@@ -50,7 +50,7 @@ internal fun RecoveryScreen(
             SetupIcon("shield", size = 54.dp, strokeWidth = 1.7f)
             // The heading has to be true for every state this screen shows, damaged or only interrupted.
             Text(if (state == LedgerRecoveryState.DATABASE_CORRUPTION) "The ledger file looks damaged" else "Your saved data needs attention", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
-            Text("Your files are still on this phone. Do not clear the app\u2019s storage or uninstall it.", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+            Text("Your files are still on this ${deviceWord()}. Do not clear the app\u2019s storage or uninstall it.", color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
             Text(detail?.takeIf { it.isNotBlank() } ?: state.name.replace('_', ' '), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
         SetupCard {

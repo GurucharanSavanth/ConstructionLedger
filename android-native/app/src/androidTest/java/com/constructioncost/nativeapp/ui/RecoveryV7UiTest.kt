@@ -95,6 +95,16 @@ class RecoveryV7UiTest {
         }
     }
 
+    @Test fun aWideScreenIsNotCalledAPhone() {
+        compose.setContent {
+            // A quarter of a pixel to the dp makes any test screen wider than the rail's breakpoint.
+            CompositionLocalProvider(LocalDensity provides Density(.25f)) {
+                WebTheme { RecoveryScreen(LedgerRecoveryState.DATABASE_CORRUPTION, null, {}, {}, {}) }
+            }
+        }
+        compose.onNodeWithText("still on this device", substring = true).assertExists()
+    }
+
     @Test fun homeShowsPreferenceFailureAndRetryPersistsCurrentDraftOnlyAfterSuccessfulWrite() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val ledger = LedgerRepository.inMemory(context).also { repository = it }
