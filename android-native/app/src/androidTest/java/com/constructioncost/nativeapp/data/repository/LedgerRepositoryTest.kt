@@ -949,6 +949,9 @@ class LedgerRepositoryTest {
             )))
             assertEquals(1000L, repository.insights("project", dimension = "WORK").first().single { it.id == "parent" }.amountPaise)
             assertEquals(400L, repository.insights("project", parentId = "parent", dimension = "WORK").first().single { it.id == "child" }.amountPaise)
+            // The one read behind the Categories screen rolls up every level the same way.
+            assertEquals(mapOf("parent" to 1000L, "child" to 400L),
+                repository.categoryTotals("project", "WORK").first().associate { it.id to it.amountPaise })
         } finally { repository.close() }
     }
 }

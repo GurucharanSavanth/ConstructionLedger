@@ -50,7 +50,7 @@ import com.constructioncost.nativeapp.platform.CatalogSeeder
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -343,12 +343,9 @@ internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) 
             }
         }
     }
-    // One level at a time, each already rolled up over what is inside it, so a parent's figure is never added to its children's.
-    val levels = remember(classes, catalogMode) { listOf<String?>(null) + classes.filter { it.kind in tabKinds }.mapNotNull { it.parentId }.distinct() }
-    val totals = remember(vm.repository, project, catalogMode, levels) {
-        combine(levels.map { vm.repository.insights(project, it, catalogMode) }) { found ->
-            found.flatMap { it }.filter { it.kind != "DIRECT_ALLOCATION" }.mapNotNull { row -> row.id?.let { it to row } }.toMap()
-        }
+    // Each figure is rolled up over what is inside the category, so a parent's is never added to its children's.
+    val totals = remember(vm.repository, project, catalogMode) {
+        vm.repository.categoryTotals(project, catalogMode).map { found -> found.associateBy { it.id } }
     }.readLedger(vm)
     fun openEditor(category: ClassificationInfo?) {
         editing = category?.id.orEmpty(); name = category?.name.orEmpty()

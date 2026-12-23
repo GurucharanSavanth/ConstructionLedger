@@ -455,6 +455,15 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             FROM classifications c JOIN classification_allocations a ON a.classificationId=c.id JOIN expenses e ON e.id=a.expenseId
             WHERE c.id=? AND c.projectId=? AND a.dimension=? AND NOT e.voided GROUP BY c.id""", projectId, parentId, dimension, dimension, dimension, parentId, projectId, dimension, parentId, projectId, dimension))
     }
+    /** [insights] for every category of a dimension at once, so parent and child figures are from one read. */
+    fun categoryTotals(projectId: String, dimension: String): Flow<List<InsightRow>> {
+        require(dimension in setOf("WORK", "COST", "PLACE"))
+        return dao.insights(query("""WITH RECURSIVE
+            tree(root,id) AS (SELECT id,id FROM classifications WHERE projectId=? AND $DIMENSION=? UNION ALL SELECT t.root,c.id FROM tree t JOIN classifications c ON c.parentId=t.id),
+            totals AS (SELECT t.root,SUM(a.amountPaise) amount,COUNT(DISTINCT e.id) count FROM tree t JOIN classification_allocations a ON a.classificationId=t.id JOIN expenses e ON e.id=a.expenseId WHERE NOT e.voided AND a.dimension=? GROUP BY t.root)
+            SELECT v.id AS id,v.name AS name,v.kind AS kind,COALESCE(t.amount,0) amountPaise,COALESCE(t.count,0) expenseCount,v.parentId AS parentId FROM classifications v LEFT JOIN totals t ON t.root=v.id
+            WHERE v.projectId=? AND $DIMENSION=?""", projectId, dimension, dimension, projectId, dimension))
+    }
     fun costNature(projectId: String): Flow<List<CostNatureRow>> = dao.costNature(query("""SELECT nature,SUM(amountPaise) amountPaise FROM (
         SELECT COALESCE(NULLIF(l.nature,''),'Unclassified / Legacy') nature,l.amountPaise FROM expense_lines l JOIN expenses e ON e.id=l.expenseId WHERE e.projectId=? AND NOT e.voided
         UNION ALL SELECT 'Unclassified / Legacy',e.amountPaise FROM expenses e WHERE e.projectId=? AND NOT e.voided AND NOT EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id)
