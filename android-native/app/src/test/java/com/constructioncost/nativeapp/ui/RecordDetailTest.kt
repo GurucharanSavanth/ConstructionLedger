@@ -45,6 +45,11 @@ class RecordDetailTest {
             billRows(bill(100, calculation = DetailedAmount("1.0", "1", quantityUnit = "tonne", rateUnit = "tonne"))))
     }
 
+    @Test fun savedUnitCodesAreReadAsUnitNames() {
+        assertEquals(listOf(BillRow("250 sq ft at ${rupees(450_000)} per 100 sq ft", 1_125_000)),
+            billRows(bill(1_125_000, calculation = DetailedAmount("250", "4500", quantityUnit = "sqft", rateUnit = "sq100"))))
+    }
+
     @Test fun plainFinalAmountHasNothingToBreakDownAndUnreadableValuesDoNotThrow() {
         assertEquals(emptyList<BillRow>(), billRows(bill(5_000, listOf(ExpenseLineInput("a", "Steel", 5_000)))))
         assertEquals(listOf(BillRow("old unit at ₹rate", null)), billRows(bill(5_000, calculation = DetailedAmount("old", "rate"))))

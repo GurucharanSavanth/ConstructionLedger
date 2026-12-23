@@ -165,6 +165,13 @@ class S5bFormsTest {
         assertEquals(0L, runBlocking { repository.summary("default-project").first().paidPaise })
     }
 
+    @Test fun aContractOffersUnitsByTheirNames() {
+        val vm = open("Contract")
+        compose.runOnUiThread { vm.field("mode", "CALCULATED"); vm.field("quantityUnit", "sqft"); vm.field("rateUnit", "sq100") }
+        show(hasContentDescription("Contract quantity unit: sq ft"))
+        show(hasContentDescription("Contract rate unit: 100 sq ft"))
+    }
+
     @Test fun instalmentsTooLargeToAddUpSaySoInsteadOfClosingTheApp() {
         val vm = open("Contract")
         compose.runOnUiThread { vm.field("description", "Work"); vm.field("amount", "3000"); vm.field("count", "2") }

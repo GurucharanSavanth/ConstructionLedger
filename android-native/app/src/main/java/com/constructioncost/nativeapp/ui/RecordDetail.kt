@@ -54,7 +54,7 @@ private fun quantityWords(quantity: String, quantityUnit: String, rate: String, 
     val price = runCatching { Money.format(Money.post(Money.decimal(rate))) }.getOrDefault("₹$rate")
     val many = (quantityUnit == "unit" || quantityUnit == "tonne") &&
         runCatching { Money.decimal(quantity).compareTo(java.math.BigDecimal.ONE) != 0 }.getOrDefault(false)
-    return "$quantity $quantityUnit${if (many) "s" else ""} at $price" + (if (rateUnit != quantityUnit) " per $rateUnit" else "") +
+    return "$quantity ${unitName(quantityUnit)}${if (many) "s" else ""} at $price" + (if (rateUnit != quantityUnit) " per ${unitName(rateUnit)}" else "") +
         (if (multiplier != "1") " × $multiplier" else "")
 }
 

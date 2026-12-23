@@ -282,7 +282,7 @@ internal fun ContractForm(form: PayContext) {
                 Field("Contract quantity", draft.get("quantity"), { form.change("quantity", it) }, numeric = true)
                 Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true)
                 Field("Contract multiplier", draft.get("multiplier", "1"), { form.change("multiplier", it) }, numeric = true)
-                val units = listOf("unit", "sqft", "sq100", "kg", "tonne").map { it to it }
+                val units = billUnits.map { it to unitName(it) }
                 Choice("Contract quantity unit", draft.get("quantityUnit", "unit"), units, { form.change("quantityUnit", it) }, allowNone = false)
                 Choice("Contract rate unit", draft.get("rateUnit", "unit"), units, { form.change("rateUnit", it) }, allowNone = false)
                 TextButton({
