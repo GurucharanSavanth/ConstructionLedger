@@ -2,9 +2,12 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -15,8 +18,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +68,32 @@ internal fun Beside(open: String, close: () -> Unit, pane: @Composable (String) 
         }
         // Inside the destination, so it wins over the navigation's own Back.
         BackHandler(shown, close)
+    }
+}
+
+/**
+ * A form and, where there is room, beside it the slip it is writing. [slip] is null until there is something to show.
+ * [form] is told whether the slip is showing, so it need not repeat the figures. It keeps its place in the tree either way.
+ */
+@Composable
+internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, form: @Composable (two: Boolean) -> Unit) {
+    val density = LocalDensity.current
+    val height = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val two = roomForTwo(maxWidth, height, density.fontScale)
+        val side = (maxWidth * .38f).coerceIn(360.dp, 480.dp)
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.weight(1f)) { form(two) }
+            if (two) Column(Modifier.width(side).fillMaxHeight().background(WebColors.ink).verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp)) {
+                TornSlip(Modifier.testTag("live-slip")) {
+                    if (slip != null) slip() else {
+                        Text("This will post", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                        Text("It fills in as you type.", Modifier.padding(top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -90,7 +90,14 @@ internal fun PlanForm(form: PayContext) {
     val figures = if (amount == null) emptyList()
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
 
-    PayScaffold(form, figures, reviewEnabled = true, review = ::check) {
+    val slip = if (amount == null) null else {
+        val part = form.commitments.firstOrNull { it.id == draft.get("commitment") }?.title
+        planSlip(amount, draft.get("description").trim(), form.vendorName(draft.get("vendor")), longDateWords(draft.date),
+            if (remind) reminderStartWords(draft.date, lead.toIntOrNull() ?: 3) else null, form.editing)
+            .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form) + noteFacts(draft.get("note")))
+    }
+
+    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip) {
         item(key = "amount") {
             PayAmountField("How much will you pay?", typed, parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() },
                 warn = typed.isNotBlank() && amount == null, enabled = !form.state.saving) { form.change("amount", it) }
@@ -136,12 +143,8 @@ internal fun PlanForm(form: PayContext) {
         }
     }
 
-    if (review && amount != null) {
-        val part = form.commitments.firstOrNull { it.id == draft.get("commitment") }?.title
-        PaySlipDialog(planSlip(amount, draft.get("description").trim(), form.vendorName(draft.get("vendor")), longDateWords(draft.date),
-            if (remind) reminderStartWords(draft.date, lead.toIntOrNull() ?: 3) else null, form.editing)
-            .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form) + noteFacts(draft.get("note"))),
-            form.state.saving, form.state.actionError, { review = false }) { form.vm.saveDraft { review = false; form.saved() } }
+    if (review && slip != null) PaySlipDialog(slip, form.state.saving, form.state.actionError, { review = false }) {
+        form.vm.saveDraft { review = false; form.saved() }
     }
 }
 
@@ -246,7 +249,25 @@ internal fun ContractForm(form: PayContext) {
             SaveFigure(MoneyKind.PLAN, "Left", totals.leftPaise))
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", total), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
 
-    PayScaffold(form, figures, reviewEnabled = true, review = ::check) {
+    val input = status.getOrNull()
+    val slip = if (input == null) null else {
+        val title = draft.get("description").trim()
+        val supplier = form.vendorName(draft.get("vendor"))
+        val whole = if (!editing) contractSlip(input.amountPaise, title, supplier,
+            input.schedules.map { ContractLine(it.title, longDateWords(it.dueDate), it.amountPaise) },
+            if (remind) "From 3 days before each" else null, ownRows = custom)
+        else {
+            val before = saved.associate { it.getString("id") to Money.parse(it.getString("amount")) }
+            val dates = saved.associate { it.getString("id") to it.getString("date") }
+            contractEditSlip(input.amountPaise, draft.get("originalAmount").toLongOrNull() ?: input.amountPaise,
+                totals ?: contractTotals(emptyList(), emptyList()), title, supplier, longDateWords(draft.date),
+                rows.objects().mapIndexed { index, row -> before[row.optString("id")] to (amounts[index] ?: 0L) },
+                rows.objects().any { dates[it.optString("id")] != it.getString("date") })
+        }
+        whole.plus(classFacts(form) + noteFacts(draft.get("note")))
+    }
+
+    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip.takeIf { draft.get("description").isNotBlank() }) {
         item(key = "amount") {
             val was = draft.get("originalAmount").toLongOrNull()?.takeIf { editing }?.let { "Was ${Money.format(it)}" }
             val typed = draft.get("amount")
@@ -348,24 +369,8 @@ internal fun ContractForm(form: PayContext) {
         Confirm("Make new equal instalments?", "Your changed dates and amounts will be replaced.",
             { form.change(key, value); form.change("schedules", "") }, { reshape = null })
     }
-    val input = status.getOrNull()
-    if (review && input != null) {
-        val title = draft.get("description").trim()
-        val supplier = form.vendorName(draft.get("vendor"))
-        val slip = if (!editing) contractSlip(input.amountPaise, title, supplier,
-            input.schedules.map { ContractLine(it.title, longDateWords(it.dueDate), it.amountPaise) },
-            if (remind) "From 3 days before each" else null, ownRows = custom)
-        else {
-            val before = saved.associate { it.getString("id") to Money.parse(it.getString("amount")) }
-            val dates = saved.associate { it.getString("id") to it.getString("date") }
-            contractEditSlip(input.amountPaise, draft.get("originalAmount").toLongOrNull() ?: input.amountPaise,
-                totals ?: contractTotals(emptyList(), emptyList()), title, supplier, longDateWords(draft.date),
-                rows.objects().mapIndexed { index, row -> before[row.optString("id")] to (amounts[index] ?: 0L) },
-                rows.objects().any { dates[it.optString("id")] != it.getString("date") })
-        }
-        PaySlipDialog(slip.plus(classFacts(form) + noteFacts(draft.get("note"))), form.state.saving, form.state.actionError, { review = false }) {
-            form.vm.saveDraft { review = false; form.saved() }
-        }
+    if (review && slip != null) PaySlipDialog(slip, form.state.saving, form.state.actionError, { review = false }) {
+        form.vm.saveDraft { review = false; form.saved() }
     }
 }
 

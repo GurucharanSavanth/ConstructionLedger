@@ -87,24 +87,27 @@ internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -
  */
 @Composable
 internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
-    content: LazyListScope.() -> Unit) {
+    live: PaySlip?, content: LazyListScope.() -> Unit) {
     var discard by remember { mutableStateOf(false) }
     val large = largeText()
     val draft = form.draft
     val saving = form.state.saving
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val figuresInList = large || maxHeight < 520.dp
-        Column(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("pay-form"), verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
-                draftNotices(form.vm, form.state, form.projects,
-                    "The saved ${when (draft.kind) { "Plan" -> "plan"; "Contract" -> "contract"; else -> "entry" }} stays as it is until you save.")
-                content()
-                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
-                item(key = "discard") { QuietDanger(if (form.editing) "Discard changes" else "Discard entry", enabled = !saving) { discard = true } }
+    val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live, "This will post") } }
+    WithSlip(slip) { two ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val figuresInList = large || maxHeight < 520.dp
+            Column(Modifier.fillMaxSize()) {
+                LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("pay-form"), verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
+                    draftNotices(form.vm, form.state, form.projects,
+                        "The saved ${when (draft.kind) { "Plan" -> "plan"; "Contract" -> "contract"; else -> "entry" }} stays as it is until you save.")
+                    content()
+                    if (!two && figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
+                    item(key = "discard") { QuietDanger(if (form.editing) "Discard changes" else "Discard entry", enabled = !saving) { discard = true } }
+                }
+                ReviewBar(if (two || figuresInList) emptyList() else figures, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
+                    reviewEnabled && !saving && !form.stale, review, form.state.actionError)
             }
-            ReviewBar(if (figuresInList) emptyList() else figures, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
-                reviewEnabled && !saving && !form.stale, review, form.state.actionError)
         }
     }
     if (discard) DiscardConfirm(form.editing, { form.vm.resetDraft() }, { discard = false })
@@ -324,18 +327,23 @@ internal fun PayBillPicker(vm: LedgerViewModel, project: String, chosen: Expense
 /** The review step of a money or site entry, on the slip every form shares. */
 @Composable
 internal fun PaySlipDialog(slip: PaySlip, saving: Boolean, error: String?, back: () -> Unit, save: () -> Unit) {
-    SlipDialog(slip.title, slip.mark, saving, slip.save, error, back, save) {
-        Text(slip.big, Modifier.padding(top = 6.dp), fontSize = slip.bigSize.sp, lineHeight = (slip.bigSize * 1.15f).sp,
-            fontWeight = FontWeight.Bold)
-        if (slip.sub.isNotBlank()) Text(slip.sub, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
-        if (slip.rows.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(top = 16.dp), thickness = 2.dp, color = WebColors.ink)
-            slip.rows.forEach { SlipRow(it.kind, it.title, it.note, it.paise) }
-        }
-        if (slip.note.isNotBlank()) Text(slip.note, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleSmall)
-        Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            slip.facts.forEach { (label, value) -> SlipFact(label, value) }
-        }
+    SlipDialog(saving, slip.save, error, back, save) { PaySlipBody(slip) }
+}
+
+/** What stands on a money or site entry's slip, at the review step and beside the form on a wide screen. */
+@Composable
+internal fun PaySlipBody(slip: PaySlip, title: String = slip.title) {
+    SlipHeading(title, slip.mark)
+    Text(slip.big, Modifier.padding(top = 6.dp), fontSize = slip.bigSize.sp, lineHeight = (slip.bigSize * 1.15f).sp,
+        fontWeight = FontWeight.Bold)
+    if (slip.sub.isNotBlank()) Text(slip.sub, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+    if (slip.rows.isNotEmpty()) {
+        HorizontalDivider(Modifier.padding(top = 16.dp), thickness = 2.dp, color = WebColors.ink)
+        slip.rows.forEach { SlipRow(it.kind, it.title, it.note, it.paise) }
+    }
+    if (slip.note.isNotBlank()) Text(slip.note, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleSmall)
+    Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        slip.facts.forEach { (label, value) -> SlipFact(label, value) }
     }
 }
 

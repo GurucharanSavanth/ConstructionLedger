@@ -96,9 +96,18 @@ internal fun DiscardConfirm(editing: Boolean, discard: () -> Unit, dismiss: () -
         discard, dismiss)
 }
 
+/** What a slip is, and the shape of the record it writes. */
+@Composable
+internal fun SlipHeading(title: String, mark: RecordKind) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+        RecordMark(mark, size = 42.dp)
+    }
+}
+
 /** The review step of every form: what saving will record, on a torn slip over a dark ground, with the two ways on below it. */
 @Composable
-internal fun SlipDialog(title: String, mark: RecordKind, saving: Boolean, saveLabel: String, error: String?, back: () -> Unit,
+internal fun SlipDialog(saving: Boolean, saveLabel: String, error: String?, back: () -> Unit,
     save: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val density = LocalDensity.current
     Dialog({ if (!saving) back() }, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false, decorFitsSystemWindows = false)) {
@@ -109,10 +118,6 @@ internal fun SlipDialog(title: String, mark: RecordKind, saving: Boolean, saveLa
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f).widthIn(max = 600.dp), contentAlignment = Alignment.BottomCenter) {
                     TornSlip(Modifier.verticalScroll(rememberScrollState()).testTag("slip")) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                            RecordMark(mark, size = 42.dp)
-                        }
                         content()
                         error?.let { ErrorText(it, Modifier.padding(top = 14.dp)) }
                     }

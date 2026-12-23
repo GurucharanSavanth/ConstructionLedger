@@ -47,8 +47,10 @@ internal fun WorkLogForm(form: PayContext) {
         } catch (error: Exception) { form.vm.showError(error.message ?: "Check the amount and date.") }
     }
 
+    val slip = workSlip(seconds, draft.get("description"), longDateWords(draft.date), draft.get("note"), form.editing)
+
     PayScaffold(form, listOf(SaveFigure(MoneyKind.PLAN, "No cost, no cash")),
-        reviewEnabled = true, review = ::check) {
+        reviewEnabled = true, review = ::check, live = slip) {
         item(key = "timer") {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val state = when {

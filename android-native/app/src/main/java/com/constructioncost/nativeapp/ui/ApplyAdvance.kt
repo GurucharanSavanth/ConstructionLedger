@@ -69,7 +69,16 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
     val figures = if (value == null) emptyList()
         else listOf(SaveFigure(MoneyKind.CASH, "Goes on the bill", value), SaveFigure(MoneyKind.CASH, "No new cash"))
     val large = largeText()
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // Shown beside the form on a wide screen only: applying has no review step of its own.
+    val live = if (value == null || problem != null || selected == null || bill == null) null else {
+        val left = bill.outstandingPaise - value
+        PaySlip("This will post", RecordKind.CASH, Money.format(value), bill.description,
+            listOf(PaySlipRow(MoneyKind.CASH, "Goes on the bill", if (left > 0) "${Money.format(left)} still unpaid" else "Paid in full", value)),
+            "You already paid this money. No new cash leaves.",
+            listOf("From" to selected.vendorName.ifBlank { "No supplier named" }, "Paid on" to shortDate(selected.date)))
+    }
+    val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live) } }
+    WithSlip(slip) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         val figuresInList = large || maxHeight < 520.dp
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("apply-advance"), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -121,13 +130,13 @@ internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amoun
                 if (bill != null && value != null && !overBill) item(key = "after") {
                     PayBillAfter("This bill, after applying", billAfter(bill.amountPaise, bill.settledPaise, bill.outstandingPaise, value))
                 }
-                if (figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
+                if (!two && figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
             }
-            ReviewBar(if (figuresInList) emptyList() else figures,
+            ReviewBar(if (two || figuresInList) emptyList() else figures,
                 if (state.saving) "Saving…" else value?.let { "Apply ${Money.format(it)} to this bill" } ?: "Apply to this bill",
                 !state.saving && loaded != null, ::apply, state.actionError, button = Modifier.testTag("apply"))
         }
-    }
+    } }
 
     when (picker) {
         "source" -> PayPickerDialog("Choose a payment", { picker = "" }) {

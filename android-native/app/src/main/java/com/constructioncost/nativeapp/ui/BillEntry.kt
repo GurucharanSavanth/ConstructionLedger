@@ -166,7 +166,28 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         money.unpaidPaise?.let { if (it != 0L) add(SaveFigure(MoneyKind.UNPAID, "Unpaid", it)) }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    fun slipFacts(): List<Pair<String, String>> {
+        val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
+        return listOfNotNull(
+            words.fact to (vendor ?: "Not set"),
+            "Date" to billDate(draft.date),
+            draft.get("invoiceNumber").takeIf { it.isNotBlank() }?.let { "Bill number" to it },
+            (byKey["COST"]?.value ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
+            byKey["WORK"]?.value?.let { "Stage" to it },
+            byKey["PLACE"]?.value?.let { "Place" to it },
+            byKey["nature"]?.value?.let { "Kind of cost" to it },
+            byKey["quantity"]?.value?.let { "Quantity" to it },
+            byKey["receipt"]?.let { detail -> detail.value?.let { detail.label to it } },
+            planTitle?.let { "Planned payment" to it },
+            contractTitle?.let { "Contract" to it },
+            draft.get("note").takeIf { it.isNotBlank() }?.let { "Note" to it },
+        )
+    }
+    val live: (@Composable ColumnScope.() -> Unit)? = if (cost == null) null else {
+        { BillSlipBody("This will post", draft, money, row, emptyList(), slipFacts(), paths) }
+    }
+
+    WithSlip(live) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         // Very large text, or little room above the keyboard: the figures scroll with the form and only the button stays.
         val compact = largeText() || maxHeight < 420.dp
         Column(Modifier.fillMaxSize()) {
@@ -237,7 +258,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                         }
                     }
                 }
-                if (compact) item(key = "figures") { BillCard(spacing = 4) { SaveColumns(figures) } }
+                if (compact && !two) item(key = "figures") { BillCard(spacing = 4) { SaveColumns(figures) } }
                 listOf("receipt", "number", "nature", "quantity", "plan", "contract", "note").filter { isOpen(it) && it in byKey }.forEach { key ->
                     item(key = "open-$key") {
                         val close = { shut(key) }
@@ -300,12 +321,12 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     QuietDanger(if (editing) "Discard changes" else "Discard entry", enabled = !state.saving) { discard = true }
                 }
             }
-            ReviewBar(if (compact) emptyList() else figures,
+            ReviewBar(if (two || compact) emptyList() else figures,
                 if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
                 !state.saving && !staleProject && !reviewing, ::startReview, problem?.short,
-                split = if (compact || cost == null) null else (money.paidPaise ?: 0L) to cost)
+                split = if (two || compact || cost == null) null else (money.paidPaise ?: 0L) to cost)
         }
-    }
+    } }
 
     if (picking.isNotEmpty()) {
         val dimension = picking
@@ -318,22 +339,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     if (switchTo.isNotEmpty()) SwitchAmount(draft, switchTo, { applyMode(switchTo); switchTo = "" }, { switchTo = "" })
     if (discard) DiscardConfirm(editing, { vm.resetDraft() }, { discard = false })
     if (review) {
-        val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
-        val facts = listOfNotNull(
-            words.fact to (vendor ?: "Not set"),
-            "Date" to billDate(draft.date),
-            draft.get("invoiceNumber").takeIf { it.isNotBlank() }?.let { "Bill number" to it },
-            (byKey["COST"]?.value ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
-            byKey["WORK"]?.value?.let { "Stage" to it },
-            byKey["PLACE"]?.value?.let { "Place" to it },
-            byKey["nature"]?.value?.let { "Kind of cost" to it },
-            byKey["quantity"]?.value?.let { "Quantity" to it },
-            byKey["receipt"]?.let { detail -> detail.value?.let { detail.label to it } },
-            planTitle?.let { "Planned payment" to it },
-            contractTitle?.let { "Contract" to it },
-            draft.get("note").takeIf { it.isNotBlank() }?.let { "Note" to it },
-        )
-        BillSlip(draft, money, row, duplicates, facts, paths, state.saving, state.actionError,
+        BillSlip(draft, money, row, duplicates, slipFacts(), paths, state.saving, state.actionError,
             save = { vm.saveDraft { review = false; saved() } }, back = { review = false })
     }
 }

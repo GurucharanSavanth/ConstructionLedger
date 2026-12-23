@@ -133,7 +133,12 @@ internal fun PaymentForm(form: PayContext) {
     val receiptsShown = receiptOpen || files.isNotEmpty()
     val noteShown = noteOpen || draft.get("note").isNotBlank()
 
-    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check) {
+    // The same slip at the review step and, on a wide screen, beside the form.
+    val slip = if (amount == null) null else paymentSlip(tab, amount, form.vendorName(draft.get("vendor")), draft.get("method"),
+        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan)
+        .plus(noteFacts(draft.get("note"), files.size))
+
+    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check, live = slip.takeIf { loaded != null && !over }) {
         item(key = "tabs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallHeading("What is this payment for?", Modifier.padding(horizontal = 10.dp))
@@ -215,9 +220,7 @@ internal fun PaymentForm(form: PayContext) {
                 "Not a planned payment".takeIf { tab == PayTab.BILL }, { pickPlan(it, tab == PayTab.PLAN) }) { picker = "" }
         }
     }
-    if (review && amount != null) PaySlipDialog(paymentSlip(tab, amount, form.vendorName(draft.get("vendor")), draft.get("method"),
-        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan)
-        .plus(noteFacts(draft.get("note"), files.size)),
+    if (review && slip != null) PaySlipDialog(slip,
         form.state.saving, form.state.actionError, { review = false }) { vm.saveDraft { review = false; form.saved() } }
 }
 
