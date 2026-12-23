@@ -116,7 +116,7 @@ private fun TimerDial(seconds: Long, state: String) {
                     centre + Offset((inner * sin(angle)).toFloat(), (-inner * cos(angle)).toFloat()), 3 * unit, StrokeCap.Round)
             }
         }
-        Column(Modifier.fillMaxWidth(.66f).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth(.58f).semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
             BasicText(clockWords(seconds), style = MaterialTheme.typography.displaySmall.copy(color = WebColors.ink, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center), maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = 36.sp))
             Text(state, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
