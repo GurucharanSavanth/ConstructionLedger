@@ -180,10 +180,11 @@ private fun entryTitle(line: SupplierLine): String {
 /**
  * One supplier's account: billed against paid, every record behind both, and what can be done next.
  * [supplier] is null for no supplier named. It draws its own header; the app's bars are hidden here.
+ * In a side [pane] it closes by a cross at the right, as a record beside the Ledger does.
  */
 @Composable
 internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () -> Unit, activity: (ExpenseFilter) -> Unit,
-    detail: (String, String) -> Unit, navigate: (String) -> Unit) {
+    detail: (String, String) -> Unit, navigate: (String) -> Unit, pane: Boolean = false) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm)
@@ -213,12 +214,13 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(back) { WebIcon("back", Modifier.semantics { contentDescription = "Back" }, WebColors.ink) }
-            Text(vendor?.name ?: NO_SUPPLIER, Modifier.weight(1f).padding(horizontal = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
+            if (!pane) IconButton(back) { WebIcon("back", Modifier.semantics { contentDescription = "Back" }, WebColors.ink) }
+            Text(vendor?.name ?: NO_SUPPLIER, Modifier.weight(1f).padding(start = if (pane) 12.dp else 4.dp, end = 4.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge,
                 fontSize = 19.sp)
             if (vendor != null) IconButton({ name = vendor.name; note = vendor.note; sent = false; editing = true }) {
                 WebIcon("edit", Modifier.semantics { contentDescription = "Edit supplier" }, WebColors.ink)
             }
+            if (pane) IconButton(back) { WebIcon("close", Modifier.semantics { contentDescription = "Close" }, WebColors.muted) }
         }
         val owing = money.unpaidPaise > 0
         val ahead = money.notOnBillPaise > 0

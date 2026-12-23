@@ -124,6 +124,12 @@ class TabletLayoutTest {
         Espresso.pressBack()
         gone(hasContentDescription("Edit supplier"))
         compose.onNodeWithTag("suppliers").assertIsDisplayed()
+        // It closes as a record beside the Ledger does: by a cross, not a back arrow.
+        open(row("Sri Balaji Steel"))
+        await(hasContentDescription("Edit supplier"))
+        compose.onNodeWithContentDescription("Back").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Close").performClick()
+        gone(hasContentDescription("Edit supplier"))
     }
 
     @Test fun aNarrowScreenStillOpensARecordOverTheLedger() {

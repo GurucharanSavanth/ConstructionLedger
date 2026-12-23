@@ -256,7 +256,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     // "@id" of the supplier opened on a wide screen ("@" alone for no supplier named); empty for none.
                                     var account by rememberSaveable { mutableStateOf("") }
                                     Beside(account, { account = "" }, pane = { opened ->
-                                        SupplierStatement(vm, opened.drop(1).ifBlank { null }, { account = "" }, ::activity, ::detail, ::navigate)
+                                        SupplierStatement(vm, opened.drop(1).ifBlank { null }, { account = "" }, ::activity, ::detail, ::navigate, pane = true)
                                     }) { two -> SuppliersScreen(vm) { id ->
                                         if (two) account = "@" + id.orEmpty() else navigate(if (id == null) "statement" else "statement?supplier=${Uri.encode(id)}")
                                     } }
