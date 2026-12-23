@@ -75,6 +75,8 @@ internal fun PaymentForm(form: PayContext) {
             val vendor = row.vendorId ?: plan?.vendorId?.takeUnless { clash }
             supplier(vendor, row.vendorName.ifBlank { form.vendorName(vendor) })
             form.change("amount", Money.input(row.outstandingPaise))
+            // Said after the changes, which clear the message: a link must not come off unnoticed.
+            if (clash) vm.showError("The planned payment was taken off: it is for another supplier.")
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId, row.vendorName)
             lower(row.outstandingPaise)
@@ -89,6 +91,7 @@ internal fun PaymentForm(form: PayContext) {
             if (clash) { form.change("expense", ""); form.change("expenseLabel", "") }
             supplier(row.vendorId ?: bill?.vendorId?.takeUnless { clash })
             form.change("amount", Money.input(row.outstandingPaise))
+            if (clash) vm.showError("The bill was taken off: it is for another supplier.")
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId)
             lower(row.outstandingPaise)
