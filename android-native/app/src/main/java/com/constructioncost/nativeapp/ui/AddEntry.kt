@@ -105,7 +105,7 @@ internal fun KeepOrDiscard(vm: LedgerViewModel, target: String?) {
                             Text(draft.get("description").ifBlank { webEntryChoices.firstOrNull { it.kind == draft.kind }?.title ?: "Saved bill" },
                                 style = MaterialTheme.typography.titleMedium, maxLines = 3)
                             supplier.takeIf { it.isNotBlank() }?.let {
-                                Text("From $it", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+                                Text(if (draft.kind in otherEntryKinds) "To $it" else "From $it", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             if (largeText() && amount != null) FittedAmount(amount, 24.sp)
                         }

@@ -101,4 +101,19 @@ class FlowFixesTest {
         val review = compose.onNodeWithText("Review").getUnclippedBoundsInRoot()
         assertTrue("$message covers $review", message.bottom <= review.top || message.top >= review.bottom)
     }
+
+    @Test fun theUnfinishedEntrySheetSaysWhichWayTheMoneyGoes() {
+        repository = LedgerRepository.inMemory(context)
+        runBlocking { repository.ensureDefaultProject() }
+        val draft = EntryDraft.fresh("default-project", "Payment").with("amount", "5000").with("supplierName", "Ravi")
+        lateinit var model: LedgerViewModel
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            model = LedgerViewModel(context, repository,
+                SavedStateHandle(mapOf("project" to "default-project", "draft" to draft.json())), preferences.preferences.store)
+            models.put("sheet", model)
+        }
+        compose.setContent { WebTheme { KeepOrDiscard(model, null) } }
+        await(hasText("To Ravi", substring = true))
+        compose.onNodeWithText("From Ravi", substring = true).assertDoesNotExist()
+    }
 }
