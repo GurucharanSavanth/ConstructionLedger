@@ -126,7 +126,7 @@ internal fun billProblem(draft: EntryDraft): BillProblem? {
     fun check(part: BillPart, run: () -> Unit): BillProblem? =
         try { run(); null } catch (error: Exception) { BillProblem(part, error.message ?: "Check the amount and date.") }
     return check(BillPart.DATE) { typedDate(draft.date) }
-        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Pick a saved supplier, or add a new one, before reviewing." } }
+        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK } }
         ?: check(BillPart.DESCRIPTION) { require(draft.get("description").isNotBlank()) { "Enter a description." } }
         ?: check(BillPart.AMOUNT) { LedgerViewModel.amount(draft) }
         ?: check(BillPart.OTHER) { LedgerViewModel.expense(draft) }?.let { problem ->
