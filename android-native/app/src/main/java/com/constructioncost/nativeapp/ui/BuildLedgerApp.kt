@@ -239,7 +239,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                             entry.arguments?.getString("amount")?.toLongOrNull().takeIf { carried })
                                     } }
                                 }
-                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions) { activity() } } }
+                                // Popped before leaving, or the tab keeps the saved form and + brings it back instead of the list.
+                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions) { nav.popBackStack("entry-form", true); activity() } } }
                                 composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }
                                 composable("explore") { Ledger(root = false) }

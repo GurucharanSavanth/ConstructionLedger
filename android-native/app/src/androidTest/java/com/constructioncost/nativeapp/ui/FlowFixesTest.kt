@@ -102,6 +102,21 @@ class FlowFixesTest {
         assertTrue("$message covers $review", message.bottom <= review.top || message.top >= review.bottom)
     }
 
+    @Test fun afterASaveTheAddButtonOpensTheListAgain() {
+        app()
+        boughtMaterials()
+        compose.onNodeWithText("How much was it?").performTextInput("18500")
+        scrollTo(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Cement bags")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(30_000) { runBlocking { repository.expenses("default-project", ExpenseFilter()).first().size == 1 } }
+        await(hasContentDescription("Add Entry"))
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        await(hasText("What happened?") or hasText("How much was it?"))
+        compose.onNodeWithText("What happened?").assertExists()
+    }
+
     @Test fun aWidgetButtonDoesNotKeepTheKindTappedEarlier() {
         val shortcut = mutableStateOf<String?>(null)
         app(shortcut)
