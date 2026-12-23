@@ -97,16 +97,11 @@ internal fun WebIcon(name: String, modifier: Modifier = Modifier, tint: Color = 
 /** Material Symbols Rounded (Apache-2.0); [filled] marks the selected navigation destination. */
 private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
     "home" -> if (filled) R.drawable.ic_home_fill else R.drawable.ic_home
-    "entry" -> if (filled) R.drawable.ic_add_box_fill else R.drawable.ic_add_box
     "activity" -> R.drawable.ic_receipt_long
     "vendors" -> R.drawable.ic_group
     "menu" -> R.drawable.ic_menu
     "documents" -> if (filled) R.drawable.ic_folder_fill else R.drawable.ic_folder
     "time" -> R.drawable.ic_history
-    "download" -> R.drawable.ic_download
-    "share" -> R.drawable.ic_share
-    "settings" -> R.drawable.ic_settings
-    "backup" -> R.drawable.ic_settings_backup_restore
     "back" -> R.drawable.ic_arrow_back
     "chevron" -> R.drawable.ic_chevron_right
     "close" -> R.drawable.ic_close
@@ -116,12 +111,7 @@ private fun webIconResource(name: String, filled: Boolean): Int = when (name) {
     "filter", "sort" -> R.drawable.ic_filter_list
     "calendar" -> R.drawable.ic_calendar_month
     "camera" -> R.drawable.ic_photo_camera
-    "money" -> R.drawable.ic_currency_rupee
-    "contract" -> R.drawable.ic_contract
-    "allocate" -> R.drawable.ic_swap_horiz
     "labour" -> R.drawable.ic_engineering
-    "purchase" -> R.drawable.ic_shopping_cart
-    "other" -> R.drawable.ic_more_horiz
     else -> R.drawable.ic_receipt_long
 }
 
