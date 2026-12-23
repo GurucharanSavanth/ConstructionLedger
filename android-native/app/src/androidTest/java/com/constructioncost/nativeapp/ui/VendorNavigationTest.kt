@@ -285,7 +285,7 @@ class VendorNavigationTest {
         }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Contracts"))
         part("plans", "Contracts").performClick()
-        compose.waitUntil(15_000) { compose.onAllNodesWithText("Add commitment and instalments").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Add contract and instalments").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Foundation agreement"))
         compose.onNodeWithText("Foundation agreement").performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Edit contract").fetchSemanticsNodes().isNotEmpty() }

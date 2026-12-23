@@ -440,7 +440,7 @@ class LedgerViewModel(
             mutable.value.draft.kind !in setOf("Payment", "Plan", "Contract", "Work log")
         requestDraftReplacement(resume) {
         if (resume) { then(); return@requestDraftReplacement }
-        command("Expense loaded for editing") {
+        command("Bill loaded for editing") {
             val expense = repository.expense(id) ?: error("Expense no longer exists.")
             val draft = draftForExpense(expense)
             mutable.value = mutable.value.copy(draft = draft)
@@ -477,7 +477,7 @@ class LedgerViewModel(
         requestDraftReplacement(mutable.value.draft.id == row.id && mutable.value.draft.kind == "Contract" &&
             mutable.value.draft.get("revision").isNotBlank()) {
         if (mutable.value.draft.id == row.id && mutable.value.draft.kind == "Contract" && mutable.value.draft.get("revision").isNotBlank()) { then(); return@requestDraftReplacement }
-        command("Commitment loaded for editing") {
+        command("Contract loaded for editing") {
             val plans = repository.instalments(row.projectId).first().filter { it.commitmentId == row.id && !it.cancelled }
             val selected = repository.plannedClassifications("COMMITMENT", row.id)
             val nodes = repository.classifications(row.projectId).first()
@@ -898,7 +898,7 @@ class LedgerViewModel(
                         classificationIds = planned, reminderDays = it.optInt("reminderDays", 3), note = it.optString("note"))
                 } }.also { require(Money.sum(it.map { row -> row.amountPaise }) == amount ||
                     editing && amount == draft.get("originalAmount").toLong() && Money.sum(it.map { row -> row.amountPaise }) < amount) {
-                    "Schedule amounts must equal the commitment."
+                    "Instalment amounts must equal the contract."
                 } }
             } else if (editing) {
                 emptyList()

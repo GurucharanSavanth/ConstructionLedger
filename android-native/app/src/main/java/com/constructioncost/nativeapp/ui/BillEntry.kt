@@ -100,7 +100,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     fun errorFor(part: BillPart) = problem?.takeIf { it.part == part }?.message
     val cost = money.costPaise
     val amountError = errorFor(BillPart.AMOUNT)
-        ?: "Expense cannot be below settled funds".takeIf { row != null && cost != null && cost < row.settledPaise }
+        ?: "Bill cannot be below settled funds".takeIf { row != null && cost != null && cost < row.settledPaise }
     val selected = draft.get("attachments").split(",").filter { it.isNotBlank() }.toSet()
 
     fun chooseMode(next: String) {

@@ -438,7 +438,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 }
             }
             item(key = "add") {
-                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Add commitment and instalments") }
+                OutlinedButton({ enter("Contract") }, Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 14.dp)) { Text("Add contract and instalments") }
             }
         } else {
             if (plans.isEmpty()) item(key = "empty") { EmptyPanel("Nothing planned", "A plan is not money until you pay it.") }
