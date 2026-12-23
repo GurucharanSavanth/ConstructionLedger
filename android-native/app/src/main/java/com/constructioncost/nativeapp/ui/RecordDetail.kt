@@ -36,12 +36,14 @@ import java.time.format.DateTimeFormatter
 
 // The record screens (bill, payment, plan, contract, work log). DetailScreen loads and acts; these only draw.
 
-private val longDay = DateTimeFormatter.ofPattern("d MMMM yyyy")
 private val tickDay = DateTimeFormatter.ofPattern("d MMM")
 private val tickDayAndYear = DateTimeFormatter.ofPattern("d MMM\nyyyy")
 private val changedAt = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
 
-private fun day(iso: String, format: DateTimeFormatter = longDay) =
+/** When a change was made, as the change histories say it. */
+internal fun changedAtWords(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(changedAt)
+
+private fun day(iso: String, format: DateTimeFormatter) =
     runCatching { LocalDate.parse(iso).format(format) }.getOrDefault(iso)
 
 /** The list key of a payment's cash card; the move form opens right after it. */
@@ -156,7 +158,7 @@ private fun Hero(paise: Long?, mark: RecordKind, title: String, subtitle: String
 }
 
 @Composable
-private fun CardHeading(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+internal fun CardHeading(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
 
 @Composable
 private fun EditButton(label: String, enabled: Boolean = true, click: () -> Unit) {
@@ -267,7 +269,7 @@ internal fun LazyListScope.billRecord(bill: ExpenseInput, summary: ExpenseRow?, 
     }
     item {
         WebCard {
-            Facts(listOf("Date" to day(bill.date)) +
+            Facts(listOf("Date" to longDateWords(bill.date)) +
                 listOfNotNull(bill.invoiceNumber.takeIf { it.isNotBlank() }?.let { "Bill number" to it }) +
                 billCategories(bill, nodes) +
                 listOfNotNull(bill.note.takeIf { it.isNotBlank() }?.let { "Note" to it }))
@@ -296,7 +298,7 @@ internal fun LazyListScope.paymentRecord(row: PaymentRow, trail: CashTrail, corr
         val kind = if (payment) "" else row.kind.lowercase().replaceFirstChar { it.uppercase() } + " · "
         Hero(row.amountPaise, if (payment) RecordKind.CASH else RecordKind.REFUND,
             row.vendorName.ifBlank { if (payment) "No supplier" else "Money back" },
-            kind + listOf(day(row.date), row.reference).filter { it.isNotBlank() }.joinToString(", "),
+            kind + listOf(longDateWords(row.date), row.reference).filter { it.isNotBlank() }.joinToString(", "),
             if (payment) WebColors.settled else Color.Unspecified, listOf(row.note))
     }
     row.originalPaymentId?.let { original -> item { OutlinedButton({ viewOriginal(original) }) { Text("View original payment") } } }
@@ -389,7 +391,7 @@ internal fun LazyListScope.contractRecord(row: CommitmentInfo, supplier: String,
     editContract: () -> Unit, openSchedule: (String) -> Unit, archive: () -> Unit, cancel: () -> Unit) {
     item {
         Hero(row.amountPaise, RecordKind.PLAN, row.title, if (supplier.isBlank()) "Agreed amount" else "Agreed with $supplier",
-            notes = listOf(day(row.date) + if (row.archived) " · Archived" else "", row.note,
+            notes = listOf(longDateWords(row.date) + if (row.archived) " · Archived" else "", row.note,
                 if (row.calculationJson.isBlank()) "" else runCatching {
                     val calculation = org.json.JSONObject(row.calculationJson)
                     "Agreed calculation: " + quantityWords(calculation.getString("quantity"), calculation.getString("quantityUnit"),
@@ -494,7 +496,7 @@ internal fun LazyListScope.planRecord(row: InstalmentRow, supplier: String, toda
     if (!row.cancelled) item { EditButton("Edit schedule", !saving, editSchedule) }
     item {
         WebCard {
-            Facts(listOf("Due date" to day(row.dueDate), "Status" to when (state) {
+            Facts(listOf("Due date" to longDateWords(row.dueDate), "Status" to when (state) {
                 PlanState.CANCELLED -> "Cancelled"
                 PlanState.PAID -> "Paid"
                 else -> dueLabel(row.dueDate, today)
@@ -507,7 +509,7 @@ internal fun LazyListScope.planRecord(row: InstalmentRow, supplier: String, toda
 }
 
 internal fun LazyListScope.noteRecord(row: ActivityNote, editNote: () -> Unit, delete: () -> Unit) {
-    item { Hero(null, RecordKind.WORK, row.title, "${day(row.date)} · work log") }
+    item { Hero(null, RecordKind.WORK, row.title, "${longDateWords(row.date)} · work log") }
     if (row.note.isNotBlank()) item { WebCard { Text(row.note) } }
     item {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -542,7 +544,7 @@ private fun Change(audit: AuditInfo, divider: Boolean) {
             Box(Modifier.size(10.dp).background(WebColors.ink, CircleShape))
             Column(Modifier.weight(1f)) {
                 Text(changeTitle(audit.action, audit.recordType), style = MaterialTheme.typography.titleMedium)
-                Text(Instant.ofEpochMilli(audit.createdAt).atZone(ZoneId.systemDefault()).format(changedAt),
+                Text(changedAtWords(audit.createdAt),
                     color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
             WebIcon("chevron", Modifier.size(18.dp).rotate(if (open) 90f else 0f), WebColors.muted)

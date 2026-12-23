@@ -46,7 +46,7 @@ import java.time.LocalDate
 internal fun Field(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
     numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true,
     error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null,
-    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start, trailing: (@Composable () -> Unit)? = null) {
+    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
@@ -63,14 +63,10 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
             Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 52.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
                 .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
-                // [trailing] is a sign inside the box, after the text. The input keeps its place when the sign comes and goes.
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // The input fills the box, so [align] has the whole width to work in.
-                    Box(Modifier.weight(1f), propagateMinConstraints = true) {
-                        if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
-                        input()
-                    }
-                    trailing?.invoke()
+                // The input fills the box, so [align] has the whole width to work in.
+                Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
+                    if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+                    input()
                 }
             }
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)

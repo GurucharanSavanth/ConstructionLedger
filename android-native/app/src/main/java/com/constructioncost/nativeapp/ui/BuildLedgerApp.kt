@@ -235,7 +235,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     val openedFor = rememberSaveable { state.projectId }
                                     ProjectContent { key(state.projectId) {
                                         val carried = openedFor == state.projectId
-                                        PaymentsScreen(vm, entry.arguments?.getString("supplier")?.ifBlank { null }.takeIf { carried },
+                                        ApplyAdvance(vm, entry.arguments?.getString("supplier")?.ifBlank { null }.takeIf { carried },
                                             entry.arguments?.getString("amount")?.toLongOrNull().takeIf { carried })
                                     } }
                                 }
@@ -345,14 +345,14 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
     }
 }
 
-internal data class EntryChoice(val kind: String,val icon: String,val title: String,val description: String)
+internal data class EntryChoice(val kind: String,val title: String,val description: String)
 internal val webEntryChoices = listOf(
-    EntryChoice("Purchase","purchase","Bought materials","Enter the total directly or calculate by quantity"),
-    EntryChoice("Payment","money","Paid someone","Pay a bill or a plan, or give an advance"),
-    EntryChoice("Labour","labour","Labour or work","Wages, contractor or service"),
-    EntryChoice("Other cost","other","Other expense","Transport, fees, hire, utilities"),
-    EntryChoice("Received bill","file","Received a bill","Record it now, pay later"),
-    EntryChoice("Plan","calendar","Plan a payment","One due date and a reminder"),
-    EntryChoice("Contract","contract","Contract and instalments","An agreement paid in parts"),
-    EntryChoice("Allocate advance","allocate","Use an advance on a bill","No new cash. You already paid it."),
-    EntryChoice("Work log","time","Work log","Notes and a timer, no money"))
+    EntryChoice("Purchase","Bought materials","Enter the total directly or calculate by quantity"),
+    EntryChoice("Payment","Paid someone","Pay a bill or a plan, or give an advance"),
+    EntryChoice("Labour","Labour or work","Wages, contractor or service"),
+    EntryChoice("Other cost","Other expense","Transport, fees, hire, utilities"),
+    EntryChoice("Received bill","Received a bill","Record it now, pay later"),
+    EntryChoice("Plan","Plan a payment","One due date and a reminder"),
+    EntryChoice("Contract","Contract and instalments","An agreement paid in parts"),
+    EntryChoice("Allocate advance","Use an advance on a bill","No new cash. You already paid it."),
+    EntryChoice("Work log","Work log","Notes and a timer, no money"))

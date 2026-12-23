@@ -86,7 +86,7 @@ internal fun moneySplit(recordedPaise: Long, outstandingPaise: Long, netCashPais
 internal fun largeText() = LocalDensity.current.fontScale > 1.3f
 
 /** Draws SVG path data, as written on the design boards, in the current drawing units. */
-private fun DrawScope.svg(data: String, color: Color, style: DrawStyle = Fill) =
+internal fun DrawScope.svg(data: String, color: Color, style: DrawStyle = Fill) =
     drawPath(PathParser().parsePathString(data).toPath(), color, style = style)
 
 private fun roundStroke(width: Float) = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -416,9 +416,7 @@ internal fun StackingSwitch(options: List<Pair<String, String>>, selected: Strin
                 shape = RoundedCornerShape(22.dp), color = if (on) WebColors.blue else Color.Transparent, contentColor = if (on) Color.White else WebColors.ink) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                    if (on) Canvas(Modifier.size(24.dp)) {
-                        scale(size.minDimension / 24f, pivot = Offset.Zero) { svg("M5 12.5l4.5 4.5L19 7.5", Color.White, roundStroke(2.8f)) }
-                    }
+                    if (on) SetupIcon("check", tint = Color.White, strokeWidth = 2.8f)
                 }
             }
         }
@@ -439,8 +437,6 @@ internal fun PickChip(text: String, selected: Boolean, modifier: Modifier = Modi
     }
 }
 
-private val longDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
-
 /** Today, Yesterday or a date from the picker. [value] stays the same yyyy-MM-dd text that [DateField] edits. */
 @Composable
 internal fun DateChips(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
@@ -452,7 +448,7 @@ internal fun DateChips(label: String, value: String, change: (String) -> Unit, m
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, Modifier.padding(end = 10.dp), style = MaterialTheme.typography.titleSmall)
-            Text(day?.format(longDate) ?: value, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+            Text(longDateWords(value), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // The picked date shows only itself, so TalkBack is told that a tap picks again.

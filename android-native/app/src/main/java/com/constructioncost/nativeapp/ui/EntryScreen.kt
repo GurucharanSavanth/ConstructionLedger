@@ -15,7 +15,7 @@ internal fun EntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> U
     val state by vm.state.collectAsStateWithLifecycle()
     val draft = state.draft
     if (draft.kind in payKinds) return PayEntryScreen(vm, actions, saved)
-    if (draft.kind == "Allocate advance") return PaymentsScreen(vm)
+    if (draft.kind == "Allocate advance") return ApplyAdvance(vm)
     val repo = vm.repository
     val project = draft.projectId.ifBlank { state.projectId }
     val projects = remember(repo) { repo.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")

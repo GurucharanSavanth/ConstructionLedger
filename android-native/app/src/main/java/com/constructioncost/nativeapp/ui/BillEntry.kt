@@ -170,7 +170,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
         return listOfNotNull(
             words.fact to (vendor ?: "Not set"),
-            "Date" to billDate(draft.date),
+            "Date" to longDateWords(draft.date),
             draft.get("invoiceNumber").takeIf { it.isNotBlank() }?.let { "Bill number" to it },
             (byKey["COST"]?.value ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
             byKey["WORK"]?.value?.let { "Stage" to it },
@@ -507,7 +507,7 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
             SmallHeading("In Files, not on this bill yet")
             others.take(3).forEach { file ->
                 val added = Instant.ofEpochMilli(file.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
-                FileRow(file, if (added == LocalDate.now()) "Added today" else "Added ${billDate(added.toString())}") {
+                FileRow(file, if (added == LocalDate.now()) "Added today" else "Added ${longDateWords(added.toString())}") {
                     Button({ attach(selected + file.id) }) { Text("Attach") }
                 }
             }

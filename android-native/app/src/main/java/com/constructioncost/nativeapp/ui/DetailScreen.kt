@@ -2,7 +2,6 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,7 +44,6 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     val today = rememberLedgerDate().today
     val context = LocalContext.current
     val store = remember { AttachmentStore(context, vm.repository) }
-    val recordTypes = setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "INSTALMENT", "COMMITMENT", "NOTE")
     val auditTable = when (type) {
         "EXPENSE" -> "expenses"
         "PAYMENT", "REVERSAL", "REFUND" -> "payments"
@@ -219,18 +217,8 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             }
             "NOTE" -> note?.let { row -> noteRecord(row, { vm.editNote(row, edit) }) { action = "delete note" } }
         }
-        if (type !in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND", "INSTALMENT", "COMMITMENT", "NOTE")) item {
-            Text("This record type has no detail view: $type")
-        }
         state.actionError?.let { message -> item { Text(message, color = MaterialTheme.colorScheme.error) } }
-        if (type !in recordTypes) {
-            item { Title("Change history") }
-            items(audits, key = { it.id }) { row ->
-                Section("${changeTitle(row.action, row.recordType)} · ${java.time.Instant.ofEpochMilli(row.createdAt).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm"))}") {
-                    AuditChanges(row)
-                }
-            }
-        } else recordHistory(audits)
+        recordHistory(audits)
         // What takes a record back sits after its history, away from the everyday actions.
         if (type == "EXPENSE" && expense?.revision != null && paymentExpense?.voided == false)
             item { RecordDangerButton("Delete bill") { action = "delete bill" } }

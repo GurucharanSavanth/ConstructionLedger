@@ -126,7 +126,7 @@ internal fun billProblem(draft: EntryDraft): BillProblem? {
     fun check(part: BillPart, run: () -> Unit): BillProblem? =
         try { run(); null } catch (error: Exception) { BillProblem(part, error.message ?: "Check the amount and date.") }
     return check(BillPart.DATE) { typedDate(draft.date) }
-        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { "Pick a saved supplier, or add a new one, before reviewing." } }
+        ?: check(BillPart.SUPPLIER) { require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK } }
         ?: check(BillPart.DESCRIPTION) { require(draft.get("description").isNotBlank()) { "Enter a description." } }
         ?: check(BillPart.AMOUNT) { LedgerViewModel.amount(draft) }
         ?: check(BillPart.OTHER) { LedgerViewModel.expense(draft) }?.let { problem ->
@@ -135,10 +135,8 @@ internal fun billProblem(draft: EntryDraft): BillProblem? {
         }
 }
 
-private val longBillDate = DateTimeFormatter.ofPattern("d MMMM yyyy")
 private val dayMonth = DateTimeFormatter.ofPattern("d MMMM")
 
-internal fun billDate(iso: String): String = runCatching { LocalDate.parse(iso).format(longBillDate) }.getOrDefault(iso)
 internal fun billDay(iso: String): String = runCatching { LocalDate.parse(iso).format(dayMonth) }.getOrDefault(iso)
 
 /** How the cash of a new bill is described, e.g. "Paid by UPI, 15 December". */

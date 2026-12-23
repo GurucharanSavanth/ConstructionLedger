@@ -83,7 +83,7 @@ class BillFiguresTest {
     }
 
     @Test fun datesAndPaymentNotesReadAsWords() {
-        assertEquals("15 December 2026", billDate("2026-12-15"))
+        assertEquals("15 December 2026", longDateWords("2026-12-15"))
         assertEquals("Paid by UPI, 15 December", paidNote("UPI", "", "2026-12-15"))
         assertEquals("Paid in cash, receipt 9", paidNote("Cash", " receipt 9 ", "2026-12-15"))
     }

@@ -18,7 +18,7 @@ import com.constructioncost.nativeapp.domain.*
  * only that supplier's advances ([supplier] null is no supplier named) are offered, with the amount that button showed.
  */
 @Composable
-internal fun PaymentsScreen(vm: LedgerViewModel, supplier: String? = null, amountPaise: Long? = null) {
+internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountPaise: Long? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
