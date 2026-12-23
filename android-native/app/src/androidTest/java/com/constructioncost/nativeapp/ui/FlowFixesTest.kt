@@ -137,6 +137,33 @@ class FlowFixesTest {
         compose.onNodeWithContentDescription("Add Entry").performClick()
         await(hasText("What happened?") or hasText("How much was it?"))
         compose.onNodeWithText("What happened?").assertExists()
+
+        // The same for a form opened from the Ledger, which is put away with that tab.
+        val ledgerTab = hasText("Ledger") and hasClickAction() and hasAnyAncestor(hasTestTag("nav"))
+        compose.onNode(ledgerTab).performClick()
+        await(hasText("Cement bags", substring = true))
+        compose.onNodeWithText("Cement bags", substring = true).performClick()
+        await(hasText("Edit bill") or hasScrollToNodeAction())
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Edit bill"))
+        compose.onNodeWithText("Edit bill").performClick()
+        await(hasText("How much was it?") and hasSetTextAction())
+        compose.runOnIdle { shortcut.value = "add" }
+        await(hasText("What happened?"))
+        scrollTo(hasText("Bought materials"))
+        compose.onNodeWithText("Bought materials").performClick()
+        await(hasText("Discard it and", substring = true))
+        compose.onNodeWithText("Discard it and", substring = true).performClick()
+        await(hasText("How much was it?") and hasSetTextAction())
+        compose.onNodeWithText("How much was it?").performTextInput("250")
+        scrollTo(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Sand")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(30_000) { runBlocking { repository.expenses("default-project", ExpenseFilter()).first().size == 2 } }
+        await(ledgerTab)
+        compose.onNode(ledgerTab).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("How much was it?").assertDoesNotExist()
     }
 
     @Test fun aWidgetButtonDoesNotKeepTheKindTappedEarlier() {

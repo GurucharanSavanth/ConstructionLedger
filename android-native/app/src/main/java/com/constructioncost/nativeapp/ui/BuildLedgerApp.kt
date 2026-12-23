@@ -241,8 +241,9 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     } }
                                 }
                                 // Popped before leaving, or the tab keeps the saved form and + brings it back instead of the list.
-                                // An older form put away with the Add tab (left by another tab or a widget button) goes too.
-                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions) { nav.popBackStack("entry-form", true); nav.clearBackStack("entry"); activity() } } }
+                                // An older form put away with any tab (left by the rail or a widget button) goes too.
+                                // Not "home": it restores nothing, and clearing it would pop home itself.
+                                composable("entry-form") { ProjectContent { EntryScreen(vm,actions) { nav.popBackStack("entry-form", true); webDestinations.drop(1).forEach { nav.clearBackStack(it.first) }; activity() } } }
                                 composable("activity") { Ledger(root = true) }
                                 composable("documents") { ProjectContent { key(state.projectId) { DocumentsScreen(vm,actions,::detail) { navigate("backup") } } } }
                                 composable("explore") { Ledger(root = false) }
