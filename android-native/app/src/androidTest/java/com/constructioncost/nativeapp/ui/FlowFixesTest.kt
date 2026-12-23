@@ -117,6 +117,28 @@ class FlowFixesTest {
         compose.onNodeWithText("What happened?").assertExists()
     }
 
+    /** The widget's + button puts the open form away with the Add tab; saving the next one has to drop that too. */
+    @Test fun aFormPutAwayEarlierDoesNotComeBackAfterASave() {
+        val shortcut = mutableStateOf<String?>(null)
+        app(shortcut)
+        boughtMaterials()
+        compose.runOnIdle { shortcut.value = "add" }
+        await(hasText("What happened?"))
+        scrollTo(hasText("Bought materials"))
+        compose.onNodeWithText("Bought materials").performClick()
+        await(hasText("How much was it?") and hasSetTextAction())
+        compose.onNodeWithText("How much was it?").performTextInput("18500")
+        scrollTo(hasText("What did you buy?"))
+        compose.onNodeWithText("What did you buy?").performTextInput("Cement bags")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(30_000) { runBlocking { repository.expenses("default-project", ExpenseFilter()).first().size == 1 } }
+        await(hasContentDescription("Add Entry"))
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        await(hasText("What happened?") or hasText("How much was it?"))
+        compose.onNodeWithText("What happened?").assertExists()
+    }
+
     @Test fun aWidgetButtonDoesNotKeepTheKindTappedEarlier() {
         val shortcut = mutableStateOf<String?>(null)
         app(shortcut)
