@@ -78,7 +78,12 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
             listOf("From" to selected.vendorName.ifBlank { "No supplier named" }, "Paid on" to shortDate(selected.date)))
     }
     val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live) } }
-    WithSlip(slip, problem) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
+    val applyBar: @Composable (List<SaveFigure>, Boolean) -> Unit = { shown, onInk ->
+        ReviewBar(shown,
+            if (state.saving) "Saving…" else value?.let { "Apply ${Money.format(it)} to this bill" } ?: "Apply to this bill",
+            !state.saving && loaded != null, ::apply, state.actionError, button = Modifier.testTag("apply"), onInk = onInk)
+    }
+    WithSlip(slip, problem, foot = { applyBar(emptyList(), true) }) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         val figuresInList = large || maxHeight < 520.dp
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).padding(horizontal = 12.dp).testTag("apply-advance"), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -132,9 +137,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
                 }
                 if (!two && figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
             }
-            ReviewBar(if (two || figuresInList) emptyList() else figures,
-                if (state.saving) "Saving…" else value?.let { "Apply ${Money.format(it)} to this bill" } ?: "Apply to this bill",
-                !state.saving && loaded != null, ::apply, state.actionError, button = Modifier.testTag("apply"))
+            if (!two) applyBar(if (figuresInList) emptyList() else figures, false)
         }
     } }
 

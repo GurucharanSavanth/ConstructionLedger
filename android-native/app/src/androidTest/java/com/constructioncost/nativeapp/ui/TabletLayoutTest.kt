@@ -16,6 +16,7 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -130,6 +131,16 @@ class TabletLayoutTest {
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close").performClick()
         gone(hasContentDescription("Edit supplier"))
+    }
+
+    @Test fun reviewSitsAtTheFootOfTheSlipColumn() {
+        start(wide = true)
+        compose.onNodeWithContentDescription("Add Entry").performClick()
+        open(hasText("Bought materials"))
+        await(hasTestTag("live-slip"))
+        val slip = compose.onNodeWithTag("live-slip").getUnclippedBoundsInRoot()
+        val review = compose.onNode(hasText("Review") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue("$review is not under $slip", review.left >= slip.left && review.top >= slip.bottom)
     }
 
     @Test fun aNarrowScreenStillOpensARecordOverTheLedger() {

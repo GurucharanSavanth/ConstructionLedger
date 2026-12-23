@@ -85,7 +85,8 @@ internal fun Beside(open: String, close: () -> Unit, pane: @Composable (String) 
  * [form] is told whether the slip is showing, so it need not repeat the figures. It keeps its place in the tree either way.
  */
 @Composable
-internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, empty: String? = null, form: @Composable (two: Boolean) -> Unit) {
+internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, empty: String? = null, foot: @Composable () -> Unit,
+    form: @Composable (two: Boolean) -> Unit) {
     val density = LocalDensity.current
     val height = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -93,14 +94,17 @@ internal fun WithSlip(slip: (@Composable ColumnScope.() -> Unit)?, empty: String
         val side = (maxWidth * .38f).coerceIn(360.dp, 480.dp)
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) { form(two) }
-            if (two) Column(Modifier.width(side).fillMaxHeight().background(WebColors.ink).verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 24.dp)) {
-                TornSlip(Modifier.testTag("live-slip")) {
-                    if (slip != null) slip() else {
-                        Text("This will post", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        Text(empty ?: "It fills in as you type.", Modifier.padding(top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+            if (two) Column(Modifier.width(side).fillMaxHeight().background(WebColors.ink)) {
+                // Only the slip scrolls, so the button under it stays on screen at large text and above the keyboard.
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp)) {
+                    TornSlip(Modifier.testTag("live-slip")) {
+                        if (slip != null) slip() else {
+                            Text("This will post", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                            Text(empty ?: "It fills in as you type.", Modifier.padding(top = 8.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                 }
+                foot()
             }
         }
     }

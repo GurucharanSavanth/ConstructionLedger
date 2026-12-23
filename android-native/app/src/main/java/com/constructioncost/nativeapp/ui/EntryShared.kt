@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -81,17 +82,24 @@ internal fun HowPaid(draft: EntryDraft, change: (String, String) -> Unit) {
 /** The foot of a form: what will be saved above the one button that goes on. [split] is settled out of the total. */
 @Composable
 internal fun ReviewBar(figures: List<SaveFigure>, label: String, enabled: Boolean, click: () -> Unit, error: String? = null,
-    button: Modifier = Modifier, split: Pair<Long, Long>? = null, notice: String? = null) {
-    SaveBar {
+    button: Modifier = Modifier, split: Pair<Long, Long>? = null, notice: String? = null, onInk: Boolean = false) {
+    val content: @Composable ColumnScope.() -> Unit = {
         // Something the app did on its own: said plainly, as nothing failed.
-        notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleSmall) }
-        error?.let { ErrorText(it) }
+        notice?.let { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = if (onInk) Color.White else Color.Unspecified,
+            style = MaterialTheme.typography.titleSmall) }
+        // The red of an error needs a pale ground.
+        error?.let { if (onInk) Surface(color = Color.White, shape = RoundedCornerShape(12.dp)) { ErrorText(it, Modifier.padding(10.dp)) } else ErrorText(it) }
         split?.let { SplitBar(it.first, it.second, height = 8.dp) }
         if (figures.isNotEmpty()) SaveColumns(figures)
-        Button(click, button.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled) {
+        Button(click, button.fillMaxWidth().heightIn(min = 56.dp), enabled = enabled, colors = if (!onInk) ButtonDefaults.buttonColors()
+            else ButtonDefaults.buttonColors(WebColors.mint, WebColors.ink, WebColors.mint.copy(alpha = .4f), Color.White)) {
             Text(label, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         }
     }
+    // [onInk] is the foot of a wide screen's dark slip column, which needs no bar of its own.
+    if (onInk) Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp), content = content)
+    else SaveBar(content = content)
 }
 
 @Composable

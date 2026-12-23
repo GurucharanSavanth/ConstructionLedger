@@ -187,7 +187,13 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         { BillSlipBody("This will post", draft, money, row, emptyList(), slipFacts(), paths) }
     }
 
-    WithSlip(live) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
+    // The one Review action: under the form, or at the foot of the slip column on a wide screen.
+    val reviewBar: @Composable (List<SaveFigure>, Pair<Long, Long>?, Boolean) -> Unit = { shown, split, onInk ->
+        ReviewBar(shown,
+            if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
+            !state.saving && !staleProject && !reviewing, ::startReview, problem?.short, split = split, onInk = onInk)
+    }
+    WithSlip(live, foot = { reviewBar(emptyList(), null, true) }) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         // Very large text, or little room above the keyboard: the figures scroll with the form and only the button stays.
         val compact = largeText() || maxHeight < 420.dp
         Column(Modifier.fillMaxSize()) {
@@ -321,10 +327,8 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     QuietDanger(if (editing) "Discard changes" else "Discard entry", enabled = !state.saving) { discard = true }
                 }
             }
-            ReviewBar(if (two || compact) emptyList() else figures,
-                if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
-                !state.saving && !staleProject && !reviewing, ::startReview, problem?.short,
-                split = if (two || compact || cost == null) null else (money.paidPaise ?: 0L) to cost)
+            if (!two) reviewBar(if (compact) emptyList() else figures,
+                if (compact || cost == null) null else (money.paidPaise ?: 0L) to cost, false)
         }
     } }
 

@@ -93,7 +93,11 @@ internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnab
     val draft = form.draft
     val saving = form.state.saving
     val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live, "This will post") } }
-    WithSlip(slip, unready) { two ->
+    val reviewBar: @Composable (List<SaveFigure>, Boolean) -> Unit = { shown, onInk ->
+        ReviewBar(shown, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
+            reviewEnabled && !saving && !form.stale, review, form.state.actionError, notice = notice, onInk = onInk)
+    }
+    WithSlip(slip, unready, foot = { reviewBar(emptyList(), true) }) { two ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val figuresInList = large || maxHeight < 520.dp
             Column(Modifier.fillMaxSize()) {
@@ -105,8 +109,7 @@ internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnab
                     if (!two && figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
                     item(key = "discard") { QuietDanger(if (form.editing) "Discard changes" else "Discard entry", enabled = !saving) { discard = true } }
                 }
-                ReviewBar(if (two || figuresInList) emptyList() else figures, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
-                    reviewEnabled && !saving && !form.stale, review, form.state.actionError, notice = notice)
+                if (!two) reviewBar(if (figuresInList) emptyList() else figures, false)
             }
         }
     }
