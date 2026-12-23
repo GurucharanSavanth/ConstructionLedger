@@ -211,7 +211,7 @@ private fun ReminderDates(start: String?, due: String) {
         layout(width, maxOf(today.height, lastY + last.height, if (first == null) 0 else firstY + first.height)) {
             today.place(0, 0)
             last.place(lastX, lastY)
-            first?.place(if (fits) beside!! else under(first, REMIND_DOT), firstY)
+            first?.place(if (fits) beside else under(first, REMIND_DOT), firstY)
         }
     }
 }
