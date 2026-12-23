@@ -37,20 +37,27 @@ class LargeTextTabsTest {
             name = description.methodName
             val scale = if (name.endsWith("Twice")) 2f else 1f
             val old = shell("settings get system font_scale").trim()
+            val app = InstrumentationRegistry.getInstrumentation().targetContext
+            fun now() = app.resources.configuration.let { listOf(it.fontScale, it.screenWidthDp, it.screenHeightDp, it.densityDpi) }
+            fun reach(what: String, done: () -> Boolean) {
+                val until = SystemClock.elapsedRealtime() + 20_000
+                while (!done()) {
+                    check(SystemClock.elapsedRealtime() < until) { what }
+                    Thread.sleep(100)
+                }
+            }
+            val before = now()
             try {
                 if (name.startsWith("tablet")) { shell("wm size 2560x1600"); shell("wm density 320") }
                 shell("settings put system font_scale $scale")
-                val app = InstrumentationRegistry.getInstrumentation().targetContext
-                val until = SystemClock.elapsedRealtime() + 20_000
-                while (app.resources.configuration.fontScale != scale) {
-                    check(SystemClock.elapsedRealtime() < until) { "The system text size did not change to $scale" }
-                    Thread.sleep(100)
-                }
+                reach("The system text size did not change to $scale") { app.resources.configuration.fontScale == scale }
                 Thread.sleep(1500)
                 base.evaluate()
             } finally {
                 if (old == "null") shell("settings delete system font_scale") else shell("settings put system font_scale $old")
                 if (name.startsWith("tablet")) { shell("wm size reset"); shell("wm density reset") }
+                // The next test must not start on this one's text or screen size.
+                reach("The old text and screen size did not come back") { now() == before }
             }
         }
     } }
