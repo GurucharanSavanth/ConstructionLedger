@@ -26,6 +26,16 @@ class InvoiceLineChargesTest {
         assertEquals(111_200L, LedgerViewModel.amount(draft))
     }
 
+    /** "Part" of the whole bill can be more than line 1, or not typed yet; neither is a reason to refuse line 2. */
+    @Test fun aPartPaymentDoesNotStopTheFirstLine() {
+        listOf("700", "").forEach { paid ->
+            val draft = EntryDraft.fresh("project", "Purchase").with("description", "Cement").with("amount", "500")
+                .with("paidStatus", "Partial").with("paid", paid)
+            val changes = LedgerViewModel.keepInvoiceLine(draft, ExpenseLineInput("second", "Sand", 70_000L), null)
+            assertEquals("1200", changes["amount"])
+        }
+    }
+
     /** Tax typed before quantity and rate is in no line when nothing is carried over, so it must not be wiped. */
     @Test fun chargesTypedOnABillThatIsNotCarriedAreKept() {
         val draft = EntryDraft.fresh("project", "Purchase").with("description", "Invoice").with("mode", "CALCULATED")

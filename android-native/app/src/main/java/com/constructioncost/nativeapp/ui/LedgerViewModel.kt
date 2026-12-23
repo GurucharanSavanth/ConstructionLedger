@@ -611,7 +611,8 @@ class LedgerViewModel(
             if (carried && draft.get("mode") == "CALCULATED") require(draft.get("quantity").isNotBlank() && draft.get("rate").isNotBlank()) {
                 "The bill's ${if (draft.get("quantity").isBlank()) "quantity" else "rate"} is missing. Fill it in, or clear both."
             }
-            val firstLine = if (carried) expense(draft).lines.map {
+            // Line 1 alone is not the bill's total, so "paid already" is not checked against it; Review still does.
+            val firstLine = if (carried) expense(draft, checkPaid = false).lines.map {
                 // Discount, tax and the like are in this amount but not in quantity x rate: reopening must not work it out again.
                 val charged = draft.get("mode") == "CALCULATED" && draft.get("originalLines").isBlank() &&
                     calculation(draft).let { sum -> sum.totalPaise != sum.basePaise }
@@ -745,7 +746,7 @@ class LedgerViewModel(
             draft.get("quantityUnit", "unit"), draft.get("rateUnit", "unit")
         )
 
-        fun expense(draft: EntryDraft): ExpenseInput {
+        fun expense(draft: EntryDraft, checkPaid: Boolean = true): ExpenseInput {
             val total = amount(draft)
             val originalLines = draft.get("originalLines")
             val extraLines = draft.get("invoiceLines")
@@ -806,7 +807,7 @@ class LedgerViewModel(
                 now + saved.filter { (dimension, parts) -> parts.size > 1 && draft.get("changed$dimension") != "true" && now.none { it.dimension == dimension } }
                     .values.flatten()
             }).filter { it.amountPaise > 0 }
-            val paid = paidAmount(draft, total)
+            val paid = if (checkPaid) paidAmount(draft, total) else 0L
             return ExpenseInput(id = draft.id, idempotencyKey = draft.get("key"), projectId = draft.projectId,
                 description = draft.get("description").trim(), amountPaise = total, date = draft.date,
                 vendorId = draft.get("vendor").ifBlank { null }, note = draft.get("note"), mode = if (invoiceDetails != null) "CALCULATED" else draft.get("mode", "DIRECT_AMOUNT"),
