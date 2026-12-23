@@ -192,6 +192,12 @@ class MoneyPathsTest {
         compose.waitUntil(10_000) { saved == 1 }
     }
 
+    @Test fun aPastedGroupedAmountIsKeptWithoutItsCommas() {
+        val vm = paymentForm()
+        reach(hasText("How much did you pay?")).performTextReplacement("1,50,000")
+        compose.waitUntil(10_000) { vm.state.value.draft.get("amount") == "150000" }
+    }
+
     @Test fun payingAPlanFromThePickersPostsTheChosenPlanAndBill() {
         val vm = paymentForm()
         reach(hasText("A plan")).performClick()

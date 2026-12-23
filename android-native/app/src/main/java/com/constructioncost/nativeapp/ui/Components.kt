@@ -49,7 +49,8 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
     transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    BasicTextField(value, change, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
+    val keep: (String) -> Unit = if (transformation === groupRupees) { next -> change(keptAmount(value, next)) } else change
+    BasicTextField(value, keep, modifier.fillMaxWidth().then(if(showLabel) Modifier else Modifier.semantics { contentDescription = label })
         .then(if (error == null) Modifier else Modifier.semantics { error(error) }), enabled = enabled,
         singleLine = !multiline, minLines = if (multiline) 3 else 1,
         interactionSource = interaction, textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink, textAlign = align),

@@ -152,7 +152,7 @@ internal fun PayAmountField(label: String, value: String, hint: String?, warn: B
             }
         }
         if (change == null) Box(Modifier.semantics(mergeDescendants = true) {}) { words { Text(groupedAmount(value), style = base.copy(fontSize = size)) } }
-        else BasicTextField(value, change, Modifier.fillMaxWidth().then(if (!warn || hint == null) Modifier else Modifier.semantics { error(hint) }), enabled = enabled, singleLine = true, textStyle = base.copy(fontSize = size),
+        else BasicTextField(value, { change(keptAmount(value, it)) }, Modifier.fillMaxWidth().then(if (!warn || hint == null) Modifier else Modifier.semantics { error(hint) }), enabled = enabled, singleLine = true, textStyle = base.copy(fontSize = size),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next), visualTransformation = groupRupees,
             cursorBrush = SolidColor(WebColors.blue), decorationBox = { input -> words(input) })
     }

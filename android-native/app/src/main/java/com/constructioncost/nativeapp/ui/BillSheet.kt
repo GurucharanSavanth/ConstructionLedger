@@ -98,7 +98,8 @@ internal fun BillInput(value: String, change: (String) -> Unit, modifier: Modifi
     transformation: VisualTransformation = VisualTransformation.None) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    BasicTextField(value, change, modifier.then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
+    val keep: (String) -> Unit = if (transformation === groupRupees) { next -> change(keptAmount(value, next)) } else change
+    BasicTextField(value, keep, modifier.then(if (description == null) Modifier else Modifier.semantics { contentDescription = description })
         .then(if (error == null) Modifier else Modifier.semantics { error(error) }), enabled = enabled, singleLine = true,
         interactionSource = interaction,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink, textAlign = if (alignEnd) TextAlign.End else TextAlign.Start),

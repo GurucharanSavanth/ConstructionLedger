@@ -166,6 +166,13 @@ class PaySlipsTest {
         assertFalse(planIsLate("+10000-01-01", today))
     }
 
+    @Test fun aPastedGroupedAmountLosesItsCommasAndATypedOneStays() {
+        assertEquals("150000", keptAmount("", "1,50,000"))
+        assertEquals("1500000.50", keptAmount("75", "1,500,000.50"))
+        assertEquals("1,000", keptAmount("1,00", "1,000"))
+        for (left in listOf("1,50,00", "1,2", "about 1,000")) assertEquals(left, keptAmount("", left))
+    }
+
     @Test fun anAmountIsGroupedOnScreenAndTheCursorStillCountsTypedDigits() {
         assertEquals("75,000", groupedAmount("75000"))
         assertEquals("12,34,567.50", groupedAmount("1234567.50"))

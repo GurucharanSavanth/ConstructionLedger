@@ -42,6 +42,13 @@ internal fun groupedAmount(text: String): String {
     return head + "," + whole.takeLast(3) + text.substring(whole.length)
 }
 
+/**
+ * What a grouped amount field keeps. A pasted "1,50,000" loses its commas, or editing it would leave them in the wrong places and
+ * it would be refused. One typed character, and anything that is not a well grouped number, is kept as it is.
+ */
+internal fun keptAmount(before: String, after: String): String =
+    if (after.length != before.length + 1 && ',' in after && runCatching { Money.decimal(after) }.isSuccess) after.replace(",", "") else after
+
 /** Draws an amount field with [groupedAmount]; what is typed and saved stays as it is. */
 internal val groupRupees = VisualTransformation { typed ->
     val shown = groupedAmount(typed.text)
