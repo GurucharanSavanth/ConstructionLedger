@@ -135,6 +135,14 @@ class BillEntryS5aTest {
         assertEquals(1_680_000L, runBlocking { ledger.summary("s5a").first().paidPaise })
     }
 
+    @Test fun aBillNumberThatIsNotAcceptedIsRefusedWithoutRecovery() {
+        val model = form("amount" to "125", "description" to "Sand", "invoiceNumber" to "7".repeat(201))
+        compose.onNodeWithText("Review").performClick()
+        compose.waitUntil(10_000) { model.state.value.actionError != null || model.state.value.recoveryRequired }
+        assertEquals(false, model.state.value.recoveryRequired)
+        assertEquals("Invalid invoice number", model.state.value.actionError)
+    }
+
     @Test fun aMissingDescriptionIsSaidBesideItsFieldAndNothingOpens() {
         val model = form("amount" to "125")
         compose.onNodeWithText("Review").performClick()

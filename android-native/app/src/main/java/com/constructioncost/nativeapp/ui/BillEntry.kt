@@ -128,7 +128,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     if (vm.state.value.draft != draft) vm.showError("Entry changed while checking. Review it again.")
                     else { duplicates = matches; review = true }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { vm.storageFailure(failure) }
+                catch (failure: Exception) { if (isStorageFailure(failure)) vm.storageFailure(failure) else vm.showError(userMessage(failure)) }
                 finally { reviewing = false }
             }
         } else review = true
