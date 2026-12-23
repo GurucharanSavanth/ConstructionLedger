@@ -232,7 +232,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     val openedFor = rememberSaveable { state.projectId }
                                     ProjectContent { key(state.projectId) {
                                         val carried = openedFor == state.projectId
-                                        PaymentsScreen(vm, entry.arguments?.getString("supplier")?.ifBlank { null }.takeIf { carried },
+                                        ApplyAdvance(vm, entry.arguments?.getString("supplier")?.ifBlank { null }.takeIf { carried },
                                             entry.arguments?.getString("amount")?.toLongOrNull().takeIf { carried })
                                     } }
                                 }

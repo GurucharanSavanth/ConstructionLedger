@@ -291,7 +291,7 @@ class ReleaseScreenTest {
             }
             repository.savePayment(PaymentInput(id = "advance", projectId = "default-project", amountPaise = 10_000, date = "2026-01-02"))
         }
-        compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
+        compose.setContent { MaterialTheme { ApplyAdvance(vm) } }
         compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("advance-source") and hasText("available")).fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Old unpaid bill").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Old unpaid bill").performClick()
@@ -312,7 +312,7 @@ class ReleaseScreenTest {
                     description = "Unpaid bill %03d".format(index), amountPaise = 100, date = "2026-01-01"))
             }
         }
-        compose.setContent { MaterialTheme { PaymentsScreen(vm) } }
+        compose.setContent { MaterialTheme { ApplyAdvance(vm) } }
         // A row, never the search field that holds the same words.
         fun row(name: String) = hasText(name) and !hasSetTextAction() and hasAnyAncestor(isDialog())
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Find an unpaid bill").fetchSemanticsNodes().isNotEmpty() }
