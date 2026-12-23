@@ -209,7 +209,7 @@ internal fun CategoryRow(text: String, selected: Boolean, opens: Boolean, enter:
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
                 // The row already announces "selected" and its action; keep TalkBack from reading the symbols.
-                if (selected) Text("✓", Modifier.clearAndSetSemantics {}, color = WebColors.settled, fontWeight = FontWeight.Bold)
+                if (selected) SetupIcon("check", size = 18.dp, tint = WebColors.settled, strokeWidth = 2.6f)
             }
             if (opens) Text("›", Modifier.clearAndSetSemantics {}, color = WebColors.ink, style = MaterialTheme.typography.titleLarge)
             if (enter != null) TextButton(enter, Modifier.size(48.dp).semantics { contentDescription = "Open $text" }) {

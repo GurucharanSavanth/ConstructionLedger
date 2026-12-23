@@ -409,7 +409,7 @@ internal fun SupplierBox(vm: LedgerViewModel, draft: EntryDraft, vendors: List<V
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // At very large text the mark moves under the box, or it cuts the name.
         val saved = chosen != null && name.isNotBlank()
-        val mark: @Composable () -> Unit = { Text("✓ Saved", color = WebColors.settled, style = MaterialTheme.typography.titleSmall) }
+        val mark: @Composable () -> Unit = { PayMarked("Saved") }
         BillInput(name, { value ->
             change("supplierName", value)
             change("vendor", vendors.firstOrNull { it.name.equals(value.trim(), true) }?.id.orEmpty())
@@ -553,10 +553,10 @@ private fun SwitchAmount(draft: EntryDraft, next: String, confirm: () -> Unit, k
             if (amount != null) FittedAmount(amount, 42.sp)
             Text(if (toFinal) "This stays as the cost. You can then type over it." else "The cost will come from quantity and rate instead of the amount you typed.",
                 color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
-            if (toFinal && reference.isNotEmpty()) SwitchNote("✓ Kept for reference", "$reference. It no longer changes the cost.")
-            if (toFinal && dropped.isNotEmpty()) SwitchNote("✕ Not saved with the bill",
+            if (toFinal && reference.isNotEmpty()) SwitchNote(true, "Kept for reference", "$reference. It no longer changes the cost.")
+            if (toFinal && dropped.isNotEmpty()) SwitchNote(false, "Not saved with the bill",
                 "${dropped.replaceFirstChar { it.uppercase() }}. They come back if you switch back before saving.")
-            if (!toFinal) SwitchNote("✓ Nothing is lost", "The amount you typed stays in this entry.")
+            if (!toFinal) SwitchNote(true, "Nothing is lost", "The amount you typed stays in this entry.")
         }
         Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(confirm, Modifier.fillMaxWidth()) { Text(if (toFinal) "Use a final amount" else "Use quantity and rate") }
@@ -566,10 +566,16 @@ private fun SwitchAmount(draft: EntryDraft, next: String, confirm: () -> Unit, k
 }
 
 @Composable
-private fun SwitchNote(title: String, note: String) {
-    Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+private fun SwitchNote(kept: Boolean, title: String, note: String) {
+    Column(Modifier.semantics(mergeDescendants = true) {}) {
         HorizontalDivider(Modifier.padding(bottom = 10.dp), color = WebColors.line)
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (kept) SetupIcon("check", size = 22.dp, tint = WebColors.settled, strokeWidth = 2.6f)
+            else WebIcon("close", Modifier.size(22.dp), WebColors.alertText)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
     }
 }
