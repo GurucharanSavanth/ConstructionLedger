@@ -74,23 +74,14 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
 }
 
 @Composable
-internal fun DateField(label: String, value: String, change: (String) -> Unit, compact: Boolean = false) {
+internal fun DateField(label: String, value: String, change: (String) -> Unit) {
     val context = LocalContext.current
-    if(compact) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label,fontSize=13.sp,color=WebColors.muted)
-            Box {
-                Field("yyyy-MM-dd",value,change,showLabel=false)
-                IconButton(onClick = { pickDate(context, value, change) },modifier=Modifier.align(Alignment.CenterEnd).size(42.dp)) { WebIcon("calendar",Modifier.size(18.dp).semantics { contentDescription="Choose $label" }) }
-            }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label,fontSize=13.sp,color=WebColors.muted)
+        Box {
+            Field("yyyy-MM-dd",value,change,showLabel=false)
+            IconButton(onClick = { pickDate(context, value, change) },modifier=Modifier.align(Alignment.CenterEnd).size(42.dp)) { WebIcon("calendar",Modifier.size(18.dp).semantics { contentDescription="Choose $label" }) }
         }
-        return
-    }
-    Column {
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-    Box(Modifier.weight(1f)) { Field(label, value, change) }
-    IconButton(onClick = { pickDate(context, value, change) }, modifier = Modifier.heightIn(min = 48.dp)) { WebIcon("calendar", Modifier.semantics { contentDescription = "Choose $label" }) }
-    }
     }
 }
 

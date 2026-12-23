@@ -363,8 +363,8 @@ internal fun FilterSheet(title:String,filter:ExpenseFilter,classes:List<Classifi
                     }
                 }
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom) {
-                    Box(Modifier.weight(1f)) { DateField("From",filter.fromDate,{ change(filter.copy(fromDate=it)) },compact=true) }
-                    Box(Modifier.weight(1f)) { DateField("To",filter.toDate,{ change(filter.copy(toDate=it)) },compact=true) }
+                    Box(Modifier.weight(1f)) { DateField("From",filter.fromDate,{ change(filter.copy(fromDate=it)) }) }
+                    Box(Modifier.weight(1f)) { DateField("To",filter.toDate,{ change(filter.copy(toDate=it)) }) }
                 }
                 error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
             }

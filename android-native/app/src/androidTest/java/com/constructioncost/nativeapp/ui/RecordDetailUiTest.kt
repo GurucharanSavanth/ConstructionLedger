@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import java.time.LocalDate
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -80,6 +81,7 @@ class RecordDetailUiTest {
         scrollTo(hasText("Where this cash went"))
         scrollTo(hasContentDescription("Move it: ${Money.format(4_000)} on Bricks"))
         scrollTo(hasText("${Money.format(1_000)} not on a bill"))
+        scrollTo(hasContentDescription("Refund or reversal date: ${longDateWords(LocalDate.now().toString())}"))
         scrollTo(hasText("Refund, up to ${Money.format(4_000)}"))
         compose.onNodeWithText("Reverse it all").assertExists()
     }

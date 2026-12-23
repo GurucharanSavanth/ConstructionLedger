@@ -376,7 +376,7 @@ internal fun LazyListScope.moneyBack(open: Boolean, refundablePaise: Long, reaso
         }
     }
     item { Field("Refund or reversal reason", reason, onReason) }
-    item { DateField("Refund or reversal date", date, onDate) }
+    item { PayDateField("Refund or reversal date", date, onDate) }
     // The repository refunds only money still allocated to bills; an unapplied advance can only be reversed.
     if (refundablePaise > 0) item { Field("Refund amount (₹)", amount, onAmount, numeric = true) }
     item {

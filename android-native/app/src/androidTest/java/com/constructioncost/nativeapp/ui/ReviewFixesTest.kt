@@ -21,7 +21,7 @@ class ReviewFixesTest {
 
     @Test fun compactDateHintMatchesAcceptedTypedFormat() {
         val value = mutableStateOf("")
-        compose.setContent { WebTheme { DateField("From", value.value, { value.value = it }, compact = true) } }
+        compose.setContent { WebTheme { DateField("From", value.value, { value.value = it }) } }
         compose.onNodeWithContentDescription("yyyy-MM-dd").performTextInput("2026-10-22")
         compose.runOnIdle { assertEquals(LocalDate.of(2026,10,22), LocalDate.parse(value.value)) }
     }
