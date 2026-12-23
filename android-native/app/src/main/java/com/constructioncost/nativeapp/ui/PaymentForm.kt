@@ -77,7 +77,8 @@ internal fun PaymentForm(form: PayContext) {
         if (row == null) return
         if (main) {
             val clash = row.vendorId != null && plan?.vendorId != null && plan.vendorId != row.vendorId
-            if (clash) form.change("instalment", "")
+            // The app's own "Payment for" text goes with the record that is taken off, or the note would name it.
+            if (clash) { retitle(plan?.title, row.description); form.change("instalment", "") }
             val vendor = row.vendorId ?: plan?.vendorId?.takeUnless { clash }
             supplier(vendor, row.vendorName.ifBlank { form.vendorName(vendor) })
             form.change("amount", filledAmount(row.outstandingPaise))
@@ -94,7 +95,7 @@ internal fun PaymentForm(form: PayContext) {
         if (row == null) return
         if (main) {
             val clash = row.vendorId != null && bill?.vendorId != null && bill.vendorId != row.vendorId
-            if (clash) { form.change("expense", ""); form.change("expenseLabel", "") }
+            if (clash) { retitle(bill?.description, row.title); form.change("expense", ""); form.change("expenseLabel", "") }
             supplier(row.vendorId ?: bill?.vendorId?.takeUnless { clash })
             form.change("amount", filledAmount(row.outstandingPaise))
             if (clash) takenOff = "The bill was taken off: it is for another supplier."

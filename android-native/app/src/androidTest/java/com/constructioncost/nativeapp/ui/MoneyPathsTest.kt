@@ -219,6 +219,8 @@ class MoneyPathsTest {
         reach(hasText("Is there a bill for this work?")).performClick()
         inDialog("Floor tiles").performClick()
         vm.linked("tiles", "")
+        // As the form opens when the bill's own page is where paying was chosen.
+        compose.runOnUiThread { vm.field("description", "Payment for Floor tiles") }
         reach(hasText("Plan One")).performClick()
         vm.linked("", "p1")
         compose.onNodeWithText("The bill was taken off: it is for another supplier.").assertIsDisplayed()
@@ -229,7 +231,8 @@ class MoneyPathsTest {
 
         val after = rows()
         assertOnly(before, after, grown = setOf("payments"))
-        assertEquals(listOf("200000", "p1", "x"), added(before, after, "payments").single().pick("amountPaise", "instalmentId", "vendorId"))
+        assertEquals(listOf("200000", "p1", "x", "Description: Payment for Plan One"),
+            added(before, after, "payments").single().pick("amountPaise", "instalmentId", "vendorId", "note"))
     }
 
     @Test fun aBillOfAnotherSupplierTakesThePlanOffAndSaysSo() {
@@ -238,6 +241,7 @@ class MoneyPathsTest {
         reach(hasText("Is this also a planned payment?")).performClick()
         inDialog("Plan One").performClick()
         vm.linked("", "p1")
+        compose.runOnUiThread { vm.field("description", "Payment for Plan One") }
         reach(hasText("Floor tiles")).performClick()
         vm.linked("tiles", "")
         compose.onNodeWithText("The planned payment was taken off: it is for another supplier.").assertIsDisplayed()
@@ -249,7 +253,7 @@ class MoneyPathsTest {
         val after = rows()
         assertOnly(before, after, grown = setOf("payments", "payment_allocations"))
         val payment = added(before, after, "payments").single()
-        assertEquals(listOf("100000", "null", "y"), payment.pick("amountPaise", "instalmentId", "vendorId"))
+        assertEquals(listOf("100000", "null", "y", "Description: Payment for Floor tiles"), payment.pick("amountPaise", "instalmentId", "vendorId", "note"))
         assertEquals(listOf(payment.getValue("id"), "tiles", "100000"),
             added(before, after, "payment_allocations").single().pick("paymentId", "expenseId", "amountPaise"))
     }
