@@ -882,6 +882,12 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             }
         }
     }
+    /** The first bill each payment is on and how many it is on, in one read. A payment on no bill is left out. */
+    suspend fun paymentBills(paymentIds: List<String>): Map<String, Pair<String, Int>> = withContext(Dispatchers.IO) {
+        paymentIds.chunked(500).flatMap { ids ->
+            rows("SELECT a.paymentId,e.description _description FROM payment_allocations a JOIN expenses e ON e.id=a.expenseId WHERE a.paymentId IN (${ids.joinToString(",") { "?" }}) ORDER BY a.paymentId,a.id", *ids.toTypedArray())
+        }.groupBy({ it.getString("paymentId") }, { it.getString("_description") }).mapValues { (_, bills) -> bills.first() to bills.size }
+    }
     suspend fun correctAllocation(allocationId: String, expectedFingerprint: String, amountPaise: Long, targetExpenseId: String?, idempotencyKey: String): String = write {
         id(idempotencyKey)
         val operationId = "allocation-correction:$idempotencyKey"

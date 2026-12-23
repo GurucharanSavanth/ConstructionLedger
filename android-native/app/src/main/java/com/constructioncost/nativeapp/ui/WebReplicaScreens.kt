@@ -235,8 +235,8 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
     val bills = held[0].orEmpty()
     // A payment saved without a reference is titled by the bill it went to.
     val unnamed = journalRows.filter { it.event.type=="PAYMENT" && it.event.title==it.event.type }.map { it.event.id }
-    val heldOn = remember(project) { arrayOfNulls<Map<String,String?>>(1) }
-    ledgerLookup(vm, unnamed, revision) { unnamed.associateWith { vm.repository.onBills(it) } }?.let { heldOn[0]=it.value }
+    val heldOn = remember(project) { arrayOfNulls<Map<String,String>>(1) }
+    ledgerLookup(vm, unnamed, revision) { vm.repository.onBills(unnamed) }?.let { heldOn[0]=it.value }
     val onBills = heldOn[0].orEmpty()
     // A work log's timed duration is kept at the end of its note.
     val notes = remember(project) { vm.repository.notes(project) }.readLedger(vm).orEmpty()

@@ -374,19 +374,16 @@ private fun LedgerCash(vm: LedgerViewModel, detail: (String, String) -> Unit, na
     }
 }
 
-/** "On Bricks and sand", with "and more" for a second bill; null when the payment is on no bill. */
-internal suspend fun LedgerRepository.onBills(paymentId: String): String? {
-    // The payment can go away under a restore or a project deletion; that is not a storage failure.
-    val applied = try { paymentAllocationStates(paymentId, 2) } catch (missing: IllegalArgumentException) { emptyList() }
-    return applied.firstOrNull()?.let { "On ${it.expenseDescription}" + if (applied.size > 1) " and more" else "" }
-}
+/** "On Bricks and sand", with "and more" for a second bill, by payment; a payment on no bill has no words. */
+internal suspend fun LedgerRepository.onBills(paymentIds: List<String>): Map<String, String> =
+    paymentBills(paymentIds).mapValues { (_, bill) -> "On ${bill.first}" + if (bill.second > 1) " and more" else "" }
 
 @Composable
 private fun CashRow(vm: LedgerViewModel, line: CashLine, free: Long?, revision: Long?, modifier: Modifier, open: () -> Unit) {
     val payment = line.payment
     // Only a visible row with money on bills asks which ones.
     val onBills = if (payment.kind == "PAYMENT" && payment.allocatedPaise > 0)
-        ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) { vm.repository.onBills(payment.id) }?.value else null
+        ledgerLookup(vm, payment.id, payment.allocatedPaise, revision) { vm.repository.onBills(listOf(payment.id))[payment.id] }?.value else null
     val where = when {
         payment.kind != "PAYMENT" -> eventLabel(payment.kind)
         payment.allocatedPaise == 0L -> if (free == 0L) "Advance, returned" else "Advance, not on a bill"

@@ -936,6 +936,23 @@ class LedgerRepositoryTest {
         } finally { repository.close() }
     }
 
+    @Test fun aPageOfPaymentsGetsItsBillsInOneRead() = runBlocking {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            listOf("Bricks", "Sand").forEach { repository.saveExpense(ExpenseInput(id = it, projectId = "project", description = it, amountPaise = 1000, date = "2026-01-01")) }
+            fun cash(id: String, vararg bills: String) = PaymentInput(id = id, projectId = "project", amountPaise = 200, date = "2026-01-02",
+                allocations = bills.map { PaymentAllocationInput(it, 100) })
+            listOf(cash("one", "Sand"), cash("two", "Bricks", "Sand"), cash("advance")).forEach { repository.savePayment(it) }
+            // More ids than one statement takes, so the last chunk is read too.
+            val read = repository.paymentBills(listOf("two", "advance", "gone") + List(600) { "none-$it" } + "one")
+            assertEquals(setOf("one", "two"), read.keys)
+            assertEquals("Sand" to 1, read["one"])
+            assertEquals(2, read.getValue("two").second)
+            assertEquals(repository.paymentAllocationStates("two").first().expenseDescription, read.getValue("two").first)
+        } finally { repository.close() }
+    }
+
     @Test fun parentRollupCountsDirectAndChildAmountsOnce() = runBlocking {
         val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
