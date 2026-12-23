@@ -108,6 +108,11 @@ class TabletLayoutTest {
         await(hasTestTag("books"))
     }
 
+    @Test fun theBackupReminderAtTheFootOfTheRailIsOnScreen() {
+        start(wide = true)
+        compose.onNodeWithText("Back up your project regularly.", substring = true).assertIsDisplayed()
+    }
+
     @Test fun aSupplierAccountOpensBesideTheList() {
         start(wide = true)
         tab("Suppliers")
