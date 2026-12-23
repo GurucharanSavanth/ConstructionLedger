@@ -139,6 +139,33 @@ class S5bFormsTest {
         show(hasText("Is there a bill for this work?"))
     }
 
+    /** The shared message goes when it is read, so the field at fault has to say what is missing itself. */
+    private fun refused(vm: LedgerViewModel, message: String, vararg marked: Pair<String, String>) {
+        compose.onNodeWithText("Review").performClick()
+        compose.waitUntil(10_000) { vm.state.value.actionError != null }
+        assertEquals(message, vm.state.value.actionError)
+        compose.runOnUiThread { vm.dismissActionError() }
+        marked.forEach { (label, error) ->
+            show(hasText(label))
+            compose.onNodeWithText(label).assert(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Error, error))
+        }
+    }
+
+    @Test fun aPaymentWithNoAmountMarksTheAmount() =
+        refused(open("Payment"), "Enter the amount.", "How much did you pay?" to "Enter the amount")
+
+    @Test fun aPlanWithNoAmountMarksTheAmount() {
+        val vm = open("Plan")
+        compose.runOnUiThread { vm.field("description", "Masonry") }
+        refused(vm, "Enter the amount.", "How much will you pay?" to "Enter the amount")
+    }
+
+    @Test fun anEmptyPlanMarksTheAmountAndWhatItIsFor() =
+        refused(open("Plan"), "Enter a description.", "How much will you pay?" to "Enter the amount", "What is it for?" to "Enter a description.")
+
+    @Test fun anEmptyContractMarksTheAmountAndWhatWasAgreed() =
+        refused(open("Contract"), "Enter a description.", "Agreed amount" to "Enter the amount", "What was agreed?" to "Enter a description.")
+
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
         val vm = open("Contract")
         compose.runOnUiThread { vm.field("description", "Electrical work"); vm.field("count", "3") }

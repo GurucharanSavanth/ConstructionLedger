@@ -34,6 +34,8 @@ internal fun PaymentForm(form: PayContext) {
     var receiptOpen by rememberSaveable { mutableStateOf(false) }
     var noteOpen by rememberSaveable { mutableStateOf(false) }
     var review by remember { mutableStateOf(false) }
+    // Once Review is refused, an empty amount says so at its field: the shared message goes when it is read.
+    var tried by rememberSaveable { mutableStateOf(false) }
 
     val loaded = remember(project) { vm.repository.expenses(project, ExpenseFilter(status = "OUTSTANDING"), 76, 0) }.readLedger(vm)
     val unpaid = loaded.orEmpty().filter { it.outstandingPaise > 0 }
@@ -54,7 +56,8 @@ internal fun PaymentForm(form: PayContext) {
     val overMessage = limit?.let {
         "That is more than the ${Money.format(it)} still ${if (linkedPlan?.outstandingPaise == it) "due on this plan" else "unpaid on this bill"}."
     }
-    val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: overMessage.takeIf { over }
+    val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() }
+        ?: overMessage.takeIf { over }
 
     // Only the wording the app wrote itself follows the record it names.
     fun retitle(from: String?, to: String?) {
@@ -111,10 +114,11 @@ internal fun PaymentForm(form: PayContext) {
             require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
             require(tab != PayTab.BILL || draft.get("expense").isNotBlank()) { "Choose the bill you paid, or pick In advance." }
             require(tab != PayTab.PLAN || draft.get("instalment").isNotBlank()) { "Choose the planned payment, or pick In advance." }
+            require(draft.get("amount").isNotBlank()) { "Enter the amount." }
             LedgerViewModel.payment(draft)
             require(!over) { overMessage.orEmpty() }
             review = true
-        } catch (error: Exception) { vm.showError(error.message ?: "Check the amount and date.") }
+        } catch (error: Exception) { tried = true; vm.showError(error.message ?: "Check the amount and date.") }
     }
 
     // Unfinished plans, the soonest first; a chosen one stays offered even if it has since been paid or cancelled.

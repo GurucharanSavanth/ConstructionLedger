@@ -69,6 +69,7 @@ internal fun PlanForm(form: PayContext) {
     val today = rememberLedgerDate().today
     var opened by rememberSaveable { mutableStateOf("") }
     var review by remember { mutableStateOf(false) }
+    var tried by rememberSaveable { mutableStateOf(false) }
     val open = opened.split(",")
     fun show(part: String) { opened = "$opened,$part" }
     val typed = draft.get("amount")
@@ -83,9 +84,10 @@ internal fun PlanForm(form: PayContext) {
             typedDate(draft.date)
             require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
             require(draft.get("description").isNotBlank()) { "Enter a description." }
+            require(draft.get("amount").isNotBlank()) { "Enter the amount." }
             LedgerViewModel.instalment(draft)
             review = true
-        } catch (error: Exception) { form.vm.showError(error.message ?: "Check the amount and date.") }
+        } catch (error: Exception) { tried = true; form.vm.showError(error.message ?: "Check the amount and date.") }
     }
     val figures = if (amount == null) emptyList()
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
@@ -99,12 +101,13 @@ internal fun PlanForm(form: PayContext) {
 
     PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip) {
         item(key = "amount") {
-            PayAmountField("How much will you pay?", typed, parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() },
-                warn = typed.isNotBlank() && amount == null, enabled = !form.state.saving) { form.change("amount", it) }
+            val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() }
+            PayAmountField("How much will you pay?", typed, problem, problem != null, !form.state.saving) { form.change("amount", it) }
         }
         item(key = "details") {
             BillCard {
-                Field("What is it for?", draft.get("description"), { form.change("description", it) })
+                Field("What is it for?", draft.get("description"), { form.change("description", it) },
+                    error = "Enter a description.".takeIf { tried && draft.get("description").isBlank() })
                 SupplierBox(form.vm, draft, form.vendors, "Who will you pay?", form::change, false)
                 PayDateField("When is it due?", draft.date, { form.change("date", it) }, hint = dueHint(draft.date, today))
             }
@@ -207,6 +210,7 @@ internal fun ContractForm(form: PayContext) {
     val editing = form.editing
     var opened by rememberSaveable { mutableStateOf("") }
     var review by remember { mutableStateOf(false) }
+    var tried by rememberSaveable { mutableStateOf(false) }
     var reshape by remember { mutableStateOf<Pair<String, String>?>(null) }
     val open = opened.split(",")
     fun show(part: String) { opened = "$opened,$part" }
@@ -240,9 +244,10 @@ internal fun ContractForm(form: PayContext) {
             typedDate(draft.date)
             require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
             require(draft.get("description").isNotBlank()) { "Enter a description." }
+            require(calculated || draft.get("amount").isNotBlank()) { "Enter the amount." }
             LedgerViewModel.commitment(draft)
             review = true
-        } catch (error: Exception) { form.vm.showError(error.message ?: "Check the amount and date.") }
+        } catch (error: Exception) { tried = true; form.vm.showError(error.message ?: "Check the amount and date.") }
     }
     val figures = if (total == null) emptyList()
         else if (editing && totals != null) listOf(SaveFigure(MoneyKind.PLAN, "Plan", total), SaveFigure(MoneyKind.CASH, "Paid", totals.paidPaise),
@@ -272,6 +277,7 @@ internal fun ContractForm(form: PayContext) {
             val was = draft.get("originalAmount").toLongOrNull()?.takeIf { editing }?.let { "Was ${Money.format(it)}" }
             val typed = draft.get("amount")
             val problem = worked.exceptionOrNull()?.message?.takeIf { if (calculated) draft.get("quantity").isNotBlank() else typed.isNotBlank() }
+                ?: "Enter the amount".takeIf { tried && !calculated && typed.isBlank() }
             if (calculated) PayAmountField("Agreed amount", total?.let(Money::input).orEmpty(),
                 problem ?: listOfNotNull("Worked out from quantity and rate", was).joinToString(". "), problem != null, change = null)
             else PayAmountField("Agreed amount", typed, problem ?: was, problem != null, !form.state.saving) { form.change("amount", it) }
@@ -279,8 +285,10 @@ internal fun ContractForm(form: PayContext) {
         if (calculated) item(key = "calculation") {
             BillCard(spacing = 12) {
                 Text("Quantity and rate", style = MaterialTheme.typography.titleMedium)
-                Field("Contract quantity", draft.get("quantity"), { form.change("quantity", it) }, numeric = true)
-                Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true)
+                Field("Contract quantity", draft.get("quantity"), { form.change("quantity", it) }, numeric = true,
+                    error = "Enter the quantity.".takeIf { tried && draft.get("quantity").isBlank() })
+                Field("Contract rate (₹)", draft.get("rate"), { form.change("rate", it) }, numeric = true,
+                    error = "Enter the rate.".takeIf { tried && draft.get("rate").isBlank() })
                 Field("Contract multiplier", draft.get("multiplier", "1"), { form.change("multiplier", it) }, numeric = true)
                 val units = billUnits.map { it to unitName(it) }
                 Choice("Contract quantity unit", draft.get("quantityUnit", "unit"), units, { form.change("quantityUnit", it) }, allowNone = false)
@@ -293,7 +301,8 @@ internal fun ContractForm(form: PayContext) {
         }
         item(key = "details") {
             BillCard {
-                Field("What was agreed?", draft.get("description"), { form.change("description", it) })
+                Field("What was agreed?", draft.get("description"), { form.change("description", it) },
+                    error = "Enter a description.".takeIf { tried && draft.get("description").isBlank() })
                 if (locked) Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("With whom?", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(form.vendorName(draft.get("vendor")).ifBlank { "No supplier" }, style = MaterialTheme.typography.titleMedium)
