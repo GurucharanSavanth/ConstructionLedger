@@ -102,6 +102,31 @@ class FlowFixesTest {
         assertTrue("$message covers $review", message.bottom <= review.top || message.top >= review.bottom)
     }
 
+    @Test fun aWidgetButtonDoesNotKeepTheKindTappedEarlier() {
+        val shortcut = mutableStateOf<String?>(null)
+        app(shortcut)
+        boughtMaterials()
+        compose.onNodeWithText("How much was it?").performTextInput("125")
+        compose.onNodeWithContentDescription("Back").performClick()
+        await(hasText("What happened?"))
+        scrollTo(hasText("Labour or work"))
+        compose.onNodeWithText("Labour or work").performClick()
+        await(hasText("Keep it"))
+        compose.onNodeWithText("Keep it").performClick()
+        compose.runOnIdle { shortcut.value = "pay" }
+        await(hasText("You have an unfinished entry"))
+        compose.onNodeWithText("Discard it and continue").assertExists()
+    }
+
+    @Test fun aWidgetButtonClosesTheProjectSheet() {
+        val shortcut = mutableStateOf<String?>(null)
+        app(shortcut)
+        openProjectSheet()
+        compose.runOnIdle { shortcut.value = "add" }
+        await(hasText("What happened?"))
+        compose.onNodeWithText("Manage projects").assertDoesNotExist()
+    }
+
     @Test fun theUnfinishedEntrySheetSaysWhichWayTheMoneyGoes() {
         repository = LedgerRepository.inMemory(context)
         runBlocking { repository.ensureDefaultProject() }

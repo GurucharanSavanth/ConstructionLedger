@@ -144,6 +144,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     LaunchedEffect(shortcut?.value, current != null, state.ready) {
         val target = shortcut?.value ?: return@LaunchedEffect
         if (current == null || !state.ready) return@LaunchedEffect
+        // Neither the project sheet nor the kind last tapped in the Add list belongs to what the widget asks for.
+        projectSheet = false; addTarget = ""
         openWidgetShortcut(vm, target) { navigate(it) }
         shortcut.value = null
     }
