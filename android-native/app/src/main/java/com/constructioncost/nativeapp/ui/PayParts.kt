@@ -167,16 +167,22 @@ internal fun PayPickCard(mark: RecordKind, title: String, detail: String, paise:
         Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RecordMark(mark, size = 38.dp)
-            FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                itemVerticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).widthIn(min = 120.dp)) {
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                    if (detail.isNotBlank()) Text(detail, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                }
-                if (paise != null) Column(horizontalAlignment = Alignment.End) {
+            val words: @Composable () -> Unit = {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                if (detail.isNotBlank()) Text(detail, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
+            }
+            val figure: @Composable () -> Unit = {
+                if (paise != null) {
                     Text(Money.format(paise), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(paiseNote, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
+            }
+            // At large text the amount goes under the words, which would otherwise be squeezed into a narrow column.
+            if (largeText()) Column(Modifier.weight(1f)) { words(); figure() }
+            else FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                itemVerticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).widthIn(min = 120.dp)) { words() }
+                Column(horizontalAlignment = Alignment.End) { figure() }
             }
         }
     }

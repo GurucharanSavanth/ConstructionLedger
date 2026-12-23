@@ -191,6 +191,16 @@ class S5bFormsTest {
     @Test fun theReminderDatesStandUnderTheirDots() = reminderDatesStandUnderTheirDots(1f)
     @Test fun atLargerTextTheReminderDatesStillStandUnderTheirDots() = reminderDatesStandUnderTheirDots(2f)
 
+    @Test fun atLargerTextTheBillsAmountGoesUnderItsName() {
+        open("Payment", 2f)
+        tab("A bill")
+        await(hasText("Cement, 40 bags"))
+        show(hasText("Cement, 40 bags"))
+        val name = compose.onNodeWithText("Cement, 40 bags", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val amount = compose.onNodeWithText(Money.format(1_680_000), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("$amount is beside $name", amount.top >= name.bottom)
+    }
+
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
         val vm = open("Contract")
         compose.runOnUiThread { vm.field("description", "Electrical work"); vm.field("count", "3") }
