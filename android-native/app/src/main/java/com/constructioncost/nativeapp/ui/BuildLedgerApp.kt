@@ -127,7 +127,18 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
     }
     fun detail(id: String, type: String) { navigate("detail/$type/${Uri.encode(id)}") }
     @Composable fun Ledger(root: Boolean) = ProjectContent { key(state.projectId) {
-        LedgerScreen(vm, ledger.forProject(state.projectId), { ledger = it }, ::activity, ::detail, ::navigate, actions, root)
+        // "TYPE/id" of the record opened on a wide ledger; empty for none. Narrow screens open the dialog instead.
+        var record by rememberSaveable { mutableStateOf("") }
+        Beside(record, { record = "" }, pane = { opened ->
+            val type = opened.substringBefore('/')
+            ModalBody(detailTitle(type), { record = "" }) {
+                DetailScreen(vm, opened.substringAfter('/'), type, actions, { navigate("entry-form") }, { id, next -> record = "$next/$id" },
+                    showTitle = false, onDeleted = { record = "" })
+            }
+        }) { two ->
+            LedgerScreen(vm, ledger.forProject(state.projectId), { ledger = it }, ::activity,
+                { id, type -> if (two) record = "$type/$id" else detail(id, type) }, ::navigate, actions, root)
+        }
     } }
     // A home-screen widget button, run once the ledger and the graph exist.
     LaunchedEffect(shortcut?.value, current != null, state.ready) {
@@ -155,10 +166,11 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
             Row(Modifier.fillMaxSize()) {
                 if(wide) Surface(Modifier.width(railWidth).fillMaxHeight(), color=Color.White, shape=RoundedCornerShape(topEnd=28.dp,bottomEnd=28.dp)) {
                     BoxWithConstraints { Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).verticalScroll(rememberScrollState()).heightIn(min = this@BoxWithConstraints.maxHeight).padding(horizontal=13.dp,vertical=24.dp)) {
-                        Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                            Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp))
-                            Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) }
-                        }
+                        val mark: @Composable () -> Unit = { Image(painterResource(R.drawable.logo_mark), null, Modifier.size(34.dp)) }
+                        val words: @Composable () -> Unit = { Column { Text("BuildLedger",fontWeight=FontWeight.ExtraBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=12.sp,maxFontSize=20.sp));Text("Construction Manager",fontSize=11.sp,color=WebColors.muted) } }
+                        // Beside the mark the name has under 100 dp, which very large text cuts; under it, it has the whole rail.
+                        if (largeText()) Column(Modifier.padding(11.dp).padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) { mark(); words() }
+                        else Row(Modifier.padding(11.dp).padding(bottom=24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) { mark(); words() }
                         Button({ navigate("entry", restore = true) }, Modifier.fillMaxWidth().padding(bottom=12.dp).semanticsLabel("Add Entry")) { WebIcon("add",tint=Color.White);Text("Add",Modifier.padding(start=8.dp)) }
                         Column(Modifier.testTag("nav")) { webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } } }
                         Spacer(Modifier.weight(1f))
@@ -236,7 +248,13 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                 // Categories draws its own header, which holds its search and add buttons.
                                 dialog("categories",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { NativeModal("Categories",{nav.navigateUp()},header=false) { ProjectContent { CategoriesScreen(vm) { nav.navigateUp() } } } }
                                 composable("vendors") { ProjectContent { key(state.projectId) {
-                                    SuppliersScreen(vm) { id -> navigate(if (id == null) "statement" else "statement?supplier=${Uri.encode(id)}") }
+                                    // "@id" of the supplier opened on a wide screen ("@" alone for no supplier named); empty for none.
+                                    var account by rememberSaveable { mutableStateOf("") }
+                                    Beside(account, { account = "" }, pane = { opened ->
+                                        SupplierStatement(vm, opened.drop(1).ifBlank { null }, { account = "" }, ::activity, ::detail, ::navigate)
+                                    }) { two -> SuppliersScreen(vm) { id ->
+                                        if (two) account = "@" + id.orEmpty() else navigate(if (id == null) "statement" else "statement?supplier=${Uri.encode(id)}")
+                                    } }
                                 } } }
                                 composable(STATEMENT, arguments = listOf(navArgument("supplier") { defaultValue = "" })) { entry -> ProjectContent { key(state.projectId) {
                                     SupplierStatement(vm, entry.arguments?.getString("supplier")?.ifBlank { null }, { nav.navigateUp() }, ::activity, ::detail, ::navigate)
@@ -250,7 +268,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                                     SettingsScreen(vm,actions,{navigate("projects")},{navigate("vendors")},{navigate("categories")}) { nav.popBackStack("settings", true); navigate("backup") }
                                 } } }
                                 dialog("detail/{type}/{id}",dialogProperties=DialogProperties(usePlatformDefaultWidth=false)) { entry -> ProjectContent { key(state.projectId) {
-                                    NativeModal(when(entry.arguments?.getString("type")){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";"NOTE"->"Work log";"REFUND"->"Refund details";"REVERSAL"->"Reversal details";else->"Entry details"},{nav.navigateUp()}) {
+                                    NativeModal(detailTitle(entry.arguments?.getString("type")),{nav.navigateUp()}) {
                                         DetailScreen(vm,entry.arguments?.getString("id").orEmpty(),entry.arguments?.getString("type").orEmpty(),actions,{ navigate("entry-form") },::detail,showTitle=false,onDeleted={nav.navigateUp()})
                                     }
                                 } } }
@@ -274,6 +292,15 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
 @Composable
 private fun NativeModal(title:String,close:()->Unit,header:Boolean=true,back:Boolean=false,content:@Composable ()->Unit) {
     Surface(Modifier.fillMaxWidth(.94f).widthIn(max=980.dp).fillMaxHeight(.91f).imePadding(),shape=RoundedCornerShape(28.dp),color=WebColors.background) {
+        ModalBody(title, close, header, back, content)
+    }
+}
+
+private fun detailTitle(type: String?) = when(type){"DOCUMENT"->"Document details";"EXPENSE"->"Bill details";"PAYMENT"->"Payment details";"INSTALMENT"->"Planned payment";"COMMITMENT"->"Contract details";"NOTE"->"Work log";"REFUND"->"Refund details";"REVERSAL"->"Reversal details";else->"Entry details"}
+
+/** A record's header and content, the same in its dialog and beside a list. */
+@Composable
+private fun ModalBody(title:String,close:()->Unit,header:Boolean=true,back:Boolean=false,content:@Composable ()->Unit) {
         Column {
             if (header) Row(Modifier.fillMaxWidth().padding(start=if(back) 8.dp else 20.dp,end=8.dp,top=8.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically) {
                 if (back) IconButton(close,Modifier.semanticsLabel("Close")) {WebIcon("back",tint=WebColors.ink)}
@@ -282,7 +309,6 @@ private fun NativeModal(title:String,close:()->Unit,header:Boolean=true,back:Boo
             }
             Box(Modifier.weight(1f)) {content()}
         }
-    }
 }
 
 private fun Modifier.semanticsLabel(label: String) = this.then(Modifier.semantics { contentDescription=label })
@@ -308,7 +334,8 @@ private fun WebNavItem(target: String,label: String,selected: Boolean,compact: B
         }
     } else Surface(selected=selected,onClick=click,modifier=Modifier.fillMaxWidth().padding(vertical=2.dp),shape=CircleShape,color=if(selected) WebColors.mint else Color.Transparent,contentColor=if(selected) WebColors.ink else WebColors.muted) {
         Row(Modifier.padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-            WebIcon(target,tint=if(selected) WebColors.ink else WebColors.muted,filled=selected);Text(label,fontWeight=FontWeight.SemiBold)
+            WebIcon(target,tint=if(selected) WebColors.ink else WebColors.muted,filled=selected)
+            Text(label,fontWeight=FontWeight.SemiBold,maxLines=1,autoSize=TextAutoSize.StepBased(minFontSize=10.sp,maxFontSize=16.sp))
         }
     }
 }
