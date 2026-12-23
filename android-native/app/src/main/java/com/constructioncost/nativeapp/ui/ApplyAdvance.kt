@@ -72,7 +72,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
     // Shown beside the form on a wide screen only: applying has no review step of its own.
     val live = if (value == null || problem != null || selected == null || bill == null) null else {
         val left = bill.outstandingPaise - value
-        PaySlip("This will post", RecordKind.CASH, Money.format(value), bill.description,
+        PaySlip("This will post", RecordKind.APPLY, Money.format(value), bill.description,
             listOf(PaySlipRow(MoneyKind.CASH, "Goes on the bill", if (left > 0) "${Money.format(left)} still unpaid" else "Paid in full", value)),
             "You already paid this money. No new cash leaves.",
             listOf("From" to selected.vendorName.ifBlank { "No supplier named" }, "Paid on" to shortDate(selected.date)))
