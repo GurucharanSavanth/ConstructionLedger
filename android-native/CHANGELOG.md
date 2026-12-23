@@ -1,6 +1,6 @@
 # BuildLedger Android patch notes
 
-## Ledger redesign and audit fixes (unreleased, branch `feature/ledger-redesign`)
+## Ledger redesign and audit fixes (unreleased)
 
 Updating keeps your data: Room stays at schema 6, and the redesign does not change what is saved, the backup format or exports.
 

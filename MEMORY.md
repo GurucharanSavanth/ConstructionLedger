@@ -1,12 +1,12 @@
 # BuildLedger project memory
 
-## Ledger redesign and audit fixes (2026-12-24, `feature/ledger-redesign`, not merged)
+## Ledger redesign and audit fixes (2026-12-24, merged into local `main`, not pushed)
 
 - Built: Today, Ledger (Bills, Cash, Plans, All; replaces Activity and Explore), Suppliers with statements, the Add list and redrawn entry/payment forms with review slips, record details, Files with camera, setup screens (restore asks for the file first), a next-payment widget with amounts hidden by default, tablet rail and side-by-side panes, large-text layouts, and the audit fixes. User-facing list: [patch notes](android-native/CHANGELOG.md). Code map: [Android map](android-native/AGENTS.md).
 - Decisions: Android only, web app left alone (owner, 2026-12-22). Updating must never change, move or remove entered data: no Room schema change (schema 6, snapshot 5), and the redesign changes nothing in saved values, backup format, exports, money maths, draft keys, validation or confirmations. The one money change from the earlier audit fixes: leftover paise on new or changed invoices are spread across lines (`ad80a53`, `f7506eb`).
 - Tests at `87003a2`: Unit: 152 run, 0 failed, 1 skipped. Lint debug: 0 errors, 25 warnings. Lint release: 0 errors, 25 warnings. Release build step: exit 0. Device suite on three shards: 439 run, 428 passed, 11 failed (suite-1 143/145, suite-2 130/136, suite-3 155/158). First reruns of the 6 failed classes: 32/39 passed, 7 failed (DocumentNavigation 2/2, FlowFixes 6/7, LargeTextTabs 0/3, ReleaseScreen 13/13, TabletLayout 3/6, VendorNavigation 8/8). Same 6 classes run alone on one emulator: 39/39 passed. Restore: 1/1. Restart phases: 4/4. Process death: 7/7. Intermittent check (ClassificationSelectionTest, 3 times): 9/9. Performance after: 2/2. The failed runs' saved screens showed an emulator "isn't responding" dialog. Receipts: `.tools/codex-runs/FINAL+PERF+AUDIT-r11-87003a2/results.md`.
 - Update test: `main` `5f7392b` to `87003a2` with `install -r`: UPDATE-SAFE. Rows, columns, files and settings unchanged (allowed: `files/profileInstalled`); totals to the paise, drafts, originals and backup/restore read by the new code; planted changes were caught. `main` crashes on Home with the test data's five-digit year; the new app opens it. Evidence: `.tools/upgrade/ConstructionCost-87003a2-013706/`.
-- Not done: no physical phone, no hosted CI run, release APK unsigned, not merged into `main`. README screenshots still show the old screens.
+- Not done: no physical phone, no hosted CI run, release APK unsigned, not pushed. README screenshots still show the old screens.
 
 ## Android redesign, "Do next" direction (2026-12-15)
 
