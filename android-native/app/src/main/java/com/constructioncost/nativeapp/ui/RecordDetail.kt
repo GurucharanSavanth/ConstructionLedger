@@ -158,7 +158,7 @@ private fun Hero(paise: Long?, mark: RecordKind, title: String, subtitle: String
 }
 
 @Composable
-private fun CardHeading(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+internal fun CardHeading(text: String) = Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
 
 @Composable
 private fun EditButton(label: String, enabled: Boolean = true, click: () -> Unit) {

@@ -222,10 +222,9 @@ internal fun PayFromRecord(label: String, value: String, source: String) {
     }
 }
 
-private const val CHECK = "M5 12.5l4.5 4.5L19 7.5"
 private const val BELL = "M5 17.5h14M7 17.5V11a5 5 0 0 1 10 0v6.5M10.5 21h3"
 
-/** A small stroked sign on a 24-unit grid, for the two the icon set does not have. */
+/** A small stroked sign on a 24-unit grid, for the bell: the icon set draws its own differently. */
 @Composable
 private fun PaySign(path: String, tint: Color, modifier: Modifier = Modifier.size(20.dp)) {
     val shape = remember(path) { PathParser().parsePathString(path).toPath() }
@@ -237,7 +236,7 @@ private fun PaySign(path: String, tint: Color, modifier: Modifier = Modifier.siz
 @Composable
 internal fun PayMarked(text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        PaySign(CHECK, WebColors.settled, Modifier.size(18.dp))
+        SetupIcon("check", size = 18.dp, tint = WebColors.settled, strokeWidth = 2.6f)
         Text(text, color = WebColors.settled, style = MaterialTheme.typography.titleSmall)
     }
 }
@@ -248,7 +247,7 @@ internal fun PayCheckLine(text: String, agrees: Boolean) {
     Surface(Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp), color = if (agrees) WebColors.blueSoft else WebColors.alert) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp).semantics(mergeDescendants = true) {}, verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (agrees) PaySign(CHECK, WebColors.settled) else Text("!", color = WebColors.alertInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            if (agrees) SetupIcon("check", size = 20.dp, tint = WebColors.settled, strokeWidth = 2.6f) else Text("!", color = WebColors.alertInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(text, color = if (agrees) WebColors.ink else WebColors.alertInk, style = MaterialTheme.typography.titleSmall)
         }
     }

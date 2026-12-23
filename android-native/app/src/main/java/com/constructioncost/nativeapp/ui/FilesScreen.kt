@@ -159,8 +159,6 @@ private enum class Glyph { SLIP, PLAN, FILE }
 
 private fun AttachmentInfo.glyph() = when { isDrawing() -> Glyph.PLAN; isReceipt() -> Glyph.SLIP; else -> Glyph.FILE }
 
-private fun DrawScope.drawSvg(data: String, color: Color, style: DrawStyle = Fill) = drawPath(PathParser().parsePathString(data).toPath(), color, style = style)
-
 /** The picture of a file that has no photo to show: a receipt, a plan, or a page with its type written on it. */
 @Composable
 private fun FileGlyph(file: AttachmentInfo, modifier: Modifier = Modifier) {
@@ -171,14 +169,14 @@ private fun FileGlyph(file: AttachmentInfo, modifier: Modifier = Modifier) {
             scale(size.minDimension / 100f, pivot = Offset.Zero) {
                 when (glyph) {
                     Glyph.SLIP -> {
-                        drawSvg("M26 10h48v80l-8-5-8 5-8-5-8 5-8-5-8 5z", Color.White)
-                        drawSvg("M34 24h32M34 36h32M34 48h20M34 66h32", WebColors.muted, line)
+                        svg("M26 10h48v80l-8-5-8 5-8-5-8 5-8-5-8 5z", Color.White)
+                        svg("M34 24h32M34 36h32M34 48h20M34 66h32", WebColors.muted, line)
                     }
-                    Glyph.PLAN -> drawSvg("M18 20h64v60H18zM18 48h34M52 20v60M52 60h30M34 48v32", Color(0xFFCFE6F2), Stroke(2.5f))
+                    Glyph.PLAN -> svg("M18 20h64v60H18zM18 48h34M52 20v60M52 60h30M34 48v32", Color(0xFFCFE6F2), Stroke(2.5f))
                     Glyph.FILE -> {
-                        drawSvg("M28 10h30l16 16v64H28z", Color.White)
-                        drawSvg("M58 10v16h16", WebColors.muted, Stroke(2.5f, join = StrokeJoin.Round))
-                        drawSvg("M36 40h30M36 52h30", WebColors.muted, line)
+                        svg("M28 10h30l16 16v64H28z", Color.White)
+                        svg("M58 10v16h16", WebColors.muted, Stroke(2.5f, join = StrokeJoin.Round))
+                        svg("M36 40h30M36 52h30", WebColors.muted, line)
                     }
                 }
             }
@@ -322,7 +320,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                 }
             }
             item(key = "proof") {
-                WhiteCard {
+                BillCard(spacing = 10) {
                     CardHeading("Proof for")
                     when {
                         lines == null -> Text("Loading linked entries", color = WebColors.muted)
@@ -378,7 +376,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                 }
             }
             item(key = "facts") {
-                WhiteCard {
+                BillCard(spacing = 10) {
                     val added = longDateWords(Instant.ofEpochMilli(row.createdAt).atZone(ZoneId.systemDefault()).toLocalDate().toString())
                     listOfNotNull("Category" to row.category.ifBlank { "Unclassified" },
                         ("Stage" to row.work).takeIf { row.work.isNotBlank() }, ("Place" to row.place).takeIf { row.place.isNotBlank() },
@@ -401,7 +399,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                 else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { share(Modifier.weight(1f)); copy(Modifier.weight(1f)) }
             }
             item(key = "document-details-${row.id}") {
-                WhiteCard {
+                BillCard(spacing = 10) {
                     Section("Edit details") {
                         Text("SHA-256 ${row.sha256}")
                         Choice("Suggested category", documentCategory, DocumentPolicy.categories.map { it to it }, { documentCategory = it })
@@ -454,16 +452,6 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
             { vm.command("Document unlinked") { vm.repository.unlinkAttachment(row.id, selected.first, selected.second) } }, { unlinkTarget = null })
     }
 }
-
-@Composable
-private fun WhiteCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), color = Color.White) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
-    }
-}
-
-@Composable
-private fun CardHeading(text: String) { Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge) }
 
 /** A label and its value; they stack at very large text. */
 @Composable
