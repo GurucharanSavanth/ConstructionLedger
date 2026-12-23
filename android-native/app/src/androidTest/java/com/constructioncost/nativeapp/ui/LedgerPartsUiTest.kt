@@ -199,7 +199,10 @@ class LedgerPartsUiTest {
                 warn = true, bar = 30_000_000L to 42_780_050L) { opened += "bill" }
             RecordMark(RecordKind.BILL, description = "Bill")
             RecordKind.entries.forEach { RecordMark(it) }
-            TornSlip { SlipRow(MoneyKind.COST, "Cost", "Added to your bills", 1_680_000L) }
+            TornSlip {
+                SlipRow(MoneyKind.COST, "Cost", "Added to your bills", 1_680_000L)
+                SlipRow(MoneyKind.REVERSED, "Old payment reversed", "1 January 2026", -680_000L)
+            }
         }
         compose.onNodeWithText("Stage").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Bill number").assert(hasText("RC-2291")).assertHeightIsAtLeast(48.dp).performClick()
@@ -207,6 +210,8 @@ class LedgerPartsUiTest {
             .assert(hasText("${Money.format(12_780_050L)} due")).performClick()
         compose.onNodeWithContentDescription("Bill").assertExists()
         compose.onNodeWithText("Cost").assert(hasText(Money.format(1_680_000L)))
+        // A minus sign with a space, as the bill slips write a discount.
+        compose.onNodeWithText("Old payment reversed").assert(hasText("− ${Money.format(680_000L)}"))
         compose.runOnIdle { assertEquals(listOf("stage", "number", "bill"), opened) }
     }
 }

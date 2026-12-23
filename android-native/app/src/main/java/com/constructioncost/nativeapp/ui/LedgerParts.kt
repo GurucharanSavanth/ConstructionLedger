@@ -388,6 +388,7 @@ private fun WordsAndFigures(modifier: Modifier, words: @Composable ColumnScope.(
 @Composable
 internal fun SlipRow(kind: MoneyKind, title: String, note: String, paise: Long) {
     val large = largeText()
+    val amount = if (paise < 0) "− " + Money.format(-paise) else Money.format(paise)
     Column {
         Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.heightIn(min = 60.dp).padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -395,8 +396,8 @@ internal fun SlipRow(kind: MoneyKind, title: String, note: String, paise: Long) 
             WordsAndFigures(Modifier.weight(1f), words = {
                 Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                if (large) Text(Money.format(paise), fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            }) { if (!large) Text(Money.format(paise), fontSize = 19.sp, fontWeight = FontWeight.Bold) }
+                if (large) Text(amount, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }) { if (!large) Text(amount, fontSize = 19.sp, fontWeight = FontWeight.Bold) }
         }
         HorizontalDivider(color = WebColors.line)
     }
