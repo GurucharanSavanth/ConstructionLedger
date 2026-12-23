@@ -271,7 +271,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val keys = if (draft.kind == "Other cost") listOf("Equipment Hire", "Transport", "Fee / Approval", "Utility / Connection",
                                         "Professional Service", "Equipment Purchase", "Material", "Labour", "Other", "")
-                                        else costNatureOptions.map { it.first }.sortedBy { it.isEmpty() }
+                                        else costNatureOptions.sortedBy { it.isEmpty() }
                                     keys.forEach { nature -> PickChip(natureLabel(nature), draft.get("nature") == nature) { change("nature", nature) } }
                                 }
                             }

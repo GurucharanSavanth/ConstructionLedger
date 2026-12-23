@@ -5,10 +5,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 
-internal val costNatureOptions = listOf("" to "Unclassified / Legacy", "Material" to "Material", "Labour" to "Labour",
-    "Professional Service" to "Professional Service", "Equipment Purchase" to "Equipment Purchase",
-    "Equipment Hire" to "Equipment Hire", "Utility / Connection" to "Utility / Connection",
-    "Transport" to "Transport", "Fee / Approval" to "Fee / Approval", "Other" to "Other")
+/** The saved keys for the kind of cost; [natureLabel] has their words. */
+internal val costNatureOptions = listOf("", "Material", "Labour", "Professional Service", "Equipment Purchase",
+    "Equipment Hire", "Utility / Connection", "Transport", "Fee / Approval", "Other")
 
 /** The form for the draft's kind: a bill, one of the money and site forms, or using an advance. */
 @Composable

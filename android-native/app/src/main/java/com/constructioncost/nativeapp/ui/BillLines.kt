@@ -187,7 +187,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                             var choosing by remember { mutableStateOf(false) }
                             ValueChip("Kind of cost", natureLabel(nature)) { choosing = true }
                             DropdownMenu(choosing, { choosing = false }) {
-                                costNatureOptions.forEach { (key, _) ->
+                                costNatureOptions.forEach { key ->
                                     DropdownMenuItem({ Text(natureLabel(key), fontWeight = if (key == nature) FontWeight.Bold else FontWeight.Normal) },
                                         { choosing = false; nature = key }, Modifier.semantics { selected = key == nature })
                                 }

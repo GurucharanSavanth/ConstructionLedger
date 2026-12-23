@@ -59,12 +59,14 @@ class RecordDetailTest {
         val nodes = listOf(ClassificationInfo("structure", "p", "Structure", "COST_HEAD"),
             ClassificationInfo("steel", "p", "Steel", "COST_SUBHEAD", "structure", archived = true),
             ClassificationInfo("cement", "p", "Cement", "COST_HEAD"), ClassificationInfo("slab", "p", "Ground floor slab", "STAGE"))
-        val saved = bill(20_000, listOf(ExpenseLineInput("a", "Bars", 12_000, nature = "Material"), ExpenseLineInput("b", "Binding", 8_000)),
+        val saved = bill(20_000, listOf(ExpenseLineInput("a", "Bars", 12_000, nature = "Material"), ExpenseLineInput("b", "Binding", 8_000, nature = "Equipment Hire")),
             parts = listOf(ClassificationPart("steel", "COST", 12_000), ClassificationPart("cement", "COST", 8_000),
                 ClassificationPart("slab", "WORK", 20_000)))
         assertEquals(listOf("Cost head" to "Structure / Steel · ${rupees(12_000)}\nCement · ${rupees(8_000)}",
             "Stage" to "Ground floor slab",
-            "Kind of cost" to "Material · ${rupees(12_000)}\nUnclassified / Legacy · ${rupees(8_000)}"), billCategories(saved, nodes))
+            "Kind of cost" to "Material · ${rupees(12_000)}\nEquipment hire · ${rupees(8_000)}"), billCategories(saved, nodes))
+        // A blank kind reads as it does on the form.
+        assertEquals(listOf("Kind of cost" to "Not set"), billCategories(bill(100, listOf(ExpenseLineInput("c", "Sand", 100))), nodes))
     }
 
     private fun payment(id: String, amount: Long, allocated: Long, kind: String = "PAYMENT", original: String? = null) =

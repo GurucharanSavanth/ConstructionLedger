@@ -106,7 +106,7 @@ internal fun billCategories(bill: ExpenseInput, nodes: List<ClassificationInfo>)
             if (own.size == 1) name else "$name · ${Money.format(part.amountPaise)}"
         }
     }
-    val kinds = bill.lines.groupBy { it.nature.ifBlank { "Unclassified / Legacy" } }
+    val kinds = bill.lines.groupBy { natureLabel(it.nature) }
     return if (kinds.isEmpty()) places else places + ("Kind of cost" to if (kinds.size == 1) kinds.keys.first()
         else kinds.entries.joinToString("\n") { (kind, lines) -> "$kind · ${Money.format(Money.sum(lines.map { it.amountPaise }))}" })
 }
