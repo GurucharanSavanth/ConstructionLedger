@@ -149,6 +149,9 @@ def main():
         return result.returncode or 1
     (run / "summary.json").write_text(json.dumps(dict(**counts, cases=cases, gradle_exit=result.returncode), indent=2), encoding="utf-8")
     print(json.dumps(counts), flush=True)
+    for case in cases:
+        if case["status"] != "passed":
+            print(f"{case['status']}: {case['classname']}#{case['name']}", flush=True)
     return receipt_exit_code(result.returncode, counts)
 
 

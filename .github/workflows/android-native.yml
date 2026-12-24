@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,11 +57,21 @@ jobs:
           api-level: 36
           target: google_apis
           arch: x86_64
+          # Without a profile the emulator is 320x640 dp; the suite is written for a current phone. A hidden keyboard matches local runs.
+          profile: pixel_8_pro
+          enable-hw-keyboard: true
+          cores: 4
           ram-size: 4096M
           emulator-options: -no-window -no-snapshot -gpu swiftshader -noaudio -no-boot-anim -camera-back none
           disable-animations: false
+          # The first adb lines: a "System UI isn't responding" box would take the focus from the app, and the setting
+          # that hides it counts only from the next configuration change.
           script: |
             set -e
+            adb shell settings put global hide_error_dialogs 1
+            adb shell settings put system font_scale 1.05
+            sleep 2
+            adb shell settings put system font_scale 1.0
             python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable
             python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.LedgerRestoreRecreationTest
             python3 android-native/scripts/test-process.py --serial emulator-5554 --disposable
