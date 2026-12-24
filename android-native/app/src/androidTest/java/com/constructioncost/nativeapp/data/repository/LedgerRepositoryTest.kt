@@ -287,6 +287,23 @@ class LedgerRepositoryTest {
         } finally { repository.close() }
     }
 
+    @Test fun aFileCannotBeLinkedToADeletedBill() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            fun file(id: String) = AttachmentInfo(id, "project", "$id.txt", "text/plain", 1, "a".repeat(64), "$id.bin", 1)
+            repository.insertAttachment(file("receipt"))
+            for (id in listOf("deleted", "entered-again")) repository.saveExpense(ExpenseInput(id = id, projectId = "project",
+                description = "Cement", amountPaise = 500_000, date = "2026-12-24"))
+            repository.deleteExpense("deleted", 0)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.linkAttachment("receipt", expenseId = "deleted") } }
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.insertAttachments(listOf(file("import")), "deleted") } }
+            assertEquals(listOf("receipt"), repository.attachments("project").first().map { it.id })
+            repository.linkAttachment("receipt", expenseId = "entered-again")
+            assertEquals(listOf("EXPENSE" to "entered-again"), repository.attachmentLinks("receipt"))
+        } finally { repository.close() }
+    }
+
     @Test fun latePaymentReceiptCanBeUnlinkedWithoutDeletingOriginalOrMetadata() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)
@@ -758,6 +775,10 @@ class LedgerRepositoryTest {
             assertEquals(2, repository.calendarDayCounts("project", "2026-03-01", "2026-03-31").first().single().eventCount)
             repository.savePayment(PaymentInput(id = "payment", projectId = "project", amountPaise = 500, date = "2026-03-04", instalmentId = "plan"))
             assertEquals(3, repository.calendarDayCounts("project", "2026-03-01", "2026-03-31").first().single().eventCount)
+            // The calendar does not list a cancelled plan, so it must not mark its day either.
+            repository.saveInstalment(InstalmentInput(id = "tiles", projectId = "project", title = "Tiles", amountPaise = 500_000, dueDate = "2026-03-28"))
+            repository.cancelInstalment("tiles", 0)
+            assertEquals(listOf("2026-03-04" to 3), repository.calendarDayCounts("project", "2026-03-01", "2026-03-31").first().map { it.date to it.eventCount })
         } finally { repository.close() }
     }
 

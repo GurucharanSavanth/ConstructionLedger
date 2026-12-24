@@ -170,6 +170,87 @@ class ProjectDraftRecoveryTest {
         }
     }
 
+    @Test fun theFirstEntryAfterCreatingAProjectIsSavedInThatProject() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val repository = LedgerRepository.inMemory(instrumentation.targetContext)
+        val preferences = TestPreferences()
+        val models = ViewModelStore()
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            // What a saved purchase leaves behind.
+            val blank = EntryDraft.fresh("house", "Purchase")
+            val model = LedgerViewModel(instrumentation.targetContext, repository,
+                SavedStateHandle(mapOf("project" to "house", "draft" to blank.json())), preferences.store)
+            models.put("new-project", model)
+            withTimeout(5_000) { model.state.first { it.ready } }
+            // The project manager selects the new project while its own save is still running.
+            instrumentation.runOnMainSync {
+                model.command("Project saved") {
+                    repository.saveProject(ProjectInfo("shop", "Shop"))
+                    model.state.first { state -> state.projects.any { it.id == "shop" } }
+                    model.selectProject("shop")
+                }
+            }
+            withTimeout(5_000) { model.state.first { it.projectId == "shop" && !it.saving } }
+            instrumentation.runOnMainSync {
+                model.openNewEntry("Purchase") { }
+                assertFalse(model.state.value.pendingDraftReplacement)
+                assertEquals("shop", model.state.value.draft.projectId)
+                model.field("description", "Cement")
+                model.field("amount", "8000")
+                model.saveDraft { }
+            }
+            withTimeout(5_000) { model.state.first { !it.saving && (it.actionError != null || !it.draft.hasContent) } }
+            assertEquals(listOf(800_000L), repository.expenses("shop").first().map { it.amountPaise })
+            assertEquals(emptyList<Long>(), repository.expenses("house").first().map { it.amountPaise })
+        } finally {
+            instrumentation.runOnMainSync { models.clear() }
+            preferences.close()
+            repository.close()
+        }
+    }
+
+    /** After a save a blank draft is kept with that day's date. */
+    @Test fun aBlankEntryKeptSinceYesterdayOpensOnToday() = runBlocking<Unit> {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val repository = LedgerRepository.inMemory(instrumentation.targetContext)
+        val preferences = TestPreferences()
+        val models = ViewModelStore()
+        try {
+            repository.saveProject(ProjectInfo("a", "Project A"))
+            val today = LocalDate.now().toString()
+            val yesterday = LocalDate.now().minusDays(1).toString()
+            val kept = EntryDraft.fresh("a", "Purchase").with("date", yesterday)
+            assertFalse(kept.hasContent)
+            val model = LedgerViewModel(instrumentation.targetContext, repository,
+                SavedStateHandle(mapOf("project" to "a", "draft" to kept.json())), preferences.store)
+            models.put("blank", model)
+            withTimeout(5_000) { model.state.first { it.ready } }
+            var navigations = 0
+            instrumentation.runOnMainSync {
+                model.openNewEntry("Purchase") { navigations++ }
+                assertEquals(today, model.state.value.draft.date)
+                assertEquals(kept.id, model.state.value.draft.id)
+                model.field("date", yesterday)
+                model.openNewEntry("Payment") { navigations++ }
+                assertFalse(model.state.value.pendingDraftReplacement)
+                assertEquals("Payment", model.state.value.draft.kind)
+                assertEquals(today, model.state.value.draft.date)
+                // Once something is typed the chosen date is part of the entry.
+                model.field("date", yesterday)
+                model.field("amount", "5000")
+                model.openNewEntry("Payment") { navigations++ }
+                assertEquals(yesterday, model.state.value.draft.date)
+                assertEquals("5000", model.state.value.draft.get("amount"))
+                assertEquals(3, navigations)
+            }
+        } finally {
+            instrumentation.runOnMainSync { models.clear() }
+            preferences.close()
+            repository.close()
+        }
+    }
+
     @Test fun calendarDateUpdatesEmptyPlanAndProtectsPopulatedPlan() = runBlocking<Unit> {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val repository = LedgerRepository.inMemory(instrumentation.targetContext)

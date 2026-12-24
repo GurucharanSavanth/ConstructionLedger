@@ -310,7 +310,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val args = mutableListOf<Any?>(projectId)
         val conditions = mutableListOf("e.projectId=?")
         if (filter.query.isNotBlank()) {
-            conditions += "(e.description LIKE ? ESCAPE '!' OR e.note LIKE ? ESCAPE '!' OR e.invoiceNumber LIKE ? ESCAPE '!' OR v.name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id AND (l.description LIKE ? ESCAPE '!' OR l.legacyJson LIKE ? ESCAPE '!' OR l.nature LIKE ? ESCAPE '!')) OR EXISTS(SELECT 1 FROM classification_allocations a JOIN classifications c ON c.id=a.classificationId WHERE a.expenseId=e.id AND c.name LIKE ? ESCAPE '!'))"
+            // Only an imported line's evidence is searched. What the app writes there itself holds words nobody typed, such as "WORK" and "rate".
+            conditions += "(e.description LIKE ? ESCAPE '!' OR e.note LIKE ? ESCAPE '!' OR e.invoiceNumber LIKE ? ESCAPE '!' OR v.name LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM expense_lines l WHERE l.expenseId=e.id AND (l.description LIKE ? ESCAPE '!' OR (l.id LIKE 'legacy:bill:%' AND instr(l.legacyJson,'\"_native')=0 AND instr(l.legacyJson,'\"lineId\"')=0 AND l.legacyJson LIKE ? ESCAPE '!') OR l.nature LIKE ? ESCAPE '!')) OR EXISTS(SELECT 1 FROM classification_allocations a JOIN classifications c ON c.id=a.classificationId WHERE a.expenseId=e.id AND c.name LIKE ? ESCAPE '!'))"
             repeat(8) { args += likeNeedle(filter.query) }
         }
         if (filter.fromDate.isNotBlank()) { date(filter.fromDate); conditions += fromBound("e.date", filter.fromDate, filter.toDate); args += filter.fromDate }
@@ -390,6 +391,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val matching = expenseFilter?.let { expenseWhere(projectId,it) }
         val prefix = matching?.let { "${PROJECT_SETTLEMENT.replace("WITH ", "WITH RECURSIVE ")}${it.tree}, matchingExpenses AS (SELECT e.id FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId LEFT JOIN settlement s ON s.expenseId=e.id WHERE ${it.clause}) " }.orEmpty()
         val expenseCondition = if(matching==null) "" else " AND (event.type<>'EXPENSE' OR event.id IN (SELECT id FROM matchingExpenses))"
+        // Payments bring their refunds and reversals along, so a corrected payment is not counted twice; a search finds those by the payment's own words too.
+        val moneyBack = if (recordType == "PAYMENT") " OR event.type IN ('REFUND','REVERSAL')" else ""
         val statusCondition = when(settlementStatus) {
             "OVERDUE" -> " AND event.type='INSTALMENT' AND event.date NOT LIKE '+%' AND event.date<date('now','localtime') AND event.amountPaise>0 AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND NOT i.cancelled)"
             "SETTLED" -> " AND (event.type='EXPENSE' OR (event.type='INSTALMENT' AND event.amountPaise=0 AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND NOT i.cancelled)))"
@@ -410,12 +413,12 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             ) event WHERE (?='' OR ${fromBound("event.date", fromDate, toDate)}) AND (?='' OR ${toBound("event.date", toDate)})
                 AND (?='' OR event.title LIKE ? ESCAPE '!' OR event.vendorName LIKE ? ESCAPE '!' OR event.type LIKE ? ESCAPE '!'
                     OR (event.type='NOTE' AND EXISTS(SELECT 1 FROM activity_entries n WHERE n.id=event.id AND n.note LIKE ? ESCAPE '!'))
-                    OR (event.type IN ('PAYMENT','REFUND','REVERSAL') AND EXISTS(SELECT 1 FROM payments p WHERE p.id=event.id AND p.note LIKE ? ESCAPE '!'))
+                    OR (event.type IN ('PAYMENT','REFUND','REVERSAL') AND EXISTS(SELECT 1 FROM payments p LEFT JOIN payments o ON o.id=p.originalPaymentId WHERE p.id=event.id AND (p.note || ' ' || COALESCE(o.reference,'') || ' ' || COALESCE(o.note,'')) LIKE ? ESCAPE '!'))
                     OR (event.type='INSTALMENT' AND EXISTS(SELECT 1 FROM instalments i WHERE i.id=event.id AND i.note LIKE ? ESCAPE '!'))
                     OR (event.type='COMMITMENT' AND EXISTS(SELECT 1 FROM commitments c WHERE c.id=event.id AND c.note LIKE ? ESCAPE '!'))
                     OR (event.type='ATTACHMENT' AND EXISTS(SELECT 1 FROM attachments d WHERE d.id=event.id AND (d.notes || ' ' || d.category || ' ' || d.work || ' ' || d.place || ' ' || d.revisionLabel) LIKE ? ESCAPE '!'))
                     ${if(matching!=null) "OR event.type='EXPENSE'" else ""})
-                AND (? IS NULL OR event.type=?) $expenseCondition $statusCondition $cursorCondition ORDER BY $order LIMIT ? OFFSET ?""",
+                AND (? IS NULL OR event.type=?$moneyBack) $expenseCondition $statusCondition $cursorCondition ORDER BY $order LIMIT ? OFFSET ?""",
             *((matching?.args.orEmpty()) + listOf(projectId, if (includeExpenses) 1 else 0, projectId, projectId, projectId, projectId, projectId,
             fromDate, fromDate, toDate, toDate, query.trim(), needle, needle, needle, needle, needle, needle, needle, needle, recordType, recordType) + cursorArgs + listOf(limit, offset)).toTypedArray()))
     }
@@ -426,7 +429,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             SELECT date FROM expenses WHERE projectId=? AND date BETWEEN ? AND ?
             UNION ALL SELECT date FROM payments WHERE projectId=? AND date BETWEEN ? AND ?
             UNION ALL SELECT date FROM activity_entries WHERE projectId=? AND date BETWEEN ? AND ?
-            UNION ALL SELECT dueDate FROM instalments WHERE projectId=? AND dueDate BETWEEN ? AND ?
+            UNION ALL SELECT dueDate FROM instalments WHERE projectId=? AND NOT cancelled AND dueDate BETWEEN ? AND ?
             UNION ALL SELECT date FROM commitments WHERE projectId=? AND date BETWEEN ? AND ?
             UNION ALL SELECT date(createdAt/1000,'unixepoch','localtime') FROM attachments WHERE projectId=? AND date(createdAt/1000,'unixepoch','localtime') BETWEEN ? AND ?
             ) GROUP BY date""", projectId, fromDate, toDate, projectId, fromDate, toDate,
@@ -747,9 +750,12 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         save("expenses", next)
         replaceChildren("expense_lines", "expenseId", input.id, input.lines.map { json("id" to it.id, "expenseId" to input.id, "description" to it.description, "amountPaise" to it.amountPaise, "mode" to it.mode, "quantity" to it.quantity, "rate" to it.rate, "multiplier" to it.multiplier, "quantityUnit" to it.quantityUnit, "rateUnit" to it.rateUnit, "legacyJson" to it.legacyJson, "nature" to it.nature) })
         replaceChildren("classification_allocations", "expenseId", input.id, input.classifications.map { json("id" to newId(), "expenseId" to input.id, "classificationId" to it.classificationId, "dimension" to it.dimension, "amountPaise" to it.amountPaise) })
-        rows("SELECT * FROM attachment_links WHERE expenseId=?", input.id).filter { it.getString("attachmentId") !in input.attachmentIds }
+        // Files can be linked and unlinked in Files while an edit is open, which leaves the bill's revision as it is.
+        val opened = input.openedAttachmentIds
+        rows("SELECT * FROM attachment_links WHERE expenseId=?", input.id)
+            .filter { val file = it.getString("attachmentId"); file !in input.attachmentIds && (opened == null || file in opened) }
             .forEach(::unlink)
-        input.attachmentIds.forEach { link(it, input.id, null, null) }
+        input.attachmentIds.filter { opened == null || it !in opened }.forEach { link(it, input.id, null, null) }
         require(input.paidPaise in 0..input.amountPaise)
         if (input.paidPaise > 0) savePaymentInternal(PaymentInput(id = "${input.id}-payment", idempotencyKey = "${input.idempotencyKey}-payment", projectId = input.projectId, amountPaise = input.paidPaise, date = input.date, vendorId = input.vendorId, reference = input.paymentReference, instalmentId = input.instalmentId, allocations = listOf(PaymentAllocationInput(input.id, input.paidPaise))))
         aggregateCheck(input.projectId); input.id
@@ -1056,11 +1062,19 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val commitment = related("commitments", input.commitmentId, input.projectId, input.vendorId)
         val before = row("instalments", input.id)
         require(commitment == null || !commitment.getBoolean("archived") || before?.nullable("commitmentId") == input.commitmentId) { "This agreement is archived; choose an active agreement" }
-        before?.let { require(it.getString("projectId") == input.projectId && !it.getBoolean("cancelled")); require(planPaid(input.id) <= input.amountPaise); require(it.nullable("vendorId") == input.vendorId || planPaid(input.id) == 0L) }
+        before?.let {
+            require(it.getString("projectId") == input.projectId && !it.getBoolean("cancelled"))
+            val paid = planPaid(input.id)
+            require(paid <= input.amountPaise) { "${Money.format(paid)} is already paid on this plan. The amount cannot be lower." }
+            require(it.nullable("vendorId") == input.vendorId || paid == 0L) { "The supplier of a plan cannot be changed after a payment." }
+        }
         require(before != null || input.revision == null) { "Saved instalment no longer exists; discard this stale edit or create a new entry" }
         save("instalments", json("id" to input.id, "projectId" to input.projectId, "title" to input.title, "amountPaise" to input.amountPaise, "dueDate" to input.dueDate, "commitmentId" to input.commitmentId, "vendorId" to input.vendorId, "cancelled" to false, "remind" to input.remind, "revision" to revision(before, input.revision), "note" to input.note))
         save("reminders", json("id" to reminderId(input.id), "instalmentId" to input.id, "enabled" to input.remind, "leadDays" to input.reminderDays))
-        savePlannedClassifications("INSTALMENT", input.id, input.projectId, input.classificationIds, before == null)
+        val classes = if (input.classificationIds == null || input.classificationDimensions == null) input.classificationIds else
+            rows("SELECT p.classificationId,c.kind FROM planned_classifications p JOIN classifications c ON c.id=p.classificationId WHERE p.instalmentId=? ORDER BY p.id", input.id)
+                .filter { dimension(it.getString("kind")) !in input.classificationDimensions }.map { it.getString("classificationId") } + input.classificationIds
+        savePlannedClassifications("INSTALMENT", input.id, input.projectId, classes, before == null)
         checkPlannedReferences(instalmentId = input.id)
         if (checkCommitment && commitment != null) require(scalar("SELECT COALESCE(SUM(amountPaise),0) value FROM instalments WHERE commitmentId=? AND NOT cancelled", input.commitmentId) <= commitment.getLong("amountPaise")) { "Schedule exceeds commitment" }
         aggregateCheck(input.projectId); return input.id
@@ -1154,7 +1168,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     private fun link(attachmentId: String, expenseId: String?, paymentId: String?, noteId: String?) {
         require(listOf(expenseId, paymentId, noteId).count { it != null } == 1) { "Choose one attachment target" }
         val attachment = row("attachments", attachmentId) ?: error("Attachment missing"); val project = attachment.getString("projectId")
-        related("expenses", expenseId, project); related("payments", paymentId, project); related("activity_entries", noteId, project)
+        val expense = related("expenses", expenseId, project); related("payments", paymentId, project); related("activity_entries", noteId, project)
+        require(expense == null || !expense.getBoolean("voided")) { "This bill was deleted. Choose another entry." }
         if (scalar("SELECT COUNT(*) value FROM attachment_links WHERE attachmentId=? AND expenseId IS ? AND paymentId IS ? AND noteId IS ?", attachmentId, expenseId, paymentId, noteId) == 0L)
             save("attachment_links", json("id" to newId(), "attachmentId" to attachmentId, "expenseId" to expenseId, "paymentId" to paymentId, "noteId" to noteId))
     }

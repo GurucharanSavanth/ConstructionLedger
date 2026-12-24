@@ -265,6 +265,35 @@ class MoneyPathsTest {
             added(before, after, "payment_allocations").single().pick("paymentId", "expenseId", "amountPaise"))
     }
 
+    @Test fun theAppsOwnWordsGoWithTheBillOrPlanTakenOffInTheSecondRow() {
+        val vm = paymentForm()
+        reach(hasText("A plan")).performClick()
+        reach(hasText("Plan One")).performClick()
+        vm.linked("", "p1")
+        reach(hasText("Is there a bill for this work?")).performClick()
+        inDialog("Cement").performClick()
+        vm.linked("cement", "p1")
+        // As the form opens when the bill's own page is where paying was chosen.
+        compose.runOnUiThread { vm.field("description", "Payment for Cement") }
+        reach(hasText("Is there a bill for this work?")).performClick()
+        inDialog("No bill").performClick()
+        vm.linked("", "p1")
+        assertEquals("", vm.state.value.draft.get("description"))
+
+        reach(hasText("A bill")).performClick()
+        reach(hasText("Cement")).performClick()
+        vm.linked("cement", "p1")
+        compose.runOnUiThread { vm.field("description", "Payment for Plan One") }
+        reach(hasText("Is this also a planned payment?")).performClick()
+        inDialog("Not a planned payment").performClick()
+        vm.linked("cement", "")
+        val before = rows()
+        saveEntry()
+
+        assertEquals(listOf("500000", "null", "x", ""),
+            added(before, rows(), "payments").single().pick("amountPaise", "instalmentId", "vendorId", "note"))
+    }
+
     // --- A saved contract
 
     @Test fun editingAContractWithAPaidInstalmentKeepsEveryInstalment() {

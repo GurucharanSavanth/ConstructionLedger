@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.first
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 /** One thing that needs doing. [line] is how it reads when something else leads the card. */
 private class Need(val status: String, val title: String, val amountPaise: Long, val action: String,
@@ -63,9 +62,13 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val journal = remember(project) { vm.repository.journal(project, ExpenseFilter(postedOnly = true), includeAudits = false, limit = 500) }.readLedger(vm)
     // ponytail: loads every payment, as the advance and payment screens do; add a per-payment balance query if it shows in traces.
     val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm)
-    val owed = vendors.filter { it.outstandingPaise > 0 }.sortedByDescending { it.outstandingPaise }.take(3)
+    // Bills that name no supplier are owed too; Suppliers ranks them the same way. A blank id stands for them.
+    fun unpaidOf(id: String) = ExpenseFilter(vendorId = id.ifBlank { null }, missingVendor = id.isBlank(), status = "OUTSTANDING")
+    val unnamed = remember(project) { vm.repository.filteredExpenseSummary(project, unpaidOf("").copy(postedOnly = true)) }.readLedger(vm)
+    val owed = (vendors + VendorInfo("", project, NO_SUPPLIER, outstandingPaise = unnamed?.outstandingPaise ?: 0L))
+        .filter { it.outstandingPaise > 0 }.sortedByDescending { it.outstandingPaise }.take(3)
     val unpaidBills = ledgerLookup(vm, project, owed.map { it.id }, revision) {
-        owed.associate { it.id to vm.repository.filteredExpenseSummary(project, ExpenseFilter(vendorId = it.id, status = "OUTSTANDING", postedOnly = true)).first().count }
+        owed.associate { it.id to vm.repository.filteredExpenseSummary(project, unpaidOf(it.id).copy(postedOnly = true)).first().count }
     }?.value
     // Files are attached to entries, so they would crowd out the entry itself.
     val recent = journal.orEmpty().map { it.event }.filter { it.type != "ATTACHMENT" }.take(2)
@@ -147,7 +150,7 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
                 owed.forEach { vendor ->
                     val count = unpaidBills?.get(vendor.id)
                     LedgerLine(vendor.name, count?.let { "$it unpaid ${if (it == 1) "bill" else "bills"}" }.orEmpty(), vendor.outstandingPaise, lead = {}) {
-                        activity(ExpenseFilter(vendorId = vendor.id, status = "OUTSTANDING"))
+                        activity(unpaidOf(vendor.id))
                     }
                 }
             }
@@ -273,7 +276,7 @@ internal fun EnteredLine(row: ActivityRow, bill: ExpenseRow?, notOnBillPaise: Lo
         row.type == "EXPENSE" -> "Bill, ${row.party.ifBlank { "no supplier" }}"
         row.type == "PAYMENT" -> row.party.ifBlank { "No supplier" }
         cash -> listOf(eventLabel(row.type), row.party).filter(String::isNotBlank).joinToString(", ")
-        row.type == "INSTALMENT" -> "Planned for " + runCatching { LocalDate.parse(row.date).format(DateTimeFormatter.ofPattern("d MMM")) }.getOrDefault(row.date)
+        row.type == "INSTALMENT" -> "Planned for ${dayWords(row.date, today)}"
         else -> eventLabel(row.type)
     }
     val status = when {

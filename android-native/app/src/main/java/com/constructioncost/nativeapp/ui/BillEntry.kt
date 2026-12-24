@@ -168,13 +168,17 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
 
     fun slipFacts(): List<Pair<String, String>> {
         val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
+        // What will be stored: on an invoice that can be its lines' own categories and not the one picked for the bill.
+        val stored = runCatching { LedgerViewModel.expense(draft, checkPaid = false).classifications.groupBy({ it.dimension }, { it.classificationId }) }.getOrNull()
+        fun category(dimension: String): String? = if (stored == null) classValue(dimension)
+            else stored[dimension]?.let { ids -> ids.singleOrNull()?.let { paths[it] ?: it } ?: "Split across ${ids.size}" }
         return listOfNotNull(
             words.fact to (vendor ?: "Not set"),
             "Date" to longDateWords(draft.date),
             draft.get("invoiceNumber").takeIf { it.isNotBlank() }?.let { "Bill number" to it },
-            (byKey["COST"]?.value ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
-            byKey["WORK"]?.value?.let { "Stage" to it },
-            byKey["PLACE"]?.value?.let { "Place" to it },
+            (category("COST") ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
+            category("WORK")?.let { "Stage" to it },
+            category("PLACE")?.let { "Place" to it },
             byKey["nature"]?.value?.let { "Kind of cost" to it },
             byKey["quantity"]?.value?.let { "Quantity" to it },
             byKey["receipt"]?.let { detail -> detail.value?.let { detail.label to it } },
@@ -236,7 +240,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                 if (legacy) item(key = "legacy") {
                     BillCard {
                         Text("Original invoice lines and calculation evidence are preserved. Use Edit invoice lines to change their amounts; unchanged lines retain their evidence.")
-                        SoftButton("Edit invoice lines") { change("invoiceLines", draft.get("originalLines")); change("originalLines", "") }
+                        SoftButton("Edit invoice lines") { LedgerViewModel.openInvoiceLines(draft).forEach { (key, value) -> change(key, value) } }
                     }
                 }
                 item(key = "main") {

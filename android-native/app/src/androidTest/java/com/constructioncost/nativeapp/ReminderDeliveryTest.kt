@@ -86,6 +86,9 @@ class ReminderDeliveryTest {
                 manager.activeNotifications.count { it.notification.channelId == "local_instalments" } <= 22)
             val summary = posted().single { it.tag == ReminderScheduler.OVERFLOW_TAG }
             assertTrue(summary.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().startsWith("31 more payment reminders"))
+            // It names a place by the word the app shows for it.
+            assertTrue(summary.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                .contains("Open the app and look at Ledger, Plans for each project."))
             val firstPosts = posted().associate { it.tag to it.postTime }
             val history = JSONObject(base.ledgerPreferences.data.first()[deliveriesKey]!!).getJSONObject("entries")
             assertEquals(21, history.length())

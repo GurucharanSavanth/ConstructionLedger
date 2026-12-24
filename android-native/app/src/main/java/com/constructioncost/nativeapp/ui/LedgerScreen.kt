@@ -78,6 +78,9 @@ internal fun allFilter(filter: ExpenseFilter) = if (filter.status != "OVERDUE") 
 internal fun billsFilter(filter: ExpenseFilter) = filter.copy(postedOnly = true,
     status = when (filter.status) { "SETTLED" -> "PAID"; "BILLS", "PAYMENT", "OVERDUE" -> "ALL"; else -> filter.status })
 
+/** Whether [filter] leaves out any posted bill; the order they are listed in does not. */
+internal fun narrowsBills(filter: ExpenseFilter) = billsFilter(filter) != ExpenseFilter(sort = filter.sort, postedOnly = true)
+
 internal fun filterError(filter: ExpenseFilter): String? = when {
     filter.query.length > 200 -> "Search must be 200 characters or less."
     filter.fromDate.isNotBlank() && runCatching { typedDate(filter.fromDate) }.isFailure -> "Enter a valid from date."
@@ -307,8 +310,8 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
                 itemsIndexed(shown, key = { _, bill -> "bill-${bill.id}" }) { index, bill ->
                     val partly = bill.settledPaise > 0 && bill.outstandingPaise > 0
                     val selected = open == "EXPENSE/${bill.id}"
-                    if (table) BillTableRow(bill, Modifier.cardRow(false, index == shown.lastIndex), selected, divider = index > 0) { detail(bill.id, "EXPENSE") }
-                    else LedgerLine(bill.description, bill.vendorName.ifBlank { "No supplier" }, bill.amountPaise, lead = { DateLead(bill.date) },
+                    if (table) BillTableRow(bill, today, Modifier.cardRow(false, index == shown.lastIndex), selected, divider = index > 0) { detail(bill.id, "EXPENSE") }
+                    else LedgerLine(bill.description, bill.vendorName.ifBlank { "No supplier" }, bill.amountPaise, lead = { DateLead(bill.date, today) },
                         modifier = Modifier.cardRow(index == 0, index == shown.lastIndex), status = billState(bill), warn = bill.outstandingPaise > 0,
                         bar = if (partly) bill.settledPaise to bill.amountPaise else null, divider = index > 0, selected = selected) { detail(bill.id, "EXPENSE") }
                 }
@@ -318,7 +321,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
     }
     }
     // The sheet's search keeps the supplier, material or cost head the list is narrowed to.
-    if (sheet) FilterSheet("Filter bills", filter, classes, error, today, setFilter, { sheet = false }) {
+    if (sheet) FilterSheet(vm, "Filter bills", filter, classes, error, today, setFilter, { sheet = false }) {
         LedgerSearchBar("Search supplier, item, category, invoice or room...", "Search bills", filter.query, { setFilter(filter.copy(query = it.take(200))) })
     }
 }
@@ -433,7 +436,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 item(key = "gap") { Spacer(Modifier.height(8.dp)) }
                 itemsIndexed(contracts, key = { _, contract -> "contract-${contract.id}" }) { index, contract ->
                     LedgerLine(contract.title, vendors.firstOrNull { it.id == contract.vendorId }?.name.orEmpty(), contract.amountPaise,
-                        lead = { DateLead(contract.date) }, modifier = Modifier.cardRow(index == 0, index == contracts.lastIndex),
+                        lead = { DateLead(contract.date, today) }, modifier = Modifier.cardRow(index == 0, index == contracts.lastIndex),
                         style = AmountStyle.PLANNED, divider = index > 0, selected = open == "COMMITMENT/${contract.id}") { detail(contract.id, "COMMITMENT") }
                 }
             }
@@ -447,7 +450,7 @@ private fun LedgerPlans(vm: LedgerViewModel, view: String, show: (String) -> Uni
                 itemsIndexed(rows, key = { _, plan -> "plan-${plan.id}" }) { index, plan ->
                     val closed = plan.cancelled || plan.outstandingPaise <= 0
                     LedgerLine(plan.title, scheduleNote(plan, today, state.reminders), if (closed) plan.amountPaise else plan.outstandingPaise,
-                        lead = { DateLead(plan.dueDate) }, modifier = Modifier.cardRow(index == 0, index == rows.lastIndex),
+                        lead = { DateLead(plan.dueDate, today) }, modifier = Modifier.cardRow(index == 0, index == rows.lastIndex),
                         style = when { closed -> AmountStyle.PLAIN; epochDay(plan.dueDate) < today.toEpochDay() -> AmountStyle.LATE; else -> AmountStyle.PLANNED },
                         divider = index > 0, selected = open == "INSTALMENT/${plan.id}") { detail(plan.id, "INSTALMENT") }
                 }

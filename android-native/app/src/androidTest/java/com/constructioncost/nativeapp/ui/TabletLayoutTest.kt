@@ -143,6 +143,21 @@ class TabletLayoutTest {
         assertTrue("$review is not under $slip", review.left >= slip.left && review.top >= slip.bottom)
     }
 
+    @Test fun theRailsLedgerReturnsFromAnOpenFormToTheLedger() {
+        start(wide = true)
+        tab("Ledger")
+        open(row("TMT steel"))
+        await(title("Bill details"))
+        val pane = hasScrollToNodeAction() and !hasAnyDescendant(hasTestTag("books"))
+        await(pane)
+        compose.onNode(pane).performScrollToNode(hasText("Edit bill"))
+        compose.onNodeWithText("Edit bill").performClick()
+        await(hasTestTag("live-slip"))
+        tab("Ledger")
+        await(hasTestTag("books"))
+        gone(hasTestTag("live-slip"))
+    }
+
     @Test fun aNarrowScreenStillOpensARecordOverTheLedger() {
         start(wide = false)
         tab("Ledger")

@@ -502,15 +502,16 @@ internal fun FilledRows(details: List<FilledDetail>, modifier: Modifier = Modifi
 /** How a ledger line's amount is drawn. A plan is pencilled in (dashed): it is not money yet. */
 internal enum class AmountStyle { PLAIN, CASH_OUT, PLANNED, LATE }
 
-/** The date column that leads a ledger line. */
+/** The date column that leads a ledger line, with the year when it is not [today]'s. */
 @Composable
-internal fun DateLead(iso: String) {
+internal fun DateLead(iso: String, today: LocalDate = LocalDate.now()) {
     val day = runCatching { LocalDate.parse(iso) }.getOrNull()
-    // Room for the widest month at this text size, so every row's words start at one edge.
-    val widest = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() } * 2.2f
+    // Room for the widest month or a year at this text size, so every row's words start at one edge.
+    val widest = with(LocalDensity.current) { MaterialTheme.typography.labelMedium.fontSize.toDp() } * 2.4f
     Column(Modifier.widthIn(min = maxOf(40.dp, widest))) {
         Text(day?.dayOfMonth?.toString() ?: "–", fontSize = 18.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
         Text(day?.format(DateTimeFormatter.ofPattern("MMM")).orEmpty(), color = WebColors.muted, style = MaterialTheme.typography.labelMedium)
+        if (day != null && day.year != today.year) Text(day.year.toString(), color = WebColors.muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 

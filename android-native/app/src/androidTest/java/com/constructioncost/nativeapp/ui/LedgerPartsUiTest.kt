@@ -190,6 +190,16 @@ class LedgerPartsUiTest {
         compose.onNodeWithText("Yesterday").assertIsNotSelected()
     }
 
+    @Test fun aLineFromAnotherYearSaysItsYear() {
+        val today = LocalDate.of(2026, 12, 24)
+        show {
+            LedgerLine("Sand last year", "No supplier", 300_000L, { DateLead("2025-12-24", today) }) {}
+            LedgerLine("Sand this year", "No supplier", 300_000L, { DateLead("2026-12-24", today) }) {}
+        }
+        compose.onNodeWithText("Sand last year").assert(hasText("24")).assert(hasText("2025"))
+        compose.onNodeWithText("Sand this year").assert(hasText("24")).assert(!hasText("2026"))
+    }
+
     @Test fun detailChipsRowsAndLedgerLinesAreNamedButtons() {
         val opened = mutableListOf<String>()
         show {

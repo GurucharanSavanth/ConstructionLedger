@@ -47,6 +47,7 @@ import com.constructioncost.nativeapp.domain.MonthlyRow
 import com.constructioncost.nativeapp.domain.epochDay
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -60,6 +61,14 @@ internal fun previousMonthRow(rows: List<MonthlyRow>, month: YearMonth): Monthly
     val key = runCatching { monthKey(month.minusMonths(1)) }.getOrNull() ?: return null
     return rows.firstOrNull { it.month == key }
 }
+
+/** The year under each column: on the first, then only where it changes. Months without records are missing, so a new year need not start in January. */
+internal fun chartYears(months: List<YearMonth>): List<String> =
+    months.mapIndexed { index, month -> if (index > 0 && months[index - 1].year == month.year) "" else month.year.toString() }
+
+/** "December", with the year when it is not [thisYear]. */
+internal fun monthWords(month: YearMonth, thisYear: Int, locale: Locale): String =
+    month.format(DateTimeFormatter.ofPattern(if (month.year == thisYear) "MMMM" else "MMMM yyyy", locale))
 
 /** Quiet months drawn flat in all, so far-apart restored dates cannot exhaust memory. Ledgers under about a century are drawn whole. */
 internal const val MAX_FILLED_MONTHS = 1200L
@@ -200,7 +209,8 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
         val maximum = max(0L, months.maxOf { max(it.recordedPaise, it.paidPaise) })
         val locale = LocalConfiguration.current.locales[0]
         val longFormat = DateTimeFormatter.ofPattern("MMM yyyy", locale)
-        val fullFormat = DateTimeFormatter.ofPattern("MMMM", locale)
+        val thisYear = rememberLedgerDate().today.year
+        val years = chartYears(months.map { YearMonth.parse(it.month) })
         val shortFormat = DateTimeFormatter.ofPattern("MMM", locale)
         var picked by rememberSaveable { mutableStateOf<String?>(null) }
         val selected = months.firstOrNull { it.month == picked } ?: months.last()
@@ -208,12 +218,12 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
         // Compared only with the calendar month before, so a gap in the record never reads as a trend.
         val before = previousMonthRow(rows, month)
         Column {
-            Text(month.format(fullFormat), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+            Text(monthWords(month, thisYear, locale), color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
             Text("${Money.format(selected.recordedPaise)} billed, ${Money.format(kotlin.math.abs(selected.paidPaise))} ${if (selected.paidPaise < 0) "returned" else "paid"}",
                 style = MaterialTheme.typography.titleLarge)
             before?.let {
                 val change = Math.subtractExact(selected.recordedPaise, it.recordedPaise)
-                val earlier = YearMonth.parse(it.month).format(fullFormat)
+                val earlier = monthWords(YearMonth.parse(it.month), thisYear, locale)
                 Text(if (change == 0L) "Same as $earlier" else
                     "${Money.format(kotlin.math.abs(change))} ${if (change > 0) "more" else "less"} than $earlier", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
@@ -251,7 +261,7 @@ internal fun MonthlyCashChart(rows: List<MonthlyRow>) {
                             drawLine(WebColors.track, Offset(0f, baseline), Offset(size.width, baseline), 2.dp.toPx())
                         }
                         Text(each.format(shortFormat), Modifier.padding(top = 6.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium)
-                        Text(if (position == 0 || each.monthValue == 1) each.year.toString() else "", Modifier.padding(bottom = 6.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
+                        Text(years[position], Modifier.padding(bottom = 6.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
                     }
                 }
             }

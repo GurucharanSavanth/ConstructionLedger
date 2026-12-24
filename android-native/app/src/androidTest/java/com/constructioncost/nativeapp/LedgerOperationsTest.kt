@@ -1,5 +1,10 @@
 package com.constructioncost.nativeapp
 
+import android.Manifest
+import android.app.NotificationManager
+import android.os.Build
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -9,19 +14,24 @@ import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.repository.SnapshotFinancials
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.ClassificationInfo
+import com.constructioncost.nativeapp.domain.DocumentImportDetails
+import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.CameraCaptures
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
+import com.constructioncost.nativeapp.ui.ledgerPreferences
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 import java.io.File
 import java.math.BigInteger
+import java.time.LocalDate
 import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
@@ -97,6 +107,64 @@ class LedgerOperationsTest {
                 AttachmentStore(app, repository).deleteProject(project)
                 operations.acknowledge()
             }
+        }
+    }
+
+    @Test fun aNewRevisionOfADrawingIsSavedAsADrawing() = runBlocking<Unit> {
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val project = "revision-${UUID.randomUUID()}"
+        val source = Uri.parse("content://${instrumentation.context.packageName}.fault/unicode.txt")
+        val store = AttachmentStore(app, app.repository)
+        val operations = LedgerOperations(app)
+        app.repository.saveProject(ProjectInfo(project, "Revision fixture"))
+        try {
+            val first = store.importDocuments(listOf(source), project, details = DocumentImportDetails("Architectural drawings",
+                "Approved for construction", "R0", "Masonry", "Ground floor", "First issue")).single()
+            instrumentation.runOnMainSync { operations.importRevision(source, project, first.id) }
+            val done = withTimeout(30_000) { operations.state.first { !it.busy && it.message != null } }
+            assertTrue(done.message, done.message.orEmpty().startsWith("Revision imported"))
+            val revision = app.repository.attachments(project).first().single { it.parentId == first.id }
+            assertEquals(listOf("Architectural drawings", "Masonry", "Ground floor"), listOf(revision.category, revision.work, revision.place))
+            // What was said of the first issue is not claimed for the new one.
+            assertEquals(listOf("", "", ""), listOf(revision.status, revision.revisionLabel, revision.notes))
+        } finally {
+            store.deleteProject(project)
+            operations.acknowledge()
+        }
+    }
+
+    @Test fun deletingAProjectWithdrawsItsPostedReminder() = runBlocking<Unit> {
+        check(app.packageName.endsWith(".verification")) { "Use the disposable verification application" }
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val project = "reminded-${UUID.randomUUID()}"
+        val plan = "$project-plan"
+        val preferences = app.ledgerPreferences
+        val previous = preferences.data.first()
+        val manager = app.getSystemService(NotificationManager::class.java)
+        fun shown() = manager.activeNotifications.any { it.tag == plan }
+        val operations = LedgerOperations(app)
+        try {
+            if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+            preferences.edit {
+                it[stringPreferencesKey("settings")] = JSONObject().put("reminders", true).toString()
+                it.remove(stringPreferencesKey("reminder_deliveries"))
+            }
+            app.repository.saveProject(ProjectInfo(project, "House"))
+            app.repository.saveInstalment(InstalmentInput(id = plan, projectId = project, title = "Plumbing",
+                amountPaise = 2_000_000, dueDate = LocalDate.now().toString(), remind = true))
+            ReminderScheduler.notifyDue(app, app.repository)
+            withTimeout(10_000) { while (!shown()) kotlinx.coroutines.delay(50) }
+            instrumentation.runOnMainSync { operations.deleteProject(project) }
+            val done = withTimeout(30_000) { operations.state.first { !it.busy && it.message != null } }
+            assertEquals("Project deleted permanently", done.message)
+            withTimeout(10_000) { while (shown()) kotlinx.coroutines.delay(50) }
+        } finally {
+            manager.cancel(plan, 0)
+            preferences.edit { it.clear(); it.plusAssign(previous) }
+            if (app.repository.projects.first().any { it.id == project }) AttachmentStore(app, app.repository).deleteProject(project)
+            operations.acknowledge()
         }
     }
 

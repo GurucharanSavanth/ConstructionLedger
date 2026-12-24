@@ -66,12 +66,16 @@ internal fun PaymentForm(form: PayContext) {
         if (from != null && draft.get("description") == "Payment for $from") form.change("description", to?.let { "Payment for $it" }.orEmpty())
     }
     fun supplier(id: String?, name: String = form.vendorName(id)) { form.change("vendor", id.orEmpty()); form.change("supplierName", name) }
+    /** A record without a supplier leaves the one already chosen, unless that came with the record it [replaces]. */
+    fun supplierOf(id: String?, name: String, replaces: String?) {
+        if (id != null || draft.get("vendor").isNotBlank() && draft.get("vendor") == replaces) supplier(id, name)
+    }
     fun lower(to: Long) {
         if (typed.isBlank() || amount != null && amount > to) form.change("amount", filledAmount(to))
     }
     fun pickBill(row: ExpenseRow?, main: Boolean) {
         takenOff = ""
-        if (main) retitle(bill?.description, row?.description)
+        retitle(bill?.description, row?.description)
         form.change("expense", row?.id.orEmpty())
         form.change("expenseLabel", row?.let { "${it.description} · ${it.vendorName} · ${Money.format(it.outstandingPaise)}" }.orEmpty())
         if (row == null) return
@@ -80,7 +84,7 @@ internal fun PaymentForm(form: PayContext) {
             // The app's own "Payment for" text goes with the record that is taken off, or the note would name it.
             if (clash) { retitle(plan?.title, row.description); form.change("instalment", "") }
             val vendor = row.vendorId ?: plan?.vendorId?.takeUnless { clash }
-            supplier(vendor, row.vendorName.ifBlank { form.vendorName(vendor) })
+            supplierOf(vendor, row.vendorName.ifBlank { form.vendorName(vendor) }, bill?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
             if (clash) takenOff = "The planned payment was taken off: it is for another supplier."
         } else {
@@ -90,13 +94,14 @@ internal fun PaymentForm(form: PayContext) {
     }
     fun pickPlan(row: InstalmentRow?, main: Boolean) {
         takenOff = ""
-        if (main) retitle(plan?.title, row?.title)
+        retitle(plan?.title, row?.title)
         form.change("instalment", row?.id.orEmpty())
         if (row == null) return
         if (main) {
             val clash = row.vendorId != null && bill?.vendorId != null && bill.vendorId != row.vendorId
             if (clash) { retitle(bill?.description, row.title); form.change("expense", ""); form.change("expenseLabel", "") }
-            supplier(row.vendorId ?: bill?.vendorId?.takeUnless { clash })
+            val vendor = row.vendorId ?: bill?.vendorId?.takeUnless { clash }
+            supplierOf(vendor, form.vendorName(vendor), plan?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
             if (clash) takenOff = "The bill was taken off: it is for another supplier."
         } else {

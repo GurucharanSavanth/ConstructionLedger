@@ -110,9 +110,11 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
         if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
         if (destination == "payments") ledger = ledger.forProject(state.projectId).copy(view = "CASH")
-        // Search and settings sit on top of a tab; saved with it, they would come back in its place. Each pop removes only the
+        // Search, settings and projects sit on top of a tab; saved with it, they would come back in its place. Each pop removes only the
         // nearest one (and what is above it), so go on until none is left, whatever order they were opened in.
-        if (destination in webDestinations.map { it.first }) { while (nav.popBackStack("search", true) || nav.popBackStack("settings", true)) { } }
+        if (destination in webDestinations.map { it.first }) { while (nav.popBackStack("search", true) || nav.popBackStack("settings", true) || nav.popBackStack("projects", true)) { } }
+        // A tab's own button closes what is open over the tab; saving and restoring it would only bring that back.
+        if (restore && destination != "home" && nav.popBackStack(destination, false)) return
         nav.navigateIfGraphReady(destination) {
         // Home restores nothing: what Home opens sits on top of it, and would come straight back.
         if(destination in webDestinations.map{it.first}) {popUpTo("home"){saveState=true};restoreState=restore && destination!="home"}

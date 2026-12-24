@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 
-private const val NO_SUPPLIER = "No supplier named"
+internal const val NO_SUPPLIER = "No supplier named"
 
 /** One supplier's money and the records behind it. In [money], cash is what was paid and recorded cost is what was billed. */
 internal data class SupplierBook(val money: MoneySplit, val lines: List<SupplierLine>)

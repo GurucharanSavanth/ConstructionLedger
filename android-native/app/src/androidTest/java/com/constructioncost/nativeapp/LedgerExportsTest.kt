@@ -37,6 +37,43 @@ class LedgerExportsTest {
         } finally { file.delete(); repository.close() }
     }
 
+    private suspend fun csvRows(repository: LedgerRepository): List<List<String>> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = File(context.cacheDir, "csv-${UUID.randomUUID()}.csv")
+        return try {
+            LedgerExports.csv(context.contentResolver, Uri.fromFile(file), repository, "house")
+            file.readLines().drop(1).map { line -> Regex("\"((?:[^\"]|\"\")*)\"(?:,|$)").findAll(line).map { it.groupValues[1] }.toList() }
+        } finally { file.delete() }
+    }
+    private fun List<String>.at(column: String) = this[LedgerExports.csvHeader.indexOf(column)]
+
+    @Test fun aDeletedBillsCategoryIsLabelledVoidedAndAddsNothingToTheCategorySum() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            repository.saveClassification(ClassificationInfo("head", "house", "Cement", "COST_HEAD"))
+            listOf("gone" to 1_000_000L, "kept" to 250_000L).forEach { (id, paise) ->
+                repository.saveExpense(ExpenseInput(id = id, projectId = "house", description = "Cement bags", amountPaise = paise, date = "2026-01-01",
+                    classifications = listOf(ClassificationPart("head", "COST", paise))))
+            }
+            repository.deleteExpense("gone", 0)
+            assertEquals(mapOf("Voided classification allocation" to "", "Classification allocation" to "2500.00"),
+                csvRows(repository).filter { it.at("Classification") == "Cement" }.associate { it.at("Record Type") to it.at("Allocation Amount INR") })
+        } finally { repository.close() }
+    }
+
+    @Test fun aCancelledContractIsMarkedArchivedAndCommitsNothing() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("house", "House"))
+            repository.saveCommitment(CommitmentInput(id = "roof", projectId = "house", title = "Roof work", amountPaise = 10_000_000, date = "2026-01-01"))
+            repository.saveCommitment(CommitmentInput(id = "tiles", projectId = "house", title = "Tile work", amountPaise = 2_500_000, date = "2026-01-02"))
+            repository.cancelCommitment("roof", 0, emptyMap())
+            assertEquals(mapOf("roof" to ("" to "Archived"), "tiles" to ("25000.00" to "Active")),
+                csvRows(repository).filter { it.at("Record Type") == "Commitment" }.associate { it.at("Source ID") to (it.at("Commitment INR") to it.at("Status")) })
+        } finally { repository.close() }
+    }
+
     @Test fun longProjectNamesThatShareTheirFirstWordsStayTellableApartInThePdf() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val shared = "Residential tower and commercial podium at the old market site, phase two, "

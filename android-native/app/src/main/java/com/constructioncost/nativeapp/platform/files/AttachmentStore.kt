@@ -162,7 +162,7 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
                         BackupService.checkImportCapacity(Math.addExact(retained.size, uris.size), totalBytes)
                         DocumentPolicy.validate(temporary, mime)
                         val info = AttachmentInfo(id, projectId, name, mime, size, DocumentPolicy.sha256(temporary), "$id.bin", System.currentTimeMillis(), parentId = parentId,
-                            category = details?.category ?: DocumentPolicy.category(name), status = details?.status.orEmpty(),
+                            category = details?.category?.ifBlank { null } ?: DocumentPolicy.category(name), status = details?.status.orEmpty(),
                             revisionLabel = details?.revisionLabel.orEmpty(), work = details?.work.orEmpty(), place = details?.place.orEmpty(), notes = details?.notes.orEmpty())
                         staged += temporary to info
                     } catch (failure: Throwable) { temporary.delete(); throw failure }

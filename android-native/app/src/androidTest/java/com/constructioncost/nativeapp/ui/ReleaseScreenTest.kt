@@ -148,7 +148,8 @@ class ReleaseScreenTest {
         restoration.setContent { MaterialTheme { ProjectsScreen(vm, actions) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit", substring = false).performScrollTo().performClick()
-        compose.onNodeWithText("Edit project", substring = true).performScrollTo().performClick()
+        // Edit itself opens the form and brings it into view.
+        compose.onNodeWithText("Edit project", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Project name", substring = false).performTextReplacement("Stale manager edit")
         compose.onNodeWithText("Budget (₹, optional)").performTextReplacement("1234.56")
         runBlocking { repository.saveProject(project.copy(name = "Current house", budgetPaise = 275_000)) }

@@ -113,7 +113,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
                             // A day with money still to pay is pencilled in, and says how much.
                             val pencil=if(due==null || on) Modifier else Modifier.dashed(if(late) WebColors.alertText else WebColors.ink,16.dp,if(late) WebColors.alert else Color.Transparent)
                             Surface(onClick={selected=date},modifier=Modifier.weight(1f).heightIn(min=58.dp).fillMaxHeight().then(pencil).semantics(mergeDescendants=true){
-                                contentDescription="$date${counts[date]?.let { ", $it events" } ?: ", no events"}${due?.let { ", ${Money.format(it)} ${if(late) "overdue" else "planned"}" }.orEmpty()}${if(on) ", selected" else ""}"
+                                contentDescription="$date${counts[date]?.let { if (it == 1) ", 1 event" else ", $it events" } ?: ", no events"}${due?.let { ", ${Money.format(it)} ${if(late) "overdue" else "planned"}" }.orEmpty()}${if(on) ", selected" else ""}"
                             },shape=RoundedCornerShape(16.dp),color=if(on) WebColors.blue else Color.Transparent,
                                 contentColor=if(on) Color.White else if(late) WebColors.alertInk else WebColors.ink) {
                                 Column(Modifier.padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center) {
@@ -247,7 +247,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
             Text(CREATE_PROJECT_MESSAGE, color = WebColors.muted)
             Text(if (projects.isEmpty()) "Give it a name to begin. You can add a budget now or later." else "Select an active project or create a new one.", color = WebColors.muted)
         } }
-        // Keyed, so that asking for a new project opens the form even when this screen is already showing.
+        // Keyed, so that asking for a new project, or to edit one, opens the form even when this screen is already showing.
         item { key(asked) { Section(if (id.isBlank()) "Add project" else "Edit project", expandedInitially = projects.isEmpty() || asked > 0) {
             Field("Project name", name, { name = it })
             Field("Budget (₹, optional)", budget, { budget = it }, numeric = true, transformation = groupRupees)
@@ -275,7 +275,8 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
             RecordCard(project.name, "${if (project.id == state.projectId) "Selected" else if (project.archived) "Archived" else "Tap to select"} · ID ${project.id.take(8)}",
                 project.budgetPaise?.let(Money::format)) { if (!project.archived) vm.selectProject(project.id) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ id = project.id; name = project.name; budget = project.budgetPaise?.let(::filledAmount).orEmpty(); archived = project.archived; expectedRevision = project.revision }, enabled = !state.saving) { Text("Edit") }
+                TextButton({ id = project.id; name = project.name; budget = project.budgetPaise?.let(::filledAmount).orEmpty(); archived = project.archived; expectedRevision = project.revision
+                    asked++; scope.launch { list.scrollToItem(0) } }, enabled = !state.saving) { Text("Edit") }
                 TextButton({ askDelete(project) }, enabled = !deleteLoading && !state.saving) { Text("Delete") }
             }
         }

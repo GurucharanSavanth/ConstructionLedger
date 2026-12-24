@@ -27,7 +27,7 @@ internal fun DocumentImportDialog(vm:LedgerViewModel,actions:UiActions,dismiss:(
     var query by rememberSaveable {mutableStateOf("")}
     val loadedClasses = remember(project){vm.repository.classifications(project)}.readLedger(vm)
     val classes = loadedClasses.orEmpty()
-    val loadedBills = remember(project,query){vm.repository.expenses(project,ExpenseFilter(query=query),75)}.readLedger(vm)
+    val loadedBills = remember(project,query){vm.repository.expenses(project,ExpenseFilter(query=query,postedOnly=true),75)}.readLedger(vm)
     val bills = loadedBills.orEmpty()
     AlertDialog(onDismissRequest=dismiss,title={Text("Add files to project")},text={
         Column(Modifier.heightIn(max=510.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {

@@ -66,13 +66,16 @@ internal fun WorkLogForm(form: PayContext) {
                         if (started == null) form.change("timerStarted", System.currentTimeMillis().toString())
                         else {
                             form.change("timerSeconds", seconds.toString()); form.change("timerStarted", "")
-                            form.change("note", draft.get("note").substringBefore("\nWork duration:") + "\nWork duration: $seconds seconds")
+                            form.change("note", timedNote(draft.get("note"), seconds))
                         }
                     }, Modifier.widthIn(min = 180.dp).heightIn(min = 56.dp), colors = ButtonDefaults.buttonColors(
                         containerColor = if (started == null) WebColors.blue else WebColors.alertInk, contentColor = Color.White)) {
                         Text(if (started == null) "Start" else "Stop", style = MaterialTheme.typography.titleMedium)
                     }
-                    OutlinedButton({ form.change("timerStarted", ""); form.change("timerSeconds", "0") }, Modifier.heightIn(min = 56.dp)) {
+                    OutlinedButton({
+                        form.change("timerStarted", ""); form.change("timerSeconds", "0")
+                        form.change("note", timedNote(draft.get("note"), null))
+                    }, Modifier.heightIn(min = 56.dp)) {
                         Text("Reset", style = MaterialTheme.typography.titleSmall)
                     }
                 }

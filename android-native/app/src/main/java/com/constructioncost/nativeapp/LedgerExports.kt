@@ -28,7 +28,7 @@ object LedgerExports {
                 val label = when (table) {
                     "expenses" -> "Expense settlement"; "expense_lines" -> if (row.optBoolean("_voided")) "Voided expense line" else "Expense line"; "payments" -> row.getString("kind")
                     "instalments" -> "Instalment"; "commitments" -> "Commitment"; "payment_allocations" -> "Payment allocation"
-                    "classification_allocations" -> "Classification allocation"; "audit_records" -> "Audit"; "import_records" -> "Migration evidence"
+                    "classification_allocations" -> if (row.optBoolean("_voided")) "Voided classification allocation" else "Classification allocation"; "audit_records" -> "Audit"; "import_records" -> "Migration evidence"
                     else -> table
                 }
                 val fields = mutableMapOf("Record Type" to label, "Source ID" to row.getString("id"),
@@ -56,10 +56,13 @@ object LedgerExports {
                         fields["Reference"] = row.getString("reference"); fields["Status"] = row.getString("kind")
                     }
                     "instalments" -> fields["Planned Amount INR"] = Money.input(if (row.getBoolean("cancelled")) 0 else row.getLong("amountPaise") - row.getLong("_paidPaise"))
-                    "commitments" -> fields["Commitment INR"] = Money.input(row.getLong("amountPaise"))
+                    "commitments" -> {
+                        if (!row.getBoolean("archived")) fields["Commitment INR"] = Money.input(row.getLong("amountPaise"))
+                        fields["Status"] = if (row.getBoolean("archived")) "Archived" else "Active"
+                    }
                     "payment_allocations", "classification_allocations" -> {
                         val returned = table == "payment_allocations" && row.optString("_paymentKind") in setOf("REFUND", "REVERSAL")
-                        fields["Allocation Amount INR"] = Money.input(if (returned) -row.getLong("amountPaise") else row.getLong("amountPaise"))
+                        if (!row.optBoolean("_voided")) fields["Allocation Amount INR"] = Money.input(if (returned) -row.getLong("amountPaise") else row.getLong("amountPaise"))
                         fields["Classification"] = row.optString("_classificationName")
                     }
                 }

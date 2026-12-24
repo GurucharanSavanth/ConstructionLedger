@@ -37,6 +37,28 @@ class WorkLogLifecycleTest {
     @Test fun deletedSourceKeepsEditedInputsThroughRestorationAndRejectedUiSave() = exercise(false)
     @Test fun restoredAwaySourceKeepsPersistedDraftThroughViewModelRestartAndRejectedUiSave() = exercise(true)
 
+    @Test fun aSavedLogGoesOnFromItsTimeAndResetTakesTheTimeOutOfTheNote() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        repository = LedgerRepository.inMemory(context)
+        val log = ActivityNote("work-log", "project", "Slab", "2026-11-11", "Cured\nWork duration: 9600 seconds\nTwo masons left early")
+        runBlocking { repository.saveProject(ProjectInfo("project", "Build")); repository.saveNote(log) }
+        lateinit var vm: LedgerViewModel
+        compose.runOnUiThread {
+            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
+            models.put("work-log", vm)
+        }
+        compose.waitUntil(10_000) { vm.state.value.ready }
+        compose.runOnUiThread { vm.editNote(log) {} }
+        compose.waitUntil(10_000) { vm.state.value.draft.get("timerSeconds") == "9600" }
+        val running = vm.state.value.draft.with("timerStarted", "10000")
+        assertEquals("Cured\nTwo masons left early\nWork duration: 9605 seconds", LedgerViewModel.finishTimer(running, 15_000).get("note"))
+        compose.setContent { MaterialTheme { EntryScreen(vm, actions, {}) } }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Reset").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Reset").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("timerSeconds") == "0" }
+        assertEquals("Cured\nTwo masons left early", vm.state.value.draft.get("note"))
+    }
+
     private fun showWhatWasDone() {
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("pay-form").performScrollToNode(hasText("What was done?"))

@@ -269,6 +269,35 @@ class InvoiceLineEditorTest {
         assertEquals("Checked", reopen().note)
     }
 
+    @Test fun savedInvoiceLinesComeBackInTheOrderTyped() {
+        val draft = mutableStateOf(EntryDraft.fresh("default-project").with("description", "Cement").with("amount", "3000"))
+        val model = viewModel()
+        val repository = testRepository!!
+        compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
+        for ((name, amount) in listOf("Sand" to "2000", "Rods" to "5000")) {
+            compose.onNodeWithText("Add a line").performClick()
+            compose.onNodeWithText("What is it?").performTextReplacement(name)
+            compose.onNodeWithText("Line final amount (₹)").performTextReplacement(amount)
+            compose.onNodeWithText("Keep line").performClick()
+        }
+        val entered = compose.runOnIdle { draft.value }
+        fun saved() = runBlocking { repository.expense(entered.id) }!!
+        runBlocking { repository.saveExpense(LedgerViewModel.expense(entered)) }
+        assertEquals(listOf("Cement" to 300_000L, "Sand" to 200_000L, "Rods" to 500_000L), saved().lines.map { it.description to it.amountPaise })
+        // The place in the id is what keeps the order: random ids would only match it now and then.
+        assertEquals(listOf("z0001", "z0002"), saved().lines.drop(1).map { it.id.substringBefore('-') })
+        // A line added to the reopened bill goes last, the others keep their ids, and a restore takes them as they are.
+        val ids = saved().lines.map { it.id }
+        val edit = LedgerViewModel.draftForExpense(saved()).let { it.with(LedgerViewModel.openInvoiceLines(it)) }
+        val wire = ExpenseLineInput(LedgerViewModel.newLineId(edit), "Wire", 100_000)
+        runBlocking {
+            repository.saveExpense(LedgerViewModel.expense(edit.with(LedgerViewModel.keepInvoiceLine(edit, wire, null))))
+            repository.replaceRecords(repository.exportRecords())
+        }
+        assertEquals(ids + wire.id, saved().lines.map { it.id })
+        assertEquals(listOf("Cement", "Sand", "Rods", "Wire"), saved().lines.map { it.description })
+    }
+
     @Test fun directLineRetainsOptionalQuantityRateWithoutRecalculatingAmount() {
         val original = ExpenseLineInput("direct", "Cement", 1850000, quantity = "50", rate = "400", quantityUnit = "kg", rateUnit = "kg")
         val draft = mutableStateOf(EntryDraft.fresh("project").with("description", "Invoice")

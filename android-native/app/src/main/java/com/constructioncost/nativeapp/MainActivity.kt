@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
             exportProject = { project -> exportProject = project; exportProjectPackage.launch("BuildLedger-${project.take(8)}-${java.time.LocalDate.now()}.zip") },
             deleteProject = operations::deleteProject,
             manageRecoveryCopies = operations::reviewRecoveryCopies,
-            manageCapturedPhotos = { project -> currentProject = project; operations.reviewCapturedPhotos() },
+            manageCapturedPhotos = { operations.reviewCapturedPhotos() },
             notifyMessage = ::message,
             setReminders = ::requestReminders
         )
@@ -292,7 +292,8 @@ class MainActivity : ComponentActivity() {
                         photos.forEachIndexed { index, photo ->
                             Text("Photo ${index + 1} · ${photo.length()} bytes")
                             TextButton({ lifecycleScope.launch { launchSafe { viewCapturedPhoto(photo) } } }) { Text("View photo ${index + 1}") }
-                            TextButton({ operations.importPhoto(photo, currentProject) }) { Text("Import photo ${index + 1} into selected project") }
+                            // This list also opens by itself after a failed import, so the project is the one selected now.
+                            TextButton({ operations.importPhoto(photo, ViewModelProvider(this@MainActivity)[LedgerViewModel::class.java].state.value.projectId) }) { Text("Import photo ${index + 1} into selected project") }
                             TextButton({
                                 operations.dismissConfirmation()
                                 confirm("Discard kept photo?", "Permanently delete this captured photo without importing it?") {

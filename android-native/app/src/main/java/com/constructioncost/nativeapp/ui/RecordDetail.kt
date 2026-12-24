@@ -36,15 +36,10 @@ import java.time.format.DateTimeFormatter
 
 // The record screens (bill, payment, plan, contract, work log). DetailScreen loads and acts; these only draw.
 
-private val tickDay = DateTimeFormatter.ofPattern("d MMM")
-private val tickDayAndYear = DateTimeFormatter.ofPattern("d MMM\nyyyy")
 private val changedAt = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm")
 
 /** When a change was made, as the change histories say it. */
 internal fun changedAtWords(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(changedAt)
-
-private fun day(iso: String, format: DateTimeFormatter) =
-    runCatching { LocalDate.parse(iso).format(format) }.getOrDefault(iso)
 
 /** The list key of a payment's cash card; the move form opens right after it. */
 internal const val CASH_CARD = "cash-card"
@@ -125,9 +120,9 @@ internal fun cashTrail(payment: PaymentRow, payments: List<PaymentRow>): CashTra
 
 internal data class ContractMoney(val scheduledPaise: Long, val paidPaise: Long, val remainingPaise: Long)
 
-/** All three from the same schedules, never from the agreed amount, which may differ from them. */
+/** All three from the schedules, never from the agreed amount, which may differ from them. Cancelling plans nothing more, but what was paid stays paid. */
 internal fun contractMoney(schedules: List<InstalmentRow>): ContractMoney = schedules.filter { !it.cancelled }.let { live ->
-    ContractMoney(Money.sum(live.map { it.amountPaise }), Money.sum(live.map { it.paidPaise }), Money.sum(live.map { it.outstandingPaise }))
+    ContractMoney(Money.sum(live.map { it.amountPaise }), Money.sum(schedules.map { it.paidPaise }), Money.sum(live.map { it.outstandingPaise }))
 }
 
 internal enum class PlanState(val word: String) { OPEN(""), PART("part paid"), LATE("late"), PAID("paid"), CANCELLED("cancelled") }
@@ -458,7 +453,6 @@ private fun Progress(schedules: List<InstalmentRow>, today: LocalDate) {
 private fun Tick(number: Int, plan: InstalmentRow, today: LocalDate, modifier: Modifier) {
     val state = planState(plan, today)
     val ink = when (state) { PlanState.LATE -> WebColors.alertText; PlanState.CANCELLED -> WebColors.muted; else -> WebColors.ink }
-    val otherYear = runCatching { LocalDate.parse(plan.dueDate).year != today.year }.getOrDefault(false)
     Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.sizeIn(minWidth = 46.dp, minHeight = 46.dp).then(
@@ -466,7 +460,7 @@ private fun Tick(number: Int, plan: InstalmentRow, today: LocalDate, modifier: M
             else Modifier.dashed(ink, 23.dp, if (state == PlanState.LATE) WebColors.alert else Color.Transparent)), Alignment.Center) {
             Text("$number", color = if (state == PlanState.PAID) Color.White else ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
         }
-        Text(day(plan.dueDate, if (otherYear) tickDayAndYear else tickDay) + if (state.word.isEmpty()) "" else "\n${state.word}",
+        Text(dayWords(plan.dueDate, today, "\n") + if (state.word.isEmpty()) "" else "\n${state.word}",
             color = if (state == PlanState.LATE) WebColors.alertText else WebColors.muted,
             style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
@@ -481,7 +475,7 @@ private fun ScheduleLine(plan: InstalmentRow, today: LocalDate, divider: Boolean
         state == PlanState.PAID -> "Paid · due ${shortDate(plan.dueDate)}"
         plan.paidPaise > 0 -> "${Money.format(plan.paidPaise)} of ${Money.format(plan.amountPaise)} paid · $due"
         else -> due
-    }, if (state == PlanState.PAID) plan.amountPaise else plan.outstandingPaise, { DateLead(plan.dueDate) },
+    }, if (state == PlanState.PAID) plan.amountPaise else plan.outstandingPaise, { DateLead(plan.dueDate, today) },
         style = when (state) { PlanState.LATE -> AmountStyle.LATE; PlanState.OPEN, PlanState.PART -> AmountStyle.PLANNED; else -> AmountStyle.PLAIN },
         divider = divider, click = open)
 }

@@ -316,7 +316,7 @@ class VendorNavigationTest {
         val dayDescription = "$today, 3 events, selected"
         compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(dayDescription)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasContentDescription(dayDescription)).assertExists()
-        compose.onNodeWithContentDescription("$other, 1 events, ${Money.format(7_500_000)} ${if (other < now) "overdue" else "planned"}").assertExists()
+        compose.onNodeWithContentDescription("$other, 1 event, ${Money.format(7_500_000)} ${if (other < now) "overdue" else "planned"}").assertExists()
         compose.onNodeWithText("Plan on this day").assertExists()
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Today schedule"))
         compose.onNodeWithText("Completed instalment").assertExists()
@@ -351,6 +351,34 @@ class VendorNavigationTest {
         await(hasTestTag("files"))
         compose.onAllNodes(search).assertCountEquals(0)
         compose.onAllNodes(projects).assertCountEquals(0)
+    }
+
+    @Test fun aTabsButtonClosesManageProjectsAndNoTabComesBackToIt() {
+        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        runBlocking { repository.ensureDefaultProject() }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+        val manager = hasText("Search projects")
+        fun manageProjects() {
+            compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+            await(hasText("Manage projects"))
+            compose.onNodeWithText("Manage projects").performClick()
+            await(manager)
+        }
+        tab("Ledger")
+        await(hasText("Group by"))
+        manageProjects()
+        tab("Ledger")
+        await(hasText("Group by"))
+        compose.onAllNodes(manager).assertCountEquals(0)
+
+        manageProjects()
+        tab("Files")
+        await(hasTestTag("files"))
+        tab("Ledger")
+        await(hasText("Group by"))
+        compose.onAllNodes(manager).assertCountEquals(0)
     }
 
     @Test fun planHeaderScrollsAndRemindersRemainReachableAtLargeFontInShortWindow() {

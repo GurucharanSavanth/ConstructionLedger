@@ -164,7 +164,7 @@ object ReminderScheduler {
         if (overflow.isNotEmpty() && !keepSummary) {
             val projectCount = overflow.map { it.projectId }.distinct().size
             val text = "${overflow.size} more payment reminders across $projectCount project(s). " +
-                "Open the app and review Calendar for each project.\n" + overflow.take(10).joinToString("\n") { it.text } +
+                "Open the app and look at Ledger, Plans for each project.\n" + overflow.take(10).joinToString("\n") { it.text } +
                 if (overflow.size > 10) "\nAnd ${overflow.size - 10} more schedules." else ""
             val digest = java.security.MessageDigest.getInstance("SHA-256")
             overflow.forEach { digest.update("${it.id}\n${it.projectId}\n${it.text}\n".toByteArray(Charsets.UTF_8)) }

@@ -17,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -268,6 +269,135 @@ class LedgerScreenUiTest {
         await("Bill for head 7")
         compose.onNodeWithContentDescription("Remove filter: Head 7").assertExists()
         compose.onNodeWithText("Bill for head 6").assertDoesNotExist()
+    }
+
+    private fun head(id: String, name: String, parent: String? = null) =
+        ClassificationInfo(id, project, name, if (parent == null) "COST_HEAD" else "COST_SUBHEAD", parent)
+    private fun billOn(head: String, id: String, text: String, paise: Long) = ExpenseInput(id = id, projectId = project, description = text, amountPaise = paise,
+        date = "2026-01-02", classifications = listOf(ClassificationPart(head, "COST", paise)))
+    private fun openBillFilters() {
+        compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick()
+        await("Filter bills")
+    }
+    private fun openCostHeads() = compose.onNode(hasContentDescription("Cost head: ", substring = true)).performScrollTo().performClick()
+    private fun offered(head: String) = hasText(head) and hasAnyAncestor(isDialog()) and hasClickAction()
+
+    @Test fun pickingAnotherCostHeadTakesDirectOnlyOff() {
+        seed {
+            listOf(head("electrical", "Electrical"), head("wiring", "Wiring", "electrical"), head("flooring", "Flooring"), head("granite", "Granite", "flooring"))
+                .forEach { saveClassification(it) }
+            saveExpense(billOn("electrical", "a", "Meter board", 100_000))
+            saveExpense(billOn("granite", "b", "Kitchen slab", 200_000))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNodeWithText("Group by").performClick()
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("Electrical")) }.isSuccess }
+        compose.onNodeWithText("Electrical").performClick()
+        await("Direct: Electrical")
+        compose.onNodeWithText("Direct: Electrical").performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Remove filter: Electrical (direct only)").fetchSemanticsNodes().isNotEmpty() }
+        openBillFilters()
+        openCostHeads()
+        compose.onNode(offered("Flooring")).performClick()
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        // The bill is on Granite, inside Flooring.
+        await("Kitchen slab")
+        compose.onNodeWithContentDescription("Remove filter: Flooring").assertExists()
+        compose.onNodeWithText("Meter board").assertDoesNotExist()
+    }
+
+    @Test fun groupsSayWhenTheFiltersOfBillsAreNotUsed() {
+        val note = "The filters set on Bills are not used here. These figures cover all bills in the project."
+        seed {
+            saveExpense(ExpenseInput(id = "old", projectId = project, description = "Old sand", amountPaise = 500_000, date = "2020-01-10"))
+            saveExpense(ExpenseInput(id = "new", projectId = project, description = "New sand", amountPaise = 200_000, date = LocalDate.now().toString()))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNodeWithText("Group by").performClick()
+        await(Money.format(700_000))
+        compose.onNodeWithText(note).assertDoesNotExist()
+        view("Bills")
+        await("2 bills")
+        openBillFilters()
+        compose.onNodeWithText("This year").performScrollTo().performClick()
+        compose.onNodeWithText("Show results").performScrollTo().performClick()
+        await("1 bill")
+        compose.onNodeWithText("Group by").performClick()
+        await(note)
+        await(Money.format(700_000))
+    }
+
+    @Test fun aMergedCostHeadIsNoLongerOfferedButAnArchivedOneWithBillsIs() {
+        seed {
+            listOf(head("a", "Cement A"), head("b", "Cement B"), head("old", "Old roofing")).forEach { saveClassification(it) }
+            saveExpense(billOn("a", "bags", "Forty bags", 100_000))
+            saveExpense(billOn("old", "sheets", "Roof sheets", 50_000))
+            mergeClassification("a", "b")
+            val old = classifications(project).first().single { it.id == "old" }
+            saveClassification(old.copy(archived = true), old)
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNodeWithText("Group by").performClick()
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("2 groups")) }.isSuccess }
+        compose.onNodeWithText("Old roofing").assertExists()
+        compose.onNodeWithText("with no bills", substring = true).assertDoesNotExist()
+        view("Bills")
+        await("2 bills")
+        openBillFilters()
+        openCostHeads()
+        compose.waitUntil(15_000) { compose.onAllNodes(offered("Old roofing")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(offered("Cement B")).assertExists()
+        compose.onNode(offered("Cement A")).assertDoesNotExist()
+    }
+
+    private fun search(text: String) {
+        compose.onNodeWithContentDescription("Search everything").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Search this project").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Search this project").performTextInput(text)
+    }
+
+    @Test fun searchLeavesDeletedBillsOut() {
+        seed {
+            saveExpense(ExpenseInput(id = "gone", projectId = project, description = "Granite slab", amountPaise = 1_000_000, date = "2026-01-02"))
+            saveExpense(ExpenseInput(id = "kept", projectId = project, description = "Granite slab", amountPaise = 900_000, date = "2026-01-03"))
+            deleteExpense("gone", 0)
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        search("Granite slab")
+        await("Bills · 1")
+        compose.onNode(hasText("Granite slab") and hasText(Money.format(900_000))).assertExists()
+        compose.onNodeWithText(Money.format(1_000_000)).assertDoesNotExist()
+    }
+
+    @Test fun searchCountsCategoriesUnderAllAndSaysOneMatch() {
+        seed { saveClassification(head("granite", "Granite")); saveExpense(billOn("granite", "slab", "Granite slab", 1_000_000)) }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        search("Granite")
+        await("2 matches for “Granite”")
+        compose.onNodeWithText("All · 2").assertExists()
+        compose.onNodeWithContentDescription("Search this project").performTextInput(" slab")
+        await("1 match for “Granite slab”")
+        compose.onNodeWithText("All · 1").assertExists()
+    }
+
+    @Test fun billsWithoutASupplierAreAmongWhatIsOwedMost() {
+        seed {
+            saveVendor(VendorInfo("ravi", project, "Ravi"))
+            saveExpense(ExpenseInput(id = "labour", projectId = project, description = "Site labour", amountPaise = 5_000_000, date = "2026-01-02"))
+            saveExpense(ExpenseInput(id = "nails", projectId = project, description = "Nails", amountPaise = 100_000, date = "2026-01-03", vendorId = "ravi"))
+        }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        val unnamed = hasText("No supplier named") and hasText("1 unpaid bill") and hasText(Money.format(5_000_000))
+        val ravi = hasText("Ravi") and hasText("1 unpaid bill") and hasText(Money.format(100_000))
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(unnamed) }.isSuccess }
+        assertTrue(compose.onNode(unnamed).getUnclippedBoundsInRoot().top < compose.onNode(ravi).getUnclippedBoundsInRoot().top)
+        compose.onNode(unnamed).performClick()
+        await("Site labour")
+        compose.onNodeWithContentDescription("Remove filter: No supplier").assertExists()
+        compose.onNodeWithText("Nails").assertDoesNotExist()
     }
 
     @Test fun overdueDropsTheCostHeadAndOffersNoneInEitherOrderOrAfterRecreation() {

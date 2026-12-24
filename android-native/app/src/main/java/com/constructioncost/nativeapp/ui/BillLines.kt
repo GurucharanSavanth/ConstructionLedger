@@ -128,7 +128,7 @@ internal fun InvoiceLines(vm: LedgerViewModel, projectId: String, draft: EntryDr
                     mode = if (calculated) "CALCULATED" else "DIRECT_AMOUNT",
                     quantity = quantity.ifBlank { null }, rate = rate.ifBlank { null },
                     multiplier = multiplier, quantityUnit = quantityUnit, rateUnit = rateUnit, nature = nature)
-                    ?: ExpenseLineInput(newId(), description, posted, if (calculated) "CALCULATED" else "DIRECT_AMOUNT",
+                    ?: ExpenseLineInput(LedgerViewModel.newLineId(draft), description, posted, if (calculated) "CALCULATED" else "DIRECT_AMOUNT",
                         quantity.ifBlank { null }, rate.ifBlank { null }, multiplier, quantityUnit, rateUnit, nature = nature)
                 val selectedClasses = mapOf("WORK" to lineWork, "COST" to lineCost, "PLACE" to linePlace).filterValues { it.isNotBlank() }
                 val line = LedgerViewModel.withLineClasses(base, selectedClasses)

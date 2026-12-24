@@ -84,9 +84,12 @@ class RecordDetailTest {
     private fun plan(id: String, due: String, paid: Long = 0, cancelled: Boolean = false) = InstalmentRow(id, "p", id, 7_500_000, due,
         commitmentId = "contract", paidPaise = paid, outstandingPaise = 7_500_000 - paid, cancelled = cancelled)
 
-    @Test fun contractFiguresComeFromLiveSchedulesOnly() {
-        assertEquals(ContractMoney(15_000_000, 2_500_000, 12_500_000), contractMoney(listOf(plan("a", "2026-12-11"),
+    @Test fun aCancelledScheduleIsNoLongerPlannedButWhatWasPaidOnItStillCounts() {
+        assertEquals(ContractMoney(15_000_000, 2_500_100, 12_500_000), contractMoney(listOf(plan("a", "2026-12-11"),
             plan("b", "2027-01-11", paid = 2_500_000), plan("c", "2027-02-11", paid = 100, cancelled = true))))
+        // Cancelling the whole contract cancels its paid instalments too.
+        assertEquals(ContractMoney(0, 7_500_000, 0), contractMoney(listOf(plan("a", "2026-12-11", paid = 7_500_000, cancelled = true),
+            plan("b", "2027-01-11", cancelled = true))))
     }
 
     @Test fun schedulesRunByDateAndSayWhereTheyStand() {

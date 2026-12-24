@@ -124,6 +124,44 @@ class S5bFormsTest {
         assertEquals(0L, payment.allocatedPaise)
     }
 
+    @Test fun aBillWithoutASupplierKeepsTheSupplierAlreadyChosen() {
+        val vm = open("Payment")
+        runBlocking {
+            repository.saveVendor(VendorInfo("ravi", "default-project", "Ravi Masonry"))
+            repository.saveVendor(VendorInfo("tiler", "default-project", "Tile House"))
+            repository.saveExpense(ExpenseInput(id = "tiles", projectId = "default-project", description = "Floor tiles",
+                amountPaise = 100_000, date = "2026-01-06", vendorId = "tiler"))
+        }
+        fun pick(name: String, id: String) {
+            await(hasText(name))
+            show(hasText(name))
+            compose.onNodeWithText(name).performClick()
+            compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == id }
+        }
+        fun drop() {
+            tab("In advance")
+            compose.waitUntil(10_000) { vm.state.value.draft.get("expense").isBlank() }
+            tab("A bill")
+        }
+        compose.runOnUiThread { vm.field("vendor", "ravi"); vm.field("supplierName", "Ravi Masonry") }
+        tab("A bill")
+        pick("Cement, 40 bags", "bill")
+        assertEquals("ravi", vm.state.value.draft.get("vendor"))
+        // A bill that names a supplier still brings its own.
+        drop()
+        pick("Floor tiles", "tiles")
+        assertEquals("tiler", vm.state.value.draft.get("vendor"))
+        drop()
+        compose.runOnUiThread { vm.field("vendor", "ravi"); vm.field("supplierName", "Ravi Masonry") }
+        pick("Cement, 40 bags", "bill")
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(10_000) { saved == 1 }
+        val payment = runBlocking { repository.payments("default-project").first().single() }
+        assertEquals("ravi", payment.vendorId)
+        assertEquals(1_680_000L, payment.allocatedPaise)
+    }
+
     /** The plan names no supplier and one is typed: a bill of another supplier would be refused only at save. */
     @Test fun onAPlanOnlyTheChosenSuppliersBillsAreOfferedAndTheTabIsKept() {
         val vm = open("Payment")
@@ -174,6 +212,34 @@ class S5bFormsTest {
 
     @Test fun anEmptyContractMarksTheAmountAndWhatWasAgreed() =
         refused(open("Contract"), "Enter a description.", "Agreed amount" to "Enter the amount", "What was agreed?" to "Enter a description.")
+
+    @Test fun aPartPaidPlanSaysWhyItsAmountAndSupplierStay() {
+        val vm = open("Plan")
+        val slab = InstalmentInput("slab", "default-project", "Slab", 1_000_000, "2030-01-01", vendorId = "ram")
+        val plan = runBlocking {
+            repository.saveVendor(VendorInfo("ram", "default-project", "Ram"))
+            repository.saveVendor(VendorInfo("shyam", "default-project", "Shyam"))
+            repository.saveInstalment(slab)
+            repository.savePayment(PaymentInput("cash", projectId = "default-project", amountPaise = 400_000, date = "2026-01-10",
+                vendorId = "ram", instalmentId = "slab"))
+            repository.instalments("default-project").first().single()
+        }
+        compose.runOnUiThread { vm.editInstalment(plan) {} }
+        compose.waitUntil(10_000) { vm.state.value.draft.id == "slab" && !vm.state.value.saving }
+        await(hasText("₹4,000 is already paid on this plan."))
+        show(hasText("Cannot be changed after a payment."))
+        compose.runOnUiThread { vm.field("amount", "3000") }
+        compose.onNodeWithText("Review changes").performClick()
+        compose.waitUntil(10_000) { vm.state.value.actionError != null }
+        val low = "₹4,000 is already paid on this plan. The amount cannot be lower."
+        assertEquals(low, vm.state.value.actionError)
+        compose.onNodeWithTag("slip").assertDoesNotExist()
+        // The save refuses in the same words, whichever form it comes from.
+        fun refusal(input: InstalmentInput) = runCatching { runBlocking { repository.saveInstalment(input.copy(revision = plan.revision)) } }.exceptionOrNull()?.message
+        assertEquals(low, refusal(slab.copy(amountPaise = 300_000)))
+        assertEquals("The supplier of a plan cannot be changed after a payment.", refusal(slab.copy(vendorId = "shyam")))
+        assertEquals(1_000_000L, runBlocking { repository.instalments("default-project").first().single().amountPaise })
+    }
 
     private fun reminderDatesStandUnderTheirDots(fontScale: Float) {
         val vm = open("Plan", fontScale)

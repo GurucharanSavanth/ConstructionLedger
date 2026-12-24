@@ -36,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.R
 import com.constructioncost.nativeapp.domain.*
@@ -228,17 +230,21 @@ private fun DrawingRow(file: AttachmentInfo, summary: String, store: AttachmentS
 // ---- One file ----
 
 @Composable
-internal fun FileDetail(vm: LedgerViewModel, id: String, actions: UiActions, detail: (String, String) -> Unit) {
+internal fun FileDetail(vm: LedgerViewModel, id: String, actions: UiActions, detail: (String, String) -> Unit, onDeleted: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
+    var shown by rememberSaveable(id) { mutableStateOf(false) }
     val files = remember(project) { vm.repository.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val classifications = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val audits = remember(id, project) { vm.repository.audits(id, "attachments", project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val file = files.firstOrNull { it.id == id && it.projectId == project }
     if (file == null) {
-        Text("This file is not in the selected project.", Modifier.padding(16.dp))
+        // Deleted while its page was open. On resume, because the same file can also be open on a page under this one.
+        if (shown) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onDeleted() }
+        else Text("This file is not in the selected project.", Modifier.padding(16.dp))
         return
     }
+    SideEffect { shown = true }
     FileDetailBody(vm, file, files, classifications, audits, actions, detail)
 }
 
@@ -285,7 +291,10 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
     val lines = heldLines[0]
 
     val loadedLinkCandidates = remember(project, linkOpen, linkType, linkQuery, linkPage) {
-        if (linkOpen && linkQuery.length <= 200) vm.repository.activity(project, 76, linkPage * 75, includeExpenses = true, query = linkQuery, recordType = linkType)
+        // Deleted bills are left out: one reads the same as the bill entered again in its place.
+        // The words go into the filter too, because activity() matches bills by the filter alone when there is one.
+        if (linkOpen && linkQuery.length <= 200) vm.repository.activity(project, 76, linkPage * 75, includeExpenses = true, query = linkQuery, recordType = linkType,
+            expenseFilter = ExpenseFilter(query = linkQuery, postedOnly = true))
         else flowOf(emptyList())
     }.readLedger(vm)
     val linkCandidates = loadedLinkCandidates.orEmpty()
@@ -339,7 +348,8 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                         if (loadedLinkCandidates == null) Text("Loading records")
                         if (linkQuery.length > 200) Text("Search must be 200 characters or less.", color = MaterialTheme.colorScheme.error)
                         val options = linkCandidates.take(75)
-                            .filter { candidate -> links.none { it.first == linkType && it.second == candidate.id } }
+                            // Payments are listed with their refunds; a file belongs to the payment.
+                            .filter { candidate -> candidate.type == linkType && links.none { it.first == linkType && it.second == candidate.id } }
                             .map { candidate -> candidate.id to
                                 "${candidate.title} · ${candidate.date}${candidate.amountPaise?.let { " · ${Money.format(it)}" }.orEmpty()}" }
                         val retained = linkTarget.takeIf { it.isNotBlank() && options.none { option -> option.first == it } }

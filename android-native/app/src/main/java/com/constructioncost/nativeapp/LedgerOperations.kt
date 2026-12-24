@@ -185,7 +185,9 @@ class LedgerOperations(private val app: ConstructionApplication) {
 
     fun importRevision(uri: Uri, project: String, parentId: String?) = run("Importing document") {
         val parent = parentId?.let { repository.attachment(it) ?: error("Revision parent no longer exists") }
-        val info = documents.importDocument(uri, parent?.projectId ?: project, parent?.let { it.parentId ?: it.id })
+        // The same document again, so it stays under the same category, work and place; status, label and notes are its own.
+        val details = parent?.let { DocumentImportDetails(it.category, "", "", it.work, it.place, "") }
+        val info = documents.importDocuments(listOf(uri), parent?.projectId ?: project, parent?.let { it.parentId ?: it.id }, details).single()
         message(if (parent == null) "Document imported" else "Revision imported: ${info.name}")
     }
 
@@ -276,7 +278,9 @@ class LedgerOperations(private val app: ConstructionApplication) {
         } finally { packageFile.delete() }
     }
     fun deleteProject(projectId: String) = run("Deleting project permanently") {
-        documents.deleteProject(projectId, ::progress)
+        // Also when it stops part way: the project is out of sight from the start, so its reminders must be too.
+        try { documents.deleteProject(projectId, ::progress) }
+        finally { ReminderScheduler.refreshPosted(app, repository) }
         message("Project deleted permanently")
     }
 

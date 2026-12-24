@@ -52,6 +52,14 @@ class LedgerScreenTest {
         assertEquals(listOf(60_000L, 100_000L), lines.map { it.totalPaise })
     }
 
+    @Test fun aNewDurationReplacesTheOldOneAndKeepsWhatWasWrittenAroundIt() {
+        assertEquals("Slab\nLeft early\nWork duration: 5 seconds", timedNote("Slab\nWork duration: 600 seconds\nLeft early", 5))
+        assertEquals("\nWork duration: 5 seconds", timedNote("Work duration: 600 seconds", 5))
+        assertEquals("Slab", timedNote("Slab\nWork duration: 600 seconds", null))
+        assertEquals("Work duration: about 5 seconds", timedNote("Work duration: about 5 seconds", null))
+        assertEquals(600L, workSeconds("Slab\nWork duration: 600 seconds\nLeft early"))
+    }
+
     @Test fun aWorkLogSaysItsTimedDurationOnceItIsAMinute() {
         assertEquals("Work log, 2 h 40 min", workSays("Slab curing\nWork duration: 9600 seconds"))
         assertEquals("Work log, 40 min", workSays("Work duration: 2459 seconds"))
@@ -117,6 +125,22 @@ class LedgerScreenTest {
         assertEquals(listOf("ALL", "ALL", "ALL", "PAID", "OUTSTANDING", "UNCLASSIFIED_WORK"),
             listOf("BILLS", "PAYMENT", "OVERDUE", "SETTLED", "OUTSTANDING", "UNCLASSIFIED_WORK").map { asked(it).status })
         assertEquals(true, asked("ALL").postedOnly)
+    }
+
+    @Test fun onlyAFilterThatLeavesBillsOutIsSaidToBeUnusedByTheGroups() {
+        listOf(ExpenseFilter(), ExpenseFilter(sort = "AMOUNT_DESC"), ExpenseFilter(status = "BILLS"), ExpenseFilter(postedOnly = true)).forEach {
+            assertEquals("$it", false, narrowsBills(it))
+        }
+        listOf(ExpenseFilter(query = "sand"), ExpenseFilter(fromDate = "2026-12-01"), ExpenseFilter(toDate = "2026-12-24"), ExpenseFilter(status = "OUTSTANDING"),
+            ExpenseFilter(vendorId = "v"), ExpenseFilter(classificationId = "c")).forEach { assertEquals("$it", true, narrowsBills(it)) }
+    }
+
+    @Test fun aDayNamesItsYearOnlyWhenItIsNotThisYear() {
+        val month = java.time.format.DateTimeFormatter.ofPattern("MMM").format(LocalDate.of(2026, 1, 5))
+        assertEquals("5 $month", dayWords("2026-01-05", today))
+        assertEquals("5 $month 2025", dayWords("2025-01-05", today))
+        assertEquals("5 $month\n2027", dayWords("2027-01-05", today, "\n"))
+        assertEquals("not a date", dayWords("not a date", today))
     }
 
     @Test fun theFilterWaitsForItsProjectAndIsDroppedForAnother() {

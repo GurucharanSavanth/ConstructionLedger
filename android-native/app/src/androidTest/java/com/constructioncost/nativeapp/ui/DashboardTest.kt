@@ -242,6 +242,7 @@ class DashboardTest {
         scrollTo("Last entered")
         awaitNode(hasText("Advance for binding wire") and hasText("Sri Balaji Steel") and hasText("Not on a bill") and hasContentDescription("Payment"))
         awaitNode(hasText("Sand, one load") and hasText("Bill, no supplier") and hasText("Unpaid"))
+        scrollTo("Sand, one load")
         compose.onNode(hasText("Sand, one load") and hasText("Unpaid")).assertIsDisplayed()
         screenshot("home-entered")
     }
@@ -374,7 +375,7 @@ class DashboardTest {
         showResults()
         awaitDescription("Filter activities: Payments")
         awaitDescription("Filters, 3 active")
-        awaitText("paid, before refunds")
+        awaitText("paid, less refunds")
         compose.onNodeWithContentDescription("Remove filter: Unclassified bills").assertDoesNotExist()
         compose.onNodeWithText("Clear filters").performClick()
         awaitDescription("Filters")

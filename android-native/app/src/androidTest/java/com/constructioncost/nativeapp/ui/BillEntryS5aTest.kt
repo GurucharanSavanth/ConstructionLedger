@@ -192,6 +192,16 @@ class BillEntryS5aTest {
         compose.onNode(hasText("with tax", substring = true) and slip).assertDoesNotExist()
     }
 
+    @Test fun theSlipNamesTheCategoryItsLinesStoreAndNotAnUnusedPick() {
+        form("description" to "Shop bill", "amount" to "3000", "COST" to "steel", "invoiceLines" to lines(
+            LedgerViewModel.withLineClasses(ExpenseLineInput("one", "Cement bags", 300_000), mapOf("COST" to "cement"))))
+        compose.onNodeWithText("Review").performClick()
+        await(hasText("Review entry"))
+        val slip = hasAnyAncestor(isDialog())
+        compose.onNode(hasText("Cost head") and hasText("cement") and slip).assertExists()
+        compose.onNode(hasText("steel") and slip).assertDoesNotExist()
+    }
+
     @Test fun anOldDraftWhoseAmountIsNotItsLinesTotalOffersTheTotal() {
         val model = form("description" to "Materials", "amount" to "350",
             "invoiceLines" to lines(ExpenseLineInput("one", "Cement", 10_000), ExpenseLineInput("two", "Sand", 20_000)))

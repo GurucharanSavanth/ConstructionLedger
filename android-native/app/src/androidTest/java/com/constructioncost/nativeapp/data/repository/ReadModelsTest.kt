@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.domain.*
+import com.constructioncost.nativeapp.ui.EntryDraft
+import com.constructioncost.nativeapp.ui.LedgerViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -31,6 +33,43 @@ class ReadModelsTest {
                 val matches = repository.activity("project",query=term,expenseFilter=ExpenseFilter(query=term)).first()
                 assertEquals(listOf("bill"), matches.map { it.id })
                 assertEquals(12345L, matches.single().amountPaise)
+            }
+        } finally { repository.close() }
+    }
+    @Test fun searchReadsImportedEvidenceButNotWhatTheAppWroteOnALine() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            repository.saveClassification(ClassificationInfo("stage", "project", "Electrical", "STAGE"))
+            // Quantity and rate, as the form saves it: the line keeps the whole draft, whose keys include "WORK", "rate" and "kind".
+            repository.saveExpense(LedgerViewModel.expense(EntryDraft.fresh("project", "Purchase").with("description", "Steel rods")
+                .with("mode", "CALCULATED").with("quantity", "10").with("rate", "500").with("WORK", "stage").with("changedWORK", "true")))
+            repository.saveExpense(ExpenseInput(id = "carpentry", projectId = "project", description = "Carpentry work", amountPaise = 200_000, date = "2026-01-02"))
+            fun imported(id: String, evidence: String) = ExpenseInput(id = id, projectId = "project", description = "Old $id", amountPaise = 90_000, date = "2026-01-03",
+                lines = listOf(ExpenseLineInput("legacy:bill:$id:line:0", "Old $id", 90_000, legacyJson = evidence)))
+            repository.saveExpense(imported("sand", "{\"label\":\"Old sand\",\"unit\":\"brass\"}"))
+            // A category picked in the app is written into the imported line's evidence.
+            repository.saveExpense(imported("tiles", "{\"label\":\"Old tiles\",\"_nativeClassifications\":{\"WORK\":\"stage\"}}"))
+            val work = ExpenseFilter(query = "work")
+            assertEquals(listOf("carpentry"), repository.expenses("project", work).first().map { it.id })
+            assertEquals(ExpenseSummary(1, 200_000L, 0L, 200_000L), repository.filteredExpenseSummary("project", work).first())
+            for (key in listOf("rate", "purchase", "native")) assertEquals(key, emptyList<String>(), repository.expenses("project", ExpenseFilter(query = key)).first().map { it.id })
+            assertEquals(listOf("sand"), repository.expenses("project", ExpenseFilter(query = "brass")).first().map { it.id })
+        } finally { repository.close() }
+    }
+    @Test fun aCorrectedPaymentCountsOnceAmongThePayments() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            repository.saveExpense(ExpenseInput(id = "bill", projectId = "project", description = "Bricks", amountPaise = 500_000, date = "2026-01-01"))
+            repository.savePayment(PaymentInput(id = "first", projectId = "project", amountPaise = 100_000, date = "2026-01-02", reference = "Brick transfer",
+                allocations = listOf(PaymentAllocationInput("bill", 100_000))))
+            repository.replacePayment("first", repository.paymentEditState("first").fingerprint, 120_000, "2026-01-02", null, "Brick transfer", "", "Wrong amount", "edit")
+            // The reversal's own words are the reason, so a search has to find it by the payment it takes back.
+            for (filter in listOf(ExpenseFilter(fromDate = "2026-01-01", toDate = "2026-01-31"), ExpenseFilter(query = "Brick transfer"))) {
+                val rows = repository.journal("project", filter, recordType = "PAYMENT", includeAudits = false).first().map { it.event }
+                assertEquals(listOf(-100_000L, 100_000L, 120_000L), rows.mapNotNull { it.amountPaise }.sorted())
+                assertEquals(listOf("PAYMENT", "PAYMENT", "REVERSAL"), rows.map { it.type }.sorted())
             }
         } finally { repository.close() }
     }

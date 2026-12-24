@@ -133,6 +133,95 @@ class LedgerDraftTest {
         org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { LedgerViewModel.invoiceClassifications(listOf(first, unclassified), EntryDraft()) }
     }
 
+    @Test fun aLoneInvoiceLineKeepsItsOwnNameQuantityAndRateWhenTheBillIsEdited() {
+        val line = ExpenseLineInput("cement", "Cement", 1_680_000, "CALCULATED", "40", "420", quantityUnit = "bag", rateUnit = "bag", nature = "Material")
+        val draft = EntryDraft.fresh("project").with("description", "Sharma Stores bill").with("amount", "16800")
+            .with("invoiceLines", org.json.JSONArray(listOf(LedgerViewModel.lineJson(line))).toString())
+        val bill = LedgerViewModel.expense(draft).copy(revision = 0)
+        assertEquals(listOf(line), bill.lines)
+        val edited = LedgerViewModel.expense(LedgerViewModel.draftForExpense(bill).with("date", "2026-12-02"))
+        assertEquals("2026-12-02", edited.date)
+        assertEquals("Sharma Stores bill", edited.description)
+        assertEquals(1_680_000L, edited.amountPaise)
+        assertEquals(listOf(line), edited.lines)
+        // A bill entered as one amount still renames and reprices its only line with it.
+        val plain = LedgerViewModel.expense(EntryDraft.fresh("project").with("description", "Sand").with("amount", "500")).copy(revision = 0)
+        val renamed = LedgerViewModel.expense(LedgerViewModel.draftForExpense(plain).with("description", "River sand").with("amount", "600"))
+        assertEquals(listOf("River sand" to 60_000L), renamed.lines.map { it.description to it.amountPaise })
+    }
+
+    @Test fun anInvoiceWhereOnlySomeLinesNameTheirCategoryCanBeSavedAgain() {
+        val cement = LedgerViewModel.withLineClasses(ExpenseLineInput("a", "Cement", 300_000), mapOf("COST" to "cement"))
+        val rods = ExpenseLineInput("b", "Rods", 200_000)
+        val draft = EntryDraft.fresh("project").with("description", "Hardware").with("amount", "5000").with("COST", "steel")
+            .with("invoiceLines", org.json.JSONArray(listOf(cement, rods).map(LedgerViewModel::lineJson)).toString())
+        fun reopened(bill: ExpenseInput) = LedgerViewModel.draftForExpense(bill.copy(revision = 0)).with("note", "Checked")
+        fun EntryDraft.with(changes: Map<String, String>) = changes.entries.fold(this) { all, (key, value) -> all.with(key, value) }
+        // With tax the stored split is of the taxed shares.
+        val taxed = LedgerViewModel.expense(draft.with("invoiceCharges", "true").with("taxPercent", "18"))
+        val split = listOf(ClassificationPart("cement", "COST", 354_000), ClassificationPart("steel", "COST", 236_000))
+        assertEquals(590_000L, taxed.amountPaise)
+        assertEquals(split, taxed.classifications)
+        assertEquals(split, LedgerViewModel.expense(reopened(taxed)).classifications)
+        // Without charges the bill's own category comes back once its lines are opened.
+        val plain = reopened(LedgerViewModel.expense(draft))
+        assertEquals("", plain.get("COST"))
+        val opened = plain.with(LedgerViewModel.openInvoiceLines(plain))
+        assertEquals("steel", opened.get("COST"))
+        val edited = opened.with(LedgerViewModel.keepInvoiceLine(opened, rods.copy(amountPaise = 250_000), "b"))
+        assertEquals(listOf(ClassificationPart("cement", "COST", 300_000), ClassificationPart("steel", "COST", 250_000)),
+            LedgerViewModel.expense(edited).classifications)
+        // One picked before that is not replaced.
+        val picked = plain.with("COST", "labour").with("changedCOST", "true")
+        assertEquals("labour", picked.with(LedgerViewModel.openInvoiceLines(picked)).get("COST"))
+    }
+
+    @Test fun filesLinkedOrUnlinkedWhileABillIsBeingEditedStayThatWay() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            listOf("old", "dropped", "unlinked", "receipt", "added").forEach { id ->
+                repository.insertAttachment(AttachmentInfo(id, "project", "$id.jpg", "image/jpeg", 1, "a".repeat(64), "$id.bin", 1))
+            }
+            repository.saveExpense(ExpenseInput("cement", projectId = "project", description = "Cement", amountPaise = 2_000_000,
+                date = "2026-12-01", attachmentIds = listOf("old", "dropped", "unlinked")))
+            val draft = LedgerViewModel.draftForExpense(repository.expense("cement")!!)
+            repository.linkAttachment("receipt", expenseId = "cement")
+            repository.unlinkAttachment("unlinked", "EXPENSE", "cement")
+            // The edit itself takes one file off and adds another.
+            repository.saveExpense(LedgerViewModel.expense(draft.with("note", "Delivered").with("attachments", "old,unlinked,added")))
+            val saved = repository.expense("cement")!!
+            assertEquals("Delivered", saved.note)
+            assertEquals(setOf("old", "receipt", "added"), saved.attachmentIds.toSet())
+            // A draft kept by an earlier version does not say what it was opened with, so its list is applied whole.
+            val older = EntryDraft(LedgerViewModel.draftForExpense(saved).fields - "originalAttachments").with("attachments", "old")
+            repository.saveExpense(LedgerViewModel.expense(older))
+            assertEquals(listOf("old"), repository.expense("cement")!!.attachmentIds)
+        } finally { repository.close() }
+    }
+
+    @Test fun aCategoryChangedOnAContractLeavesEachInstalmentItsOthers() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            repository.saveClassification(ClassificationInfo("roofing", "project", "Roofing", "STAGE"))
+            repository.saveClassification(ClassificationInfo("painting", "project", "Painting", "STAGE"))
+            repository.saveClassification(ClassificationInfo("materials", "project", "Materials", "COST_HEAD"))
+            repository.saveClassification(ClassificationInfo("labour", "project", "Labour", "COST_HEAD"))
+            repository.saveCommitment(CommitmentInput("house", "project", "House work", 10_000_000, "2026-01-01", schedules = listOf(
+                InstalmentInput("one", "project", "House work 1", 5_000_000, "2026-02-01", "house", classificationIds = listOf("roofing")),
+                InstalmentInput("two", "project", "House work 2", 5_000_000, "2026-03-01", "house", classificationIds = listOf("painting", "materials"))),
+                classificationIds = listOf("roofing")))
+            val draft = LedgerViewModel.draftForCommitment(repository.commitments("project").first().single(), repository.instalments("project").first(),
+                repository.plannedClassifications("COMMITMENT", "house"), repository.classifications("project").first())
+            repository.saveCommitment(LedgerViewModel.commitment(draft.with("COST", "labour").with("plannedChangedCOST", "true")))
+            assertEquals(listOf("labour", "roofing"), repository.plannedClassifications("COMMITMENT", "house"))
+            assertEquals(listOf("labour", "roofing"), repository.plannedClassifications("INSTALMENT", "one"))
+            assertEquals(listOf("labour", "painting"), repository.plannedClassifications("INSTALMENT", "two"))
+            assertEquals(listOf(5_000_000L, 5_000_000L), repository.instalments("project").first().map { it.amountPaise })
+        } finally { repository.close() }
+    }
+
     @Test fun savingARunningWorkTimerKeepsItsDurationAndNotes() {
         val draft = EntryDraft(mapOf("timerStarted" to "10000", "timerSeconds" to "7", "note" to "Brick work"))
         val finished = LedgerViewModel.finishTimer(draft, 15500)

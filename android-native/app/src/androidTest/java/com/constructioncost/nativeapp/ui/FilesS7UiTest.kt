@@ -38,7 +38,7 @@ class FilesS7UiTest {
     private fun page() = compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog()))
     private val inPage = hasAnyAncestor(isDialog())
 
-    private fun openFiles(withCamera: Boolean) {
+    private fun openFiles(withCamera: Boolean, actions: UiActions = this.actions) {
         repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
@@ -80,6 +80,46 @@ class FilesS7UiTest {
         compose.onNodeWithText("Steel bill.pdf").assertDoesNotExist()
         compose.onNodeWithText("All").performClick()
         showsOnGrid("Steel bill.pdf")
+    }
+
+    @Test fun aFilesPageClosesOnceTheFileIsDeleted() {
+        // The activity asks and deletes the original too; the page only sees the saved row go.
+        openFiles(withCamera = false, actions.copy(deleteDocument = { file -> runBlocking { repository.deleteAttachmentMetadata(file.id) } }))
+        showsOnGrid("Wall note.pdf")
+        compose.onNodeWithText("Wall note.pdf").performClick()
+        await(hasContentDescription("More actions") and inPage)
+        compose.onNodeWithContentDescription("More actions").performClick()
+        compose.onNodeWithText("Delete original").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("plan", "plan2", "receipt"), runBlocking { repository.attachments(project).first() }.map { it.id }.sorted())
+    }
+
+    @Test fun aDeletedBillIsNotOfferedForAFile() {
+        openFiles(withCamera = false)
+        runBlocking {
+            for (id in listOf("deleted", "entered-again")) repository.saveExpense(ExpenseInput(id = id, projectId = project, description = "Cement",
+                amountPaise = 500_000, date = "2026-12-24", vendorId = "steel"))
+            repository.deleteExpense("deleted", 0)
+        }
+        compose.onNodeWithContentDescription("Add files").performClick()
+        compose.onNodeWithContentDescription("Related invoice (optional): None").performScrollTo().performClick()
+        await(hasText("Sri Balaji Steel · Cement"))
+        compose.onAllNodesWithText("Sri Balaji Steel · Cement").assertCountEquals(1)
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+
+        showsOnGrid("Wall note.pdf")
+        compose.onNodeWithText("Wall note.pdf").performClick()
+        await(hasScrollToNodeAction() and inPage)
+        page().performScrollToNode(hasText("Link to another entry"))
+        compose.onNodeWithText("Link to another entry").performScrollTo().performClick()
+        // The words typed must still narrow the list.
+        compose.onNode(hasText("Search records") and hasSetTextAction()).performScrollTo().performTextInput("Cement")
+        compose.onNodeWithContentDescription("Ledger entry: None").performScrollTo().performClick()
+        val bill = hasText("Cement · 2026-12-24 · ${Money.format(500_000)}")
+        await(bill)
+        compose.onAllNodes(bill).assertCountEquals(1)
+        compose.onAllNodes(hasText("TMT steel", substring = true)).assertCountEquals(0)
     }
 
     @Test fun aFilesPageShowsItsProofAndKeepsEveryActionReachable() {

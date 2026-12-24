@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.ExpenseRow
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 /** From this width the app has a rail in place of its tabs, and calls what it runs on a device, not a phone. */
 internal val railFrom = 760.dp
@@ -118,7 +117,6 @@ internal fun Modifier.chosen(on: Boolean) = if (!on) this else drawBehind {
 
 /** Bills as a table needs this much list, at normal text. */
 internal val billTableWidth = 600.dp
-private val tableDay = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
 private fun TableRow(modifier: Modifier, date: @Composable () -> Unit, bill: @Composable ColumnScope.() -> Unit, amount: @Composable () -> Unit,
@@ -143,11 +141,11 @@ internal fun BillTableHead(modifier: Modifier) {
 
 /** One bill in the table: the supplier stays under the bill, and the two figures are read out with their names. */
 @Composable
-internal fun BillTableRow(bill: ExpenseRow, modifier: Modifier, selected: Boolean, divider: Boolean, open: () -> Unit) {
+internal fun BillTableRow(bill: ExpenseRow, today: LocalDate, modifier: Modifier, selected: Boolean, divider: Boolean, open: () -> Unit) {
     Column(modifier.chosen(selected)) {
         if (divider) HorizontalDivider(color = WebColors.line)
         TableRow(Modifier.fillMaxWidth().clickable(onClick = open).semantics { if (selected) this.selected = true }.heightIn(min = 60.dp).padding(vertical = 8.dp),
-            { Text(runCatching { LocalDate.parse(bill.date).format(tableDay) }.getOrDefault(bill.date), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) },
+            { Text(dayWords(bill.date, today, "\n"), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium) },
             {
                 Text(bill.description, style = MaterialTheme.typography.titleMedium)
                 Text(bill.vendorName.ifBlank { "No supplier" }, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)

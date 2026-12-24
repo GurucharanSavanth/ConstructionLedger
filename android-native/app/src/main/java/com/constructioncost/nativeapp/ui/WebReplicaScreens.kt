@@ -69,6 +69,10 @@ internal fun dueLabel(due:String,today:LocalDate):String {
 
 internal fun shortDate(iso:String):String = runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMM yyyy")) }.getOrDefault(iso)
 
+/** "5 Jan", with the year when it is not [today]'s; a narrow column puts the year on a line of its own through [gap]. */
+internal fun dayWords(iso:String,today:LocalDate,gap:String=" "):String =
+    runCatching { LocalDate.parse(iso).let { it.format(DateTimeFormatter.ofPattern(if(it.year==today.year) "d MMM" else "d MMM${gap}yyyy")) } }.getOrDefault(iso)
+
 /** A reference as it reads; the form stores "Method: UPI · Reference: 1234", either part alone or neither. */
 internal fun plainReference(reference:String)=reference.removePrefix("Method: ").replace(" · Reference: ",", ").removePrefix("Reference: ")
 
@@ -179,9 +183,15 @@ internal fun journalDays(rows:List<JournalRow>,date:LedgerDate):List<Pair<String
             else->"Entered ${day.format(DateTimeFormatter.ofPattern(if(day.year==date.today.year) "d MMMM" else "d MMMM yyyy"))}" }) to entries
     }
 
+private val workDuration = Regex("(?:^|\\n)Work duration: (\\d+) seconds(?=\\n|$)")
+internal fun workSeconds(note: String): Long? = workDuration.findAll(note).lastOrNull()?.groupValues?.get(1)?.toLongOrNull()
+/** [note] with one duration line saying [seconds], or with none; what was written around that line stays. */
+internal fun timedNote(note: String, seconds: Long?): String =
+    workDuration.replace(note, "") + seconds?.let { "\nWork duration: $it seconds" }.orEmpty()
+
 /** "Work log, 2 h 40 min" when its note carries a timed duration of a minute or more. */
 internal fun workSays(note:String?):String {
-    val minutes=Regex("Work duration: (\\d+) seconds").findAll(note.orEmpty()).lastOrNull()?.groupValues?.get(1)?.toLongOrNull()?.div(60) ?: 0L
+    val minutes=workSeconds(note.orEmpty())?.div(60) ?: 0L
     return when { minutes<1 -> "Work log"; minutes<60 -> "Work log, $minutes min"; else -> "Work log, ${minutes/60} h ${minutes%60} min" }
 }
 
@@ -269,7 +279,7 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
         if(selectedType in setOf("INSTALMENT","PAYMENT") && complete && journalRows.isNotEmpty()) item(key="headline") {
             FlowRow(Modifier.fillMaxWidth().padding(start=22.dp,end=22.dp,top=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),itemVerticalAlignment=Alignment.Bottom) {
                 Headline(Money.sum(journalRows.mapNotNull { it.event.amountPaise }))
-                Text(if(selectedType=="PAYMENT") "paid, before refunds" else "planned and unpaid",Modifier.padding(bottom=4.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+                Text(if(selectedType=="PAYMENT") "paid, less refunds" else "planned and unpaid",Modifier.padding(bottom=4.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
             }
         }
         error?.let { item(key="error") { Text(it,Modifier.padding(horizontal=22.dp,vertical=8.dp),color=MaterialTheme.colorScheme.error) } }
@@ -314,7 +324,7 @@ internal fun LedgerAll(vm:LedgerViewModel,stored:ExpenseFilter,setFilter:(Expens
             TextButton({ actions.exportCsv(project) }) { Text("Export all CSV") }
         } }
     }
-    if(showFilters) FilterSheet("Filter activity",filter,classes,error,date.today,
+    if(showFilters) FilterSheet(vm,"Filter activity",filter,classes,error,date.today,
         // A new status covers more than one record type, so it must not stay narrowed by an earlier type chip.
         { if(it.status!=filter.status) type="ALL";setFilter(it) },{ showFilters=false },costHead=filter.status!="OVERDUE") {
         LedgerSearchBar("Search supplier, item, category, invoice or room...","Search activity",filter.query,{ setFilter(filter.copy(query=it.take(200))) })
@@ -347,14 +357,18 @@ internal fun FilterPill(label:String,description:String,remove:()->Unit) {
 /** Cost head and dates, shared by Bills and All; [extra] goes above them. [costHead] is off where the list has none. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FilterSheet(title:String,filter:ExpenseFilter,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit,costHead:Boolean=true,extra:@Composable ()->Unit={}) {
+internal fun FilterSheet(vm:LedgerViewModel,title:String,filter:ExpenseFilter,classes:List<ClassificationInfo>,error:String?,today:LocalDate,change:(ExpenseFilter)->Unit,close:()->Unit,costHead:Boolean=true,extra:@Composable ()->Unit={}) {
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     val scope=rememberCoroutineScope()
+    val state by vm.state.collectAsStateWithLifecycle()
+    val totals=remember(state.projectId) { vm.repository.categoryTotals(state.projectId,"COST") }.readLedger(vm).orEmpty()
+    // A merged or archived cost head is offered only while bills are still under it, or while it is the one picked.
+    val heads=classes.filter { head -> head.id==filter.classificationId || head.kind=="COST_HEAD" && (!head.archived || totals.any { it.id==head.id && it.expenseCount>0 }) }
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=Color.White) {
         Column(Modifier.fillMaxWidth().testTag("filters").imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
             extra()
-            if(costHead) Choice("Cost head",filter.classificationId,classes.filter { it.kind=="COST_HEAD" || it.id==filter.classificationId }.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null })) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
+            if(costHead) Choice("Cost head",filter.classificationId,heads.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null },directClassification=false)) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Dates",style=MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -424,7 +438,8 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
     val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val comparison=insightComparison(rows.orEmpty())
     var everyHead by rememberSaveable(project,parent) { mutableStateOf(false) }
-    val (billed,unbilled)=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null }.partition { it.amountPaise>0 }
+    val archived=classes.filter { it.archived }.mapTo(HashSet()) { it.id }
+    val (billed,unbilled)=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null && it.id !in archived }.partition { it.amountPaise>0 }
     // A project starts with many cost heads; the empty ones wait behind a button so the month chart stays near.
     val visibleRows=if(everyHead) exploreResults(billed+unbilled,"",sort,{it.name},{it.amountPaise}) else billed
     val visibleNature=exploreResults(nature,"",sort,{it.nature.ifBlank { "Unclassified / Legacy" }},{it.amountPaise})
@@ -451,6 +466,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
             }
             if(byNature || rows!=null) Headline(if(byNature) natureTotal else comparison.totalPaise)
             Text("Recorded bills only. Cash and plans are not in this total.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            if(narrowsBills(nav.filter)) Text("The filters set on Bills are not used here. These figures cover all bills in the project.",style=MaterialTheme.typography.bodyMedium)
         } }
         item(key="groups") { WebCard(cardPad) {
             val count=if(byNature) visibleNature.size else visibleRows.size
@@ -512,7 +528,7 @@ internal fun LedgerSearch(vm:LedgerViewModel,recents:String,setRecents:(String)-
     var searchLimit by remember(project, search) { mutableIntStateOf(100) }
     val searchRows = remember(project, search, searchLimit) {
         if (search.isBlank()) flowOf(emptyList<ActivityRow>()) else vm.repository.activity(
-            project, query = search, expenseFilter = ExpenseFilter(query = search), limit = searchLimit + 1)
+            project, query = search, expenseFilter = ExpenseFilter(query = search, postedOnly = true), limit = searchLimit + 1)
     }.readLedger(vm)
     val matchingCategories = exploreResults(classes, search, "name", { paths.getValue(it.id) }, { 0L })
     val saved = remember(recents) { recents.split('\n').filter { it.isNotBlank() } }
@@ -529,7 +545,7 @@ internal fun LedgerSearch(vm:LedgerViewModel,recents:String,setRecents:(String)-
         Box(Modifier.padding(horizontal=12.dp,vertical=6.dp)) { LedgerSearchBar("Search this project","Search bills, suppliers, invoices, categories",query,{ query=it.take(200) },{ saveRecent(query) }) }
         if(searching) ChipStrip {
             searchScopes.forEach { (key,label) ->
-                val count=if(key=="ALL") results.size else if(key=="CATEGORY") matchingCategories.size else scopeCounts[key] ?: 0
+                val count=if(key=="ALL") results.size+matchingCategories.size else if(key=="CATEGORY") matchingCategories.size else scopeCounts[key] ?: 0
                 // Fully loaded pages give exact counts; otherwise they are a floor.
                 val suffix=if(searchRows==null) "" else " · $count${if(more && key!="CATEGORY") "+" else ""}"
                 PickChip(label+suffix,scope==key) { scope=key }
@@ -542,7 +558,9 @@ internal fun LedgerSearch(vm:LedgerViewModel,recents:String,setRecents:(String)-
             if (!searching) item(key="hint") { EmptyPanel("Search this project","Bills, payments, plans, files and categories.") }
             else {
                 item(key="summary") {
-                    Text(if(searchRows==null) "Searching saved records…" else "${if(scope=="CATEGORY") matchingCategories.size else if(scope=="ALL") results.size+matchingCategories.size else shown.size}${if(more && scope!="CATEGORY") "+" else ""} matches for “$search”",
+                    val found=if(scope=="CATEGORY") matchingCategories.size else if(scope=="ALL") results.size+matchingCategories.size else shown.size
+                    val atLeast=more && scope!="CATEGORY"
+                    Text(if(searchRows==null) "Searching saved records…" else "$found${if(atLeast) "+" else ""} ${if(found==1 && !atLeast) "match" else "matches"} for “$search”",
                         Modifier.padding(horizontal=16.dp,vertical=8.dp),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
                 }
                 if(searchRows!=null && shown.isEmpty() && (!showCategories || matchingCategories.isEmpty())) item(key="none") {

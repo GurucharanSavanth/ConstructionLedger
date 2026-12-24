@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Year
 import java.time.YearMonth
+import java.util.Locale
 
 class LedgerChartsTest {
     @Test fun cashMonthsKeepOnlyLastTwelveRecordedMonthsIncludingZeroAndReturns() {
@@ -41,6 +42,14 @@ class LedgerChartsTest {
         assertEquals(listOf("9999-12", "+10000-01"), cashChartMonths(rows).map { it.month })
         // The month text restored dates are stored with, not YearMonth.toString(), which drops the plus.
         assertEquals(listOf("9999-12" to 100L, "+10000-01" to 300L), cumulativeCost(rows).map { monthKey(it.first) to it.second })
+    }
+
+    @Test fun aYearIsNamedWhereItChangesEvenWhenMonthsAreMissing() {
+        // The chart has no column for a month without records, so December 2026 can stand right after November 2025.
+        val months = listOf("2025-10", "2025-11", "2026-12", "2027-01", "2027-03").map(YearMonth::parse)
+        assertEquals(listOf("2025", "", "2026", "2027", ""), chartYears(months))
+        assertEquals("December 2026", monthWords(YearMonth.of(2026, 12), 2027, Locale.ENGLISH))
+        assertEquals("December", monthWords(YearMonth.of(2026, 12), 2026, Locale.ENGLISH))
     }
 
     @Test fun monthKeyMatchesStoredMonthText() {

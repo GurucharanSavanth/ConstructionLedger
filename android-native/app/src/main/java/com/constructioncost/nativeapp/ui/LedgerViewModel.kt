@@ -41,8 +41,8 @@ data class EntryDraft(val fields: Map<String, String> = emptyMap()) {
     val projectId get() = get("projectId")
     val date get() = get("date", LocalDate.now().toString())
     val hasContent get() = fields.any { (key, value) -> when (key) {
-        "id", "key", "projectId", "kind" -> false
-        "date" -> value != LocalDate.now().toString()
+        // A blank draft kept after a save still has that day's date: a date alone is nothing typed.
+        "id", "key", "projectId", "kind", "date" -> false
         "mode" -> value != "DIRECT_AMOUNT"
         else -> value.isNotBlank()
     } }
@@ -298,14 +298,14 @@ class LedgerViewModel(
     private fun movedDraftToProject(current: EntryDraft, projectId: String): EntryDraft {
         val fields = current.fields.toMutableMap()
         fields["id"] = newId(); fields["key"] = newId(); fields["projectId"] = projectId
-        listOf("revision", "vendor", "WORK", "COST", "PLACE", "originalClasses", "classesChanged", "attachments",
+        listOf("revision", "vendor", "WORK", "COST", "PLACE", "originalClasses", "classesChanged", "attachments", "originalAttachments",
             "commitment", "instalment", "expense", "lineId", "originalAmount", "originalShares", "originalBases", "originalSchedules", "schedules")
             .forEach(fields::remove)
         if (current.get("originalLines").isNotBlank()) {
-            fields["invoiceLines"] = JSONArray(readLines(current.get("originalLines")).map { lineJson(it.copy(id = newId())) }).toString()
+            fields["invoiceLines"] = JSONArray(readLines(current.get("originalLines")).mapIndexed { index, line -> lineJson(line.copy(id = lineId(index + 1))) }).toString()
             fields["mode"] = "DIRECT_AMOUNT"
         } else if (current.get("invoiceLines").isNotBlank()) {
-            fields["invoiceLines"] = JSONArray(readLines(current.get("invoiceLines")).map { lineJson(it.copy(id = newId())) }).toString()
+            fields["invoiceLines"] = JSONArray(readLines(current.get("invoiceLines")).mapIndexed { index, line -> lineJson(line.copy(id = lineId(index + 1))) }).toString()
         }
         fields.remove("originalLines")
         return EntryDraft(fields)
@@ -407,11 +407,12 @@ class LedgerViewModel(
     fun openNewEntry(kind: String, date: String? = null, then: () -> Unit) {
         if (!mutable.value.hasActiveProject) { showError(CREATE_PROJECT_MESSAGE); return }
         val draft = mutable.value.draft
-        val compatible = draft.kind == kind && draft.get("revision").isBlank()
-        requestDraftReplacement(compatible && (date == null || date == draft.date || !draft.hasContent)) {
-            if (!compatible || date != null && date != draft.date) {
-                val fresh = if (compatible && !draft.hasContent) draft else EntryDraft.fresh(mutable.value.projectId, kind)
-                loadDraft((if (date == null) fresh else fresh.with("date", date)).fields, then)
+        val blank = !draft.hasContent
+        val compatible = draft.kind == kind && draft.get("revision").isBlank() && (!blank || draft.projectId == mutable.value.projectId)
+        requestDraftReplacement(compatible && (date == null || date == draft.date)) {
+            if (!compatible || blank || date != null && date != draft.date) {
+                val fresh = if (compatible && blank) draft else EntryDraft.fresh(mutable.value.projectId, kind)
+                loadDraft(fresh.with("date", date ?: LocalDate.now().toString()).fields, then)
             } else then()
         }
     }
@@ -496,7 +497,7 @@ class LedgerViewModel(
         loadDraft(mapOf(
         "id" to row.id, "key" to newId(), "projectId" to row.projectId, "kind" to "Work log",
         "description" to row.title, "date" to row.date, "note" to row.note,
-        "revision" to row.revision.toString()
+        "revision" to row.revision.toString(), "timerSeconds" to workSeconds(row.note)?.toString().orEmpty()
         ), then)
     }
 
@@ -599,6 +600,42 @@ class LedgerViewModel(
                 }
             }
 
+        /** Saved lines come back in id order. "z" and the place keep new lines as typed and after older ids, which start with a hex digit. */
+        private fun lineId(place: Int) = "z${place.toString().padStart(4, '0')}-${newId()}"
+        private val linePlace = Regex("z([0-9]{4})-.*")
+
+        /** The id for a line added to [draft]: its place is after every line there and after the bill itself, should that become line 1. */
+        internal fun newLineId(draft: EntryDraft): String {
+            val ids = readLines(draft.get("invoiceLines").ifBlank { "[]" }).map { it.id } + draft.get("lineId")
+            return lineId(ids.maxOf { linePlace.matchEntire(it)?.groupValues?.get(1)?.toInt() ?: 0 } + 1)
+        }
+
+        private fun savedClasses(draft: EntryDraft): List<ClassificationPart> = JSONArray(draft.get("originalClasses").ifBlank { "[]" }).let { parts ->
+            List(parts.length()) { index -> parts.getJSONObject(index).let { ClassificationPart(it.getString("id"), it.getString("dimension"), it.getLong("amount")) } }
+        }
+
+        /**
+         * The bill's own category, by dimension, on a saved invoice where only some lines name theirs. Only the split is stored,
+         * so it is the category that gives the [saved] split again when the other [lines] take it.
+         */
+        private fun billClasses(lines: List<ExpenseLineInput>, saved: List<ClassificationPart>): Map<String, String> = buildMap {
+            saved.groupBy { it.dimension }.filterValues { it.size > 1 }.forEach { (dimension, parts) ->
+                val own = lines.map { line -> runCatching { lineClasses(line)[dimension] }.getOrNull() to line.amountPaise }
+                parts.singleOrNull { part ->
+                    own.groupBy({ it.first ?: part.classificationId }, { it.second }).mapValues { Money.sum(it.value) } ==
+                        parts.associate { it.classificationId to it.amountPaise }
+                }?.let { put(dimension, it.classificationId) }
+            }
+        }
+
+        /** The draft fields that change when a saved invoice's lines are opened for editing. */
+        internal fun openInvoiceLines(draft: EntryDraft): Map<String, String> {
+            val lines = draft.get("originalLines")
+            // A category picked, or taken off, since the bill was opened stays as picked.
+            return billClasses(readLines(lines), savedClasses(draft)).filterKeys { draft.get(it).isBlank() && draft.get("changed$it") != "true" } +
+                mapOf("invoiceLines" to lines, "originalLines" to "")
+        }
+
         /** Whether the first line added beside [draft] keeps the bill as typed so far as line 1: it needs a name and a figure. */
         internal fun carriesFirstLine(draft: EntryDraft) = draft.get("description").isNotBlank() &&
             // Quantity and rate hide the amount box, so an amount left over from before the switch does not count.
@@ -645,7 +682,7 @@ class LedgerViewModel(
             val seconds = Math.addExact(draft.get("timerSeconds").toLongOrNull() ?: 0,
                 ((nowMillis - started) / 1000).coerceAtLeast(0))
             return EntryDraft(draft.fields + mapOf("timerStarted" to "", "timerSeconds" to seconds.toString(),
-                "note" to draft.get("note").substringBefore("\nWork duration:") + "\nWork duration: $seconds seconds"))
+                "note" to timedNote(draft.get("note"), seconds)))
         }
 
         private fun plannedFields(ids: List<String>, nodes: List<ClassificationInfo>): Map<String, String> = buildMap {
@@ -691,7 +728,10 @@ class LedgerViewModel(
                 line.copy(amountPaise = (base as Number).toLong())
             } else expense.lines
             if (nativeInvoice) require(expense.calculation?.let { it.quantity == "1" && it.multiplier == "1" && Money.parse(it.rate) == Money.sum(baseLines.map { line -> line.amountPaise }) } == true) { "Invoice calculation and line bases differ" }
-            val preserveLines = !nativeInvoice && (expense.lines.size > 1 || expense.lines.any { it.legacyJson.isNotEmpty() } && expense.calculation == null)
+            // A lone line with its own name, or worked out by quantity while the bill is not, is an invoice line and not the bill written once more.
+            val ownLine = expense.lines.singleOrNull()?.let { it.description != expense.description || it.mode != expense.mode } == true
+            val preserveLines = !nativeInvoice && (expense.lines.size > 1 ||
+                (ownLine || expense.lines.any { it.legacyJson.isNotEmpty() }) && expense.calculation == null)
             val fields = linkedMapOf(
                 "id" to expense.id, "key" to newId(), "projectId" to expense.projectId,
                 "kind" to "Direct cost", "description" to expense.description,
@@ -700,7 +740,8 @@ class LedgerViewModel(
                 "revision" to expense.revision.toString(), "originalAmount" to expense.amountPaise.toString(),
                 "originalLines" to if (preserveLines) JSONArray(expense.lines.map { lineJson(it) }).toString() else "",
                 "originalClasses" to JSONArray(expense.classifications.map { JSONObject().put("id", it.classificationId).put("dimension", it.dimension).put("amount", it.amountPaise) }).toString(),
-                "attachments" to expense.attachmentIds.joinToString(","), "commitment" to expense.commitmentId.orEmpty(),
+                "attachments" to expense.attachmentIds.joinToString(","), "originalAttachments" to expense.attachmentIds.joinToString(","),
+                "commitment" to expense.commitmentId.orEmpty(),
                 "instalment" to expense.instalmentId.orEmpty()
             )
             fields["invoiceNumber"] = expense.invoiceNumber
@@ -725,6 +766,7 @@ class LedgerViewModel(
             expense.classifications.groupBy { it.dimension }.forEach { (dimension, parts) ->
                 if (parts.size == 1) fields[dimension] = parts.first().classificationId
             }
+            if (nativeInvoice) fields += billClasses(expense.lines, expense.classifications)
             return EntryDraft(fields)
         }
         internal fun invoiceDetails(draft: EntryDraft): DetailedAmount = DetailedAmount("1",
@@ -789,14 +831,10 @@ class LedgerViewModel(
                 ))
             }
             // The saved categories by dimension, rescaled to the new total.
-            val saved = draft.get("originalClasses").takeIf { it.isNotBlank() }?.let { text ->
-                val parts = JSONArray(text)
-                List(parts.length()) { index -> parts.getJSONObject(index).let { ClassificationPart(it.getString("id"), it.getString("dimension"), it.getLong("amount")) } }
-                    .groupBy { it.dimension }.mapValues { (_, rows) ->
-                        val amounts = Money.proportional(total, rows.map { it.amountPaise })
-                        rows.mapIndexed { index, row -> row.copy(amountPaise = amounts[index]) }
-                    }
-            }.orEmpty()
+            val saved = savedClasses(draft).groupBy { it.dimension }.mapValues { (_, rows) ->
+                val amounts = Money.proportional(total, rows.map { it.amountPaise })
+                rows.mapIndexed { index, row -> row.copy(amountPaise = amounts[index]) }
+            }
             val fromLines = extraLines.isNotBlank() && lines.any { lineClasses(it).isNotEmpty() }
             val classifications = (if (!fromLines && draft.get("originalClasses").isNotBlank() && draft.get("classesChanged") != "true") saved.values.flatten()
             else {
@@ -814,6 +852,7 @@ class LedgerViewModel(
                 lines = lines, classifications = classifications, attachmentIds = draft.get("attachments").split(",").filter { it.isNotBlank() },
                 paidPaise = paid, paymentReference = paymentReference(draft), commitmentId = draft.get("commitment").ifBlank { null },
                 instalmentId = draft.get("instalment").ifBlank { null }, revision = draft.get("revision").toLongOrNull(),
+                openedAttachmentIds = draft.fields["originalAttachments"]?.split(","),
                 calculation = invoiceDetails ?: if (draft.get("mode") == "CALCULATED" && originalLines.isBlank() && extraLines.isBlank()) DetailedAmount(
                     draft.get("quantity"), draft.get("rate"), draft.get("multiplier", "1"), draft.get("discountAmount", "0").ifBlank { "0" },
                     draft.get("discountPercent", "0").ifBlank { "0" }, draft.get("taxAmount", "0").ifBlank { "0" },
@@ -885,6 +924,10 @@ class LedgerViewModel(
             val amount = amount(draft)
             val editing = draft.get("revision").isNotBlank()
             val planned = plannedIds(draft)
+            // Editing passes on only the categories changed here: one set on a single instalment stays.
+            val changedDimensions = if (editing) listOf("WORK", "COST", "PLACE").filter { draft.get("plannedChanged$it") == "true" }.toSet() else null
+            val rowClasses = if (changedDimensions == null || planned == null) planned
+                else changedDimensions.mapNotNull { draft.get(it).ifBlank { null } }
             val rows = commitmentScheduleRows(draft)
             val originalRows = JSONArray(draft.get("originalSchedules").ifBlank { "[]" })
             val changed = rows.length() != originalRows.length() || (0 until rows.length()).any { index ->
@@ -902,7 +945,8 @@ class LedgerViewModel(
                         if (editing) it.optString("vendor").ifBlank { null } else draft.get("vendor").ifBlank { null },
                         if (editing) it.optBoolean("remind") else draft.get("remind") == "true",
                         if (editing) it.getLong("revision") else null,
-                        classificationIds = planned, reminderDays = it.optInt("reminderDays", 3), note = it.optString("note"))
+                        classificationIds = rowClasses, reminderDays = it.optInt("reminderDays", 3), note = it.optString("note"),
+                        classificationDimensions = changedDimensions)
                 } }.also { require(Money.sum(it.map { row -> row.amountPaise }) == amount ||
                     editing && amount == draft.get("originalAmount").toLong() && Money.sum(it.map { row -> row.amountPaise }) < amount) {
                     "Instalment amounts must equal the contract."

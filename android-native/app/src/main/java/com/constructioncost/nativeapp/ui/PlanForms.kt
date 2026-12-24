@@ -85,6 +85,12 @@ internal fun PlanForm(form: PayContext) {
     val lead = draft.get("reminderDays", "3")
     val commitmentShown = "commitment" in open || draft.get("commitment").isNotBlank()
     val noteShown = "note" in open || draft.get("note").isNotBlank()
+    // What is already paid holds the amount up and the supplier in place, as the save does.
+    val before = form.plans.firstOrNull { it.id == draft.id }
+    val paid = before?.paidPaise ?: 0L
+    val paidWords = "${Money.format(paid)} is already paid on this plan."
+    val low = "$paidWords The amount cannot be lower.".takeIf { amount != null && amount < paid }
+    val sameSupplier = draft.get("vendor") == before?.vendorId.orEmpty()
     fun check() {
         try {
             typedDate(draft.date)
@@ -92,10 +98,14 @@ internal fun PlanForm(form: PayContext) {
             require(draft.get("description").isNotBlank()) { "Enter a description." }
             require(draft.get("amount").isNotBlank()) { "Enter the amount." }
             LedgerViewModel.instalment(draft)
+            require(low == null) { low.orEmpty() }
+            require(paid == 0L || sameSupplier) { "The supplier of a plan cannot be changed after a payment." }
             review = true
         } catch (error: Exception) { tried = true; form.vm.showError(error.message ?: "Check the amount and date.") }
     }
     val figures = if (amount == null) emptyList()
+        else if (paid > 0) listOfNotNull(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.CASH, "Paid", paid),
+            SaveFigure(MoneyKind.PLAN, "Left", amount - paid).takeIf { low == null })
         else listOf(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.PLAN, "No cost, no cash yet"))
 
     val slip = if (amount == null) null else {
@@ -105,16 +115,18 @@ internal fun PlanForm(form: PayContext) {
             .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form) + noteFacts(draft.get("note")))
     }
 
-    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip) {
+    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip.takeIf { low == null }, unready = low) {
         item(key = "amount") {
-            val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() }
-            PayAmountField("How much will you pay?", typed, problem, problem != null, !form.state.saving) { form.change("amount", it) }
+            val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() } ?: low
+            PayAmountField("How much will you pay?", typed, problem ?: paidWords.takeIf { paid > 0 }, problem != null, !form.state.saving) { form.change("amount", it) }
         }
         item(key = "details") {
             BillCard {
                 Field("What is it for?", draft.get("description"), { form.change("description", it) },
                     error = "Enter a description.".takeIf { tried && draft.get("description").isBlank() })
-                SupplierBox(form.vm, draft, form.vendors, "Who will you pay?", form::change, false)
+                // A name typed in a draft from before the payment can still be cleared.
+                if (paid > 0 && sameSupplier && (draft.get("vendor").isNotBlank() || draft.get("supplierName").isBlank())) LockedSupplier(form, "Who will you pay?")
+                else SupplierBox(form.vm, draft, form.vendors, "Who will you pay?", form::change, false)
                 PayDateField("When is it due?", draft.date, { form.change("date", it) }, hint = dueHint(draft.date, today))
             }
         }
@@ -154,6 +166,16 @@ internal fun PlanForm(form: PayContext) {
 
     if (review && slip != null) PaySlipDialog(slip, form.state.saving, form.state.actionError, { review = false }) {
         form.vm.saveDraft { review = false; form.saved() }
+    }
+}
+
+/** The supplier of a plan or contract that has a payment: shown, not typed. */
+@Composable
+private fun LockedSupplier(form: PayContext, label: String) {
+    Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(form.vendorName(form.draft.get("vendor")).ifBlank { "No supplier" }, style = MaterialTheme.typography.titleMedium)
+        Text("Cannot be changed after a payment.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -331,11 +353,8 @@ internal fun ContractForm(form: PayContext) {
             BillCard {
                 Field("What was agreed?", draft.get("description"), { form.change("description", it) },
                     error = "Enter a description.".takeIf { tried && draft.get("description").isBlank() })
-                if (locked) Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("With whom?", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(form.vendorName(draft.get("vendor")).ifBlank { "No supplier" }, style = MaterialTheme.typography.titleMedium)
-                    Text("Cannot be changed after a payment.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
-                } else SupplierBox(form.vm, draft, form.vendors, "With whom?", form::change, false)
+                if (locked) LockedSupplier(form, "With whom?")
+                else SupplierBox(form.vm, draft, form.vendors, "With whom?", form::change, false)
                 if (editing) PayDateField("Contract date", draft.date, { form.change("date", it) })
                 else {
                     val first: @Composable (Modifier) -> Unit = { modifier -> PayDateField("First due", draft.date, { shape("date", it) }, modifier, text = shortDate(draft.date)) }

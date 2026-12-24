@@ -5,13 +5,16 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.domain.AttachmentInfo
+import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.newId
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.CameraCaptures
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
+import com.constructioncost.nativeapp.ui.LedgerViewModel
 import com.constructioncost.nativeapp.ui.ledgerPreferences
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -121,6 +124,43 @@ class DocumentNavigationTest {
             awaitFileOperation()
             val saved = imported ?: repository.attachments("default-project").first().singleOrNull { it.name == photo.name }
             saved?.let { repository.deleteAttachmentMetadata(it.id); store.fileFor(it).delete() }
+            if (photo.exists()) captures.discard(photo)
+        }
+    }
+
+    @Test fun aKeptPhotoIsImportedIntoTheProjectSelectedNow() = runBlocking<Unit> {
+        val shop = "kept-photo-${newId()}"
+        val captures = CameraCaptures(context)
+        val photo = captures.create("photo-${java.util.UUID.randomUUID()}.jpg")
+        photo.writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1, 2, 3))
+        val offer = "Import photo ${captures.list().indexOfFirst { it.name == photo.name } + 1} into selected project"
+        fun awaitOffer() = compose.waitUntil(10_000) { compose.onAllNodesWithText(offer).fetchSemanticsNodes().isNotEmpty() }
+        suspend fun savedIn(project: String) = repository.attachments(project).first().filter { it.name == photo.name }
+        try {
+            repository.saveProject(ProjectInfo(shop, "Shop"))
+            compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Files").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Kept camera photos").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Kept camera photos").performClick()
+            awaitFileOperation()
+            awaitOffer()
+            compose.onNodeWithText("Keep for later").performClick()
+            lateinit var model: LedgerViewModel
+            compose.activityRule.scenario.onActivity { model = ViewModelProvider(it)[LedgerViewModel::class.java] }
+            compose.waitUntil(10_000) { model.state.value.projects.any { it.id == shop } }
+            // Importing the next photo opens this list by itself while an older one is still kept.
+            compose.runOnUiThread { model.selectProject(shop); operations.reviewCapturedPhotos() }
+            awaitFileOperation()
+            awaitOffer()
+            compose.onNodeWithText(offer).performScrollTo().performClick()
+            awaitFileOperation(30_000)
+            compose.waitUntil(30_000) { !photo.exists() }
+            org.junit.Assert.assertEquals(1, savedIn(shop).size)
+            org.junit.Assert.assertEquals(0, savedIn("default-project").size)
+        } finally {
+            awaitFileOperation()
+            savedIn("default-project").forEach { store.delete(it.id) }
+            store.deleteProject(shop)
             if (photo.exists()) captures.discard(photo)
         }
     }
