@@ -6,50 +6,28 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SetupScreensS8Test {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
     private val project = "default-project"
 
     private fun model(): LedgerViewModel {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         runBlocking { repository.ensureDefaultProject() }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("test", vm)
-        }
-        compose.waitUntil(5_000) { vm.state.value.ready }
-        return vm
+        return ledger.model()
     }
-
-    private fun await(matcher: SemanticsMatcher) = compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun categoryTotalsRollUpOnceAndMergeIsOfferedOnlyForALeaf() {
         val vm = model()
@@ -62,7 +40,7 @@ class SetupScreensS8Test {
                 classifications = listOf(ClassificationPart("structure", "COST", 5_000))))
         }
         compose.setContent { WebTheme { CategoriesScreen(vm) } }
-        await(hasText(Money.format(17_345)))
+        compose.await(hasText(Money.format(17_345)))
         compose.onNodeWithText(Money.format(12_345)).assertExists()
         compose.onNode(hasText("Structure") and hasText("2 bills")).assertExists()
         compose.onNode(hasText("Steel") and hasText("1 bill")).assertExists()
@@ -98,7 +76,7 @@ class SetupScreensS8Test {
         var managed = 0
         var created = 0
         compose.setContent { WebTheme { ProjectSheet(vm, projects, project, {}, { picked += it }, { managed++ }, { created++ }) } }
-        await(hasText("${Money.format(12_345)} billed"))
+        compose.await(hasText("${Money.format(12_345)} billed"))
         compose.onNodeWithText("Over budget by ${Money.format(2_345)}", substring = true).assertExists()
         compose.onNode(hasText("Riverside house") and isSelectable()).assertIsSelected()
         compose.onNodeWithText("No budget set", substring = true).assertExists()
@@ -118,11 +96,11 @@ class SetupScreensS8Test {
         val reached = mutableListOf<String>()
         compose.setContent {
             WebTheme {
-                SettingsScreen(vm, actions.copy(manageCapturedPhotos = { reached += "photos:$it" }, manageRecoveryCopies = { reached += "originals" }),
+                SettingsScreen(vm, noActions.copy(manageCapturedPhotos = { reached += "photos:$it" }, manageRecoveryCopies = { reached += "originals" }),
                     { reached += "projects" }, { reached += "suppliers" }, { reached += "categories" }) { reached += "backup" }
             }
         }
-        await(hasText("Name and budget"))
+        compose.await(hasText("Name and budget"))
         compose.onNodeWithText("Name and budget").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
         compose.onNode(hasText("Remind me before a payment is due") and hasText("Off") and isToggleable()).assertExists()
         for (row in listOf("Categories", "Manage projects", "Manage suppliers", "Backup and restore", "Kept camera photos", "Older originals")) {
@@ -133,15 +111,14 @@ class SetupScreensS8Test {
     }
 
     @Test fun newProjectOpensTheAddFormAndManageProjectsDoesNot() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking { repository.ensureDefaultProject() }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        await(hasTestTag("today"))
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
+        compose.await(hasTestTag("today"))
         fun fromSheet(button: String) {
             compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
-            await(hasText(button))
+            compose.await(hasText(button))
             compose.onNodeWithText(button).performClick()
-            await(hasText("Add project", substring = true))
+            compose.await(hasText("Add project", substring = true))
         }
         fromSheet("Manage projects")
         compose.onNodeWithText("Project name").assertDoesNotExist()

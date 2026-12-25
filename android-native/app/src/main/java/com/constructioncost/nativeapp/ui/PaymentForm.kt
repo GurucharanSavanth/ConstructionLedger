@@ -33,7 +33,6 @@ internal fun PaymentForm(form: PayContext) {
     var whatOpen by rememberSaveable { mutableStateOf(false) }
     var receiptOpen by rememberSaveable { mutableStateOf(false) }
     var noteOpen by rememberSaveable { mutableStateOf(false) }
-    var review by remember { mutableStateOf(false) }
     // What the last pick took off, said above Review: a link must not come off unnoticed.
     var takenOff by rememberSaveable { mutableStateOf("") }
     // Once Review is refused, an empty amount says so at its field: the shared message goes when it is read.
@@ -51,12 +50,10 @@ internal fun PaymentForm(form: PayContext) {
     val typed = draft.get("amount")
     val parsed = runCatching { Money.parse(typed) }
     val amount = parsed.getOrNull()
-    val linkedBill = bill?.let { LinkedBill(it.description, it.outstandingPaise) }
-    val linkedPlan = plan?.let { LinkedPlan(it.title, it.outstandingPaise) }
-    val limit = paymentLimit(linkedBill, linkedPlan)
+    val limit = paymentLimit(bill, plan)
     val over = amount != null && limit != null && amount > limit
     val overMessage = limit?.let {
-        "That is more than the ${Money.format(it)} still ${if (linkedPlan?.outstandingPaise == it) "due on this plan" else "unpaid on this bill"}."
+        "That is more than the ${Money.format(it)} still ${if (plan?.outstandingPaise == it) "due on this plan" else "unpaid on this bill"}."
     }
     val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() }
         ?: overMessage.takeIf { over }
@@ -83,7 +80,7 @@ internal fun PaymentForm(form: PayContext) {
         if (main) {
             val clash = row.vendorId != null && plan?.vendorId != null && plan.vendorId != row.vendorId
             // The app's own "Payment for" text goes with the record that is taken off, or the note would name it.
-            if (clash) { retitle(plan?.title, row.description); form.change("instalment", "") }
+            if (clash) { retitle(plan.title, row.description); form.change("instalment", "") }
             val vendor = row.vendorId ?: plan?.vendorId?.takeUnless { clash }
             supplierOf(vendor, row.vendorName.ifBlank { form.vendorName(vendor) }, bill?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
@@ -102,7 +99,7 @@ internal fun PaymentForm(form: PayContext) {
         if (row == null) return
         if (main) {
             val clash = row.vendorId != null && bill?.vendorId != null && bill.vendorId != row.vendorId
-            if (clash) { retitle(bill?.description, row.title); form.change("expense", ""); form.change("expenseLabel", "") }
+            if (clash) { retitle(bill.description, row.title); form.change("expense", ""); form.change("expenseLabel", "") }
             val vendor = row.vendorId ?: bill?.vendorId?.takeUnless { clash }
             supplierOf(vendor, form.vendorName(vendor), plan?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
@@ -123,16 +120,11 @@ internal fun PaymentForm(form: PayContext) {
         vm.payTab = draft.id to next.name
     }
     fun check() {
-        try {
-            typedDate(draft.date)
-            require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
-            require(tab != PayTab.BILL || draft.get("expense").isNotBlank()) { "Choose the bill you paid, or pick In advance." }
-            require(tab != PayTab.PLAN || draft.get("instalment").isNotBlank()) { "Choose the planned payment, or pick In advance." }
-            require(draft.get("amount").isNotBlank()) { "Enter the amount." }
-            LedgerViewModel.payment(draft)
-            require(!over) { overMessage.orEmpty() }
-            review = true
-        } catch (error: Exception) { tried = true; vm.showError(error.message ?: "Check the amount and date.") }
+        require(tab != PayTab.BILL || draft.get("expense").isNotBlank()) { "Choose the bill you paid, or pick In advance." }
+        require(tab != PayTab.PLAN || draft.get("instalment").isNotBlank()) { "Choose the planned payment, or pick In advance." }
+        require(draft.get("amount").isNotBlank()) { "Enter the amount." }
+        LedgerViewModel.payment(draft)
+        require(!over) { overMessage.orEmpty() }
     }
 
     // Unfinished plans, the soonest first; a chosen one stays offered even if it has since been paid or cancelled.
@@ -156,10 +148,10 @@ internal fun PaymentForm(form: PayContext) {
 
     // The same slip at the review step and, on a wide screen, beside the form.
     val slip = if (amount == null) null else paymentSlip(tab, amount, form.vendorName(draft.get("vendor")), draft.get("method"),
-        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), linkedBill, linkedPlan)
+        draft.get("reference").trim(), draft.get("description").trim(), longDateWords(draft.date), bill, plan)
         .plus(noteFacts(draft.get("note"), files.size))
 
-    PayScaffold(form, figures, reviewEnabled = loaded != null, review = ::check, live = slip.takeIf { loaded != null && !over },
+    PayScaffold(form, figures, slip, ::check, { tried = true }, reviewEnabled = loaded != null, live = slip.takeIf { loaded != null && !over },
         unready = overMessage.takeIf { over }, notice = takenOff.ifBlank { null }) {
         item(key = "tabs") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -191,7 +183,7 @@ internal fun PaymentForm(form: PayContext) {
             }
         }
         item(key = "amount") {
-            PayAmountField("How much did you pay?", typed, problem ?: paymentLimitWords(amount, linkedBill, linkedPlan), problem != null,
+            PayAmountField("How much did you pay?", typed, problem ?: paymentLimitWords(amount, bill, plan), problem != null,
                 !form.state.saving) { form.change("amount", it) }
         }
         if (bill != null && amount != null && !over) item(key = "after") {
@@ -242,8 +234,6 @@ internal fun PaymentForm(form: PayContext) {
                 "Not a planned payment".takeIf { tab == PayTab.BILL }, { pickPlan(it, tab == PayTab.PLAN) }) { picker = "" }
         }
     }
-    if (review && slip != null) PaySlipDialog(slip,
-        form.state.saving, form.state.actionError, { review = false }) { vm.saveDraft { review = false; form.saved() } }
 }
 
 @Composable

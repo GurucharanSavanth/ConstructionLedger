@@ -33,7 +33,7 @@ class PaymentEditTest {
             assertEquals(4_000L, repository.summary("p").first().outstandingPaise)
             assertEquals(6_000L, repository.instalments("p").first().single().paidPaise)
             assertEquals(listOf("receipt"), repository.paymentAttachmentIds(replacement))
-            assertEquals(listOf(0L, 6_000L), repository.monthlyCash("p").first().map { it.paidPaise })
+            assertEquals(listOf(0L, 6_000L), repository.monthly("p").first().map { it.paidPaise })
             assertTrue(repository.audits("old", "payments", "p").first().any { it.action == "EDIT_PAYMENT" })
             assertEquals(6_000L, repository.paymentAllocationStates(replacement).single().amountPaise)
             assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.replacePayment("old", edit.fingerprint,
@@ -98,7 +98,7 @@ class PaymentEditTest {
         } finally { repository.close() }
     }
 
-    @Test fun restoreInvalidatesUnallocatedPaymentEditAndCashMonthsExcludeExpenseOnlyMonths() = runBlocking<Unit> {
+    @Test fun restoreInvalidatesUnallocatedPaymentEdit() = runBlocking<Unit> {
         val repository = repository()
         try {
             repository.saveProject(ProjectInfo("p", "Build"))
@@ -107,10 +107,6 @@ class PaymentEditTest {
             repository.saveExpense(ExpenseInput("bill", projectId = "p", description = "Future bill", amountPaise = 5_000, date = "2027-01-01"))
             repeat(14) { index -> repository.savePayment(PaymentInput("pay-$index", projectId = "p", amountPaise = 100,
                 date = java.time.LocalDate.of(2025, 1, 1).plusMonths(index.toLong()).toString())) }
-            val cash = repository.monthlyCash("p").first()
-            assertEquals(12, cash.size)
-            assertEquals("2025-03", cash.first().month)
-            assertEquals("2026-02", cash.last().month)
             val edit = repository.paymentEditState("pay-0")
             repository.replaceRecords(repository.exportRecords())
             assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.replacePayment("pay-0", edit.fingerprint,

@@ -14,7 +14,6 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
 import kotlin.random.Random
 
 @RunWith(AndroidJUnit4::class)
@@ -128,9 +127,8 @@ class SeededLedgerStateTest {
 
     @Test fun cancellationAtReplacementCheckpointsRollsBackRecordsAndDeletionJournal() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) for (checkpoint in listOf("rows-cleared", "rows-imported")) {
+        for (checkpoint in listOf("rows-cleared", "rows-imported")) {
             val repository = LedgerRepository.inMemory(context)
-            val file = File.createTempFile("cancelled-replacement-", ".json", context.cacheDir)
             try {
                 repository.saveProject(ProjectInfo("project", "Original house"))
                 repository.saveExpense(ExpenseInput(id = "bill", projectId = "project", description = "Original invoice",
@@ -138,14 +136,12 @@ class SeededLedgerStateTest {
                 val replacement = JSONObject(repository.exportRecords().toString()).apply {
                     getJSONArray("projects").getJSONObject(0).put("name", "Candidate house")
                 }
-                file.writeText(replacement.toString())
                 repository.beginProjectDeletion("project")
                 val before = repository.exportRecords().toString()
                 val journal = repository.projectDeletionJournals()
                 repository.replacementCheckpoint = { if (it == checkpoint) throw CancellationException("Injected cancellation at $checkpoint") }
                 assertThrows(CancellationException::class.java) { runBlocking {
-                    if (streamed) repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                    else repository.replaceRecords(replacement)
+                    repository.replaceRecords(replacement)
                 } }
                 repository.replacementCheckpoint = {}
                 assertEquals(before, repository.exportRecords().toString())
@@ -155,7 +151,7 @@ class SeededLedgerStateTest {
                 assertTrue(repository.projectDeletionJournals().isEmpty())
                 assertEquals("Candidate house", repository.projects.first().single().name)
                 assertEquals(12_345L, repository.summary("project").first().recordedPaise)
-            } finally { repository.close(); file.delete() }
+            } finally { repository.close() }
         }
     }
 }

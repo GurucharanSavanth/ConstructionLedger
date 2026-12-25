@@ -4,48 +4,38 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.CatalogSeeder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class NativeReplicaTest {
     @get:Rule(order=0) val preferences=TestPreferencesRule()
-    private lateinit var repository:LedgerRepository
-    @get:Rule(order=1) val cleanup=object:ExternalResource(){override fun after(){if(::repository.isInitialized)repository.close()}}
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order=2) val compose=createComposeRule()
-    private val actions=UiActions(importDocument={},viewDocument={},shareDocument={},exportDocument={},renameDocument={_,_->},newRevision={},deleteDocument={},
-        createBackup={},restoreBackup={},importLegacy={},exportCsv={},exportPdf={},notifyMessage={},setReminders={})
 
     private fun start() {
-        repository=LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {repository.ensureDefaultProject();CatalogSeeder(InstrumentationRegistry.getInstrumentation().targetContext,repository).seed("default-project")}
-        compose.setContent {BuildLedgerApp(repository,actions,preferences.preferences.store)}
+        compose.setContent {BuildLedgerApp(repository,noActions,preferences.preferences.store)}
         compose.waitUntil(10_000){compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty()}
     }
 
-    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
-    private fun view(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).performClick()
     private fun chip(name: String) = compose.onNode(hasText(name) and isSelectable())
-    private fun await(text: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
-    private fun awaitDescription(value: String) = compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(value).fetchSemanticsNodes().isNotEmpty() }
     private fun openGroups() {
-        tab("Ledger")
-        await("Group by")
+        compose.tab("Ledger")
+        compose.await("Group by")
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription("Sort by:", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun search(query: String) {
         compose.onNodeWithContentDescription("Search everything").performClick()
-        awaitDescription("Search this project")
+        compose.await(hasContentDescription("Search this project"))
         compose.onNodeWithContentDescription("Search this project").performTextInput(query)
     }
 
@@ -92,26 +82,26 @@ class NativeReplicaTest {
             compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(choice.title))
             compose.onNodeWithText(choice.title).assertExists()
         }
-        tab("Files")
+        compose.tab("Files")
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("files").assertExists()
         screenshot("files")
-        tab("Suppliers")
-        await("Add a supplier")
+        compose.tab("Suppliers")
+        compose.await("Add a supplier")
         openGroups()
         chip("Cost head").assertIsSelected()
         screenshot("groups")
-        view("All")
-        awaitDescription("Filters")
+        compose.view("All")
+        compose.await(hasContentDescription("Filters"))
         compose.onNodeWithContentDescription("Filters").performClick()
-        awaitDescription("Search supplier, item, category, invoice or room...")
+        compose.await(hasContentDescription("Search supplier, item, category, invoice or room..."))
         screenshot("list-search")
     }
 
     @Test fun exploreSearchAndSortRemainAvailableAcrossViews() {
         start()
         search("no matching category")
-        await("No matches")
+        compose.await("No matches")
         compose.onNodeWithContentDescription("Clear search").performClick()
         openGroups()
         compose.onNodeWithContentDescription("Sort by: Highest cost").performClick()
@@ -130,25 +120,25 @@ class NativeReplicaTest {
                 lines=listOf(ExpenseLineInput(description="Galvanized mesh",amountPaise=12345))))
         }
         search("INV-5831")
-        await("Foundation delivery")
+        compose.await("Foundation delivery")
         compose.onNodeWithContentDescription("Search this project").performTextReplacement("Galvanized mesh")
-        await("Foundation delivery")
+        compose.await("Foundation delivery")
         compose.onNodeWithText("Foundation delivery").performClick()
-        await("Galvanized mesh")
+        compose.await("Galvanized mesh")
     }
 
     @Test fun existingExpenseCanBeEditedAndReviewed() {
         start()
         runBlocking { repository.saveExpense(ExpenseInput(id="edit-test",projectId="default-project",description="Edit test bill",amountPaise=10000,paidPaise=4000,date="2026-10-01")) }
-        tab("Ledger")
-        await("Group by")
+        compose.tab("Ledger")
+        compose.await("Group by")
         compose.waitUntil(30_000) {
             runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Edit test bill")); true }.getOrDefault(false)
         }
         compose.onNodeWithText("Edit test bill").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Edit bill").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit bill").performClick()
-        await("The saved bill stays as it is until you save.")
+        compose.await("The saved bill stays as it is until you save.")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What is it?"))
         compose.onNodeWithText("What is it?").performTextClearance()
         compose.onNodeWithText("What is it?").performTextInput("Updated bill")
@@ -195,7 +185,7 @@ class NativeReplicaTest {
         start()
         compose.onNodeWithContentDescription("Add Entry").performClick()
         compose.onNodeWithText("Bought materials").performClick()
-        await("How much was it?")
+        compose.await("How much was it?")
         compose.onNodeWithText("How much was it?").performTextInput("18500")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("What did you buy?"))
         compose.onNodeWithText("What did you buy?").performTextInput("Replica cement invoice")
@@ -229,16 +219,15 @@ class NativeReplicaTest {
     }
 
     @Test fun olderLoadedJournalPagesRefreshAfterAnEditedRecordOutsideFirstPage() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repeat(151) { index -> repository.saveNote(ActivityNote("note-$index", "default-project", "Journal work $index", "2026-10-23", "")) }
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        tab("Ledger")
-        view("All")
-        await("Entered today")
+        compose.tab("Ledger")
+        compose.view("All")
+        compose.await("Entered today")
         chip("Work log").performClick()
         // The count ends the list.
         fun awaitCount(count: Int) = compose.waitUntil(10_000) { runCatching { compose.onNode(hasScrollToNodeAction())
@@ -260,7 +249,6 @@ class NativeReplicaTest {
     }
 
     @Test fun filteredActivityAndAuditEvidenceStayProjectScoped()=runBlocking<Unit> {
-        repository=LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         repository.ensureDefaultProject()
         repository.saveProject(ProjectInfo("other","Other project"))
         repository.saveExpense(ExpenseInput(id="cement",projectId="default-project",description="Cement",amountPaise=10000,date="2026-10-01",note="Unique room evidence"))
@@ -276,7 +264,6 @@ class NativeReplicaTest {
     }
 
     @Test fun overdueAndSettledFiltersKeepPlansSeparateFromBillCosts()=runBlocking<Unit> {
-        repository=LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         repository.ensureDefaultProject()
         repository.saveInstalment(InstalmentInput(id="overdue",projectId="default-project",title="Overdue schedule",amountPaise=9000,dueDate="2020-01-01"))
         repository.saveInstalment(InstalmentInput(id="settled",projectId="default-project",title="Settled schedule",amountPaise=5000,dueDate="2020-01-01"))
@@ -293,7 +280,6 @@ class NativeReplicaTest {
     }
 
     @Test fun deletingPartPaidBillReleasesAdvanceWithoutDeletingCash()=runBlocking<Unit> {
-        repository=LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         repository.ensureDefaultProject()
         repository.saveExpense(ExpenseInput(id="part-paid",projectId="default-project",description="Part paid bill",amountPaise=10000,paidPaise=4000,date="2026-10-22"))
         repository.deleteExpense("part-paid",0)

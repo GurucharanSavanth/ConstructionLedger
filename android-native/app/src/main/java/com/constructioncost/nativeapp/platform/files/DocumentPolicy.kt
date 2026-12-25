@@ -137,17 +137,19 @@ object DocumentPolicy {
     // Only content-checked types get a real extension; everything else exports inert.
     private val checkedExtensions = mapOf(
         "application/pdf" to "pdf", "image/jpeg" to "jpg", "image/png" to "png", "image/gif" to "gif", "image/webp" to "webp",
-        "text/plain" to "txt", "text/csv" to "csv", "application/msword" to "doc", "application/vnd.ms-excel" to "xls",
+        "text/plain" to "txt", "text/csv" to "csv", OLD_CSV_TYPE to "csv", "application/msword" to "doc", "application/vnd.ms-excel" to "xls",
         "application/vnd.ms-powerpoint" to "ppt",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document" to "docx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" to "xlsx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" to "pptx",
     )
     fun exportExtension(mime: String) = checkedExtensions[mime] ?: "bin" // exact match: validate() only content-checks these spellings
+    /** What Android 8 to 10 call a CSV file. Files added there before this was known keep it as their type. */
+    const val OLD_CSV_TYPE = "text/comma-separated-values"
     const val OPAQUE_TYPE = "application/octet-stream"
     /** The type to keep a new file under. Contents that do not fit the stated type are kept as an opaque original, never decoded as that type. */
     fun storedType(file: File, stated: String): String {
-        val mime = stated.substringBefore(';').trim()
+        val mime = stated.substringBefore(';').trim().let { if (it == OLD_CSV_TYPE) "text/csv" else it }
         return try { validate(file, mime); mime }
             catch (_: IllegalArgumentException) { validate(file, OPAQUE_TYPE); OPAQUE_TYPE }
     }

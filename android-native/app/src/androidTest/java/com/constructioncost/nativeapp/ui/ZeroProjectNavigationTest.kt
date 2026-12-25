@@ -11,7 +11,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.navigation.NavHostController
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
-import com.constructioncost.nativeapp.platform.UiActions
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -62,10 +62,7 @@ class ZeroProjectNavigationTest {
         }
         repository = LedgerRepository.inMemory(context)
         var restoreRequests = 0
-        val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-            renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {},
-            restoreBackup = { restoreRequests++ }, importLegacy = {}, exportCsv = {}, exportPdf = {},
-            notifyMessage = {}, setReminders = {})
+        val actions = noActions.copy(restoreBackup = { restoreRequests++ })
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             CompositionLocalProvider(LocalContext provides context) {

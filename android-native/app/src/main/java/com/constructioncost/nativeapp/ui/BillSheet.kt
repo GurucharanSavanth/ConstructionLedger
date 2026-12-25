@@ -133,9 +133,9 @@ internal fun ErrorText(message: String, modifier: Modifier = Modifier) {
 
 /** The mint unit picker beside a quantity or a rate. */
 @Composable
-internal fun UnitButton(name: String, unit: String, prefix: String = "", modifier: Modifier = Modifier, choose: (String) -> Unit) {
+internal fun UnitButton(name: String, unit: String, prefix: String = "", choose: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box(modifier) {
+    Box {
         Surface(onClick = { open = true }, modifier = Modifier.heightIn(min = 54.dp).semantics { contentDescription = "$name: $unit" },
             shape = RoundedCornerShape(17.dp), color = WebColors.mint, contentColor = WebColors.ink) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -154,11 +154,11 @@ internal fun UnitButton(name: String, unit: String, prefix: String = "", modifie
 
 /** An outlined pill for a small action such as "Multiply by 1". */
 @Composable
-internal fun OutlinePill(text: String, modifier: Modifier = Modifier, icon: String? = null, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), shape = CircleShape, color = Color.White, contentColor = WebColors.ink,
+internal fun OutlinePill(text: String, icon: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp), shape = CircleShape, color = Color.White, contentColor = WebColors.ink,
         border = BorderStroke(1.5.dp, WebColors.fieldBorder)) {
         Row(Modifier.padding(horizontal = 15.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (icon != null) WebIcon(icon, Modifier.size(18.dp), WebColors.ink)
+            WebIcon(icon, Modifier.size(18.dp), WebColors.ink)
             Text(text, style = MaterialTheme.typography.labelLarge)
         }
     }
@@ -166,8 +166,8 @@ internal fun OutlinePill(text: String, modifier: Modifier = Modifier, icon: Stri
 
 /** A filled chip showing its value, e.g. "Bill number SBS-1204". */
 @Composable
-internal fun ValueChip(name: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier.heightIn(min = 48.dp), shape = CircleShape, color = WebColors.mint, contentColor = WebColors.ink) {
+internal fun ValueChip(name: String, value: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp), shape = CircleShape, color = WebColors.mint, contentColor = WebColors.ink) {
         FlowRow(Modifier.padding(horizontal = 15.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(name, color = WebColors.muted, style = MaterialTheme.typography.labelLarge)
             Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -177,8 +177,8 @@ internal fun ValueChip(name: String, value: String, modifier: Modifier = Modifie
 
 /** A button for dropping or removing something, in brick ink so it never looks like the main action. */
 @Composable
-internal fun QuietDanger(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    TextButton(onClick, modifier.heightIn(min = 48.dp), enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {
+internal fun QuietDanger(text: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.heightIn(min = 48.dp), enabled = enabled, colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {
         Text(text, style = MaterialTheme.typography.titleMedium)
     }
 }

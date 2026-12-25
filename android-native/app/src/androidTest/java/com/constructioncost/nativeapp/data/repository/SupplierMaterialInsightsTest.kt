@@ -64,7 +64,7 @@ class SupplierMaterialInsightsTest {
                 amountPaise = 99000, date = "2026-01-01"))
             repository.saveExpense(ExpenseInput(id = "voided", projectId = "project", description = "Cement %_",
                 vendorId = "supplier", amountPaise = 500, date = "2026-01-01"))
-            repository.voidExpense("voided", 0)
+            repository.deleteExpense("voided", 0)
             repository.savePayment(PaymentInput(id = "paid", projectId = "project", amountPaise = 400000,
                 vendorId = "supplier", date = "2026-01-01", allocations = listOf(PaymentAllocationInput("invoice", 400000))))
 

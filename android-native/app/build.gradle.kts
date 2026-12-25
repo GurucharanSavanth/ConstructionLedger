@@ -11,7 +11,7 @@ plugins {
 
 // The highest release number already reserved. A fresh clone holds a lower counter, and
 // phones refuse a version code they already have. Raise it with every release given to a phone.
-val lastReservedRelease = 11
+val lastReservedRelease = 12
 
 @DisableCachingByDefault(because = "Each release build reserves a new persistent version")
 abstract class ReserveReleaseVersion : DefaultTask() {
@@ -103,6 +103,8 @@ android {
         }
     }
     testOptions { unitTests.isReturnDefaultValues = true }
+    // The migration tests read the exported Room schemas.
+    sourceSets.getByName("androidTest").assets.directories.add("schemas")
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }

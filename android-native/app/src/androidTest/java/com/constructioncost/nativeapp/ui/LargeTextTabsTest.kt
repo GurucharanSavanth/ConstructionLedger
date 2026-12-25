@@ -3,6 +3,8 @@ package com.constructioncost.nativeapp.ui
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.espresso.Espresso
@@ -10,11 +12,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
@@ -38,26 +41,29 @@ class LargeTextTabsTest {
             val scale = if (name.endsWith("Twice")) 2f else 1f
             val old = shell("settings get system font_scale").trim()
             val app = InstrumentationRegistry.getInstrumentation().targetContext
-            fun now() = app.resources.configuration.let { listOf(it.fontScale, it.screenWidthDp, it.screenHeightDp, it.densityDpi) }
-            fun reach(what: String, done: () -> Boolean) {
-                val until = SystemClock.elapsedRealtime() + 20_000
+            // Not the height: Android 8 counts the system bars differently after a resize, so it never comes back the same.
+            fun now() = app.resources.configuration.let { listOf(it.fontScale, it.screenWidthDp, it.densityDpi) }
+            fun reached(seconds: Int, done: () -> Boolean): Boolean {
+                val until = SystemClock.elapsedRealtime() + seconds * 1000
                 while (!done()) {
-                    check(SystemClock.elapsedRealtime() < until) { what }
+                    if (SystemClock.elapsedRealtime() > until) return false
                     Thread.sleep(100)
                 }
+                return true
             }
             val before = now()
             try {
                 if (name.startsWith("tablet")) { shell("wm size 2560x1600"); shell("wm density 320") }
                 shell("settings put system font_scale $scale")
-                reach("The system text size did not change to $scale") { app.resources.configuration.fontScale == scale }
+                check(reached(20) { app.resources.configuration.fontScale == scale }) { "The system text size did not change to $scale" }
                 Thread.sleep(1500)
                 base.evaluate()
             } finally {
                 if (old == "null") shell("settings delete system font_scale") else shell("settings put system font_scale $old")
                 if (name.startsWith("tablet")) { shell("wm size reset"); shell("wm density reset") }
                 // The next test must not start on this one's text or screen size.
-                reach("The old text and screen size did not come back") { now() == before }
+                check(reached(20) { now() == before }) { "The old text and screen size did not come back" }
+                Thread.sleep(1500)   // two changes within a tenth of a second: Android 13 never tells the app of the second
             }
         }
     } }
@@ -66,8 +72,6 @@ class LargeTextTabsTest {
         override fun after() { if (::repository.isInitialized) repository.close(); file?.delete() }
     }
     @get:Rule(order = 3) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     private fun shell(command: String) =
         ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(command))
@@ -92,6 +96,19 @@ class LargeTextTabsTest {
         compose.onAllNodes(matcher).onFirst().assertIsDisplayed()
     }
 
+    private fun open() {
+        var text = 0f
+        var width = 0
+        compose.setContent {
+            text = LocalDensity.current.fontScale
+            width = LocalConfiguration.current.screenWidthDp
+            BuildLedgerApp(repository, noActions, preferences.preferences.store)
+        }
+        await(hasTestTag("today"))
+        assertEquals(if (name.endsWith("Twice")) 2f else 1f, text)
+        if (name.startsWith("tablet")) assertTrue("$width dp wide", width >= 800)
+    }
+
     private fun walk() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         repository = LedgerRepository.inMemory(context)
@@ -110,8 +127,7 @@ class LargeTextTabsTest {
             repository.insertAttachment(AttachmentInfo("f1", project, "Steel bill from Sri Balaji.pdf", "application/pdf", document.length(),
                 DocumentPolicy.sha256(document), document.name, System.currentTimeMillis(), category = "Bills and proof", work = "Ground floor slab"))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        await(hasTestTag("today"))
+        open()
 
         val tapped = SystemClock.elapsedRealtime()
         tab("Ledger")
@@ -156,8 +172,7 @@ class LargeTextTabsTest {
             repository.ensureDefaultProject()
             repository.saveProject(repository.projects.first().single().copy(name = "Riverside house with a second floor, a garage behind the old well and a store room for the masons"))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
-        await(hasTestTag("today"))
+        open()
         compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
         await(hasText("Manage projects"))
         compose.onNodeWithText("Manage projects").performScrollTo().performClick()

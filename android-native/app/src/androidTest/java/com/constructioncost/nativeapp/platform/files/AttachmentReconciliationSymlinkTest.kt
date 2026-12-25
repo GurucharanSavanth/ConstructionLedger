@@ -3,12 +3,9 @@ package com.constructioncost.nativeapp.platform.files
 import android.content.Context
 import android.content.ContextWrapper
 import android.system.Os
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.local.LedgerDatabase
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.trustedRepository
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import kotlinx.coroutines.runBlocking
@@ -25,16 +22,6 @@ class AttachmentReconciliationSymlinkTest {
         override fun getApplicationContext(): Context = this
         override fun getFilesDir() = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
         override fun getCacheDir() = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
-    }
-
-    private fun trustedRepository(context: Context): LedgerRepository {
-        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
-        database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { cursor ->
-            assertTrue(cursor.moveToFirst())
-            assertEquals("ok", cursor.getString(0))
-        }
-        LedgerRecoveryStateStore(context).markLedgerValidated()
-        return LedgerRepository(database, context)
     }
 
     @Test fun reconciliationPreservesTrashLinksDanglingDestinationsAndConflictingOriginals() = runBlocking<Unit> {

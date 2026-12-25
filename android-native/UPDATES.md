@@ -28,4 +28,4 @@ The Recovery screen has its own **Check for updates**, because no other screen c
 
 ## Updating to the redesigned app (unreleased)
 
-The redesign ([patch notes](CHANGELOG.md)) installs over the current app without a data migration. On emulators, installing it over the `main` build (`5f7392b`) with `install -r` left the checked rows, columns, files and settings unchanged, apart from Android's `profileInstalled` file. This has not been tried on a physical phone, and no signed release has been built from it.
+The redesign ([patch notes](CHANGELOG.md)) installs over the current app without a data migration. On emulators, installing it over the `main` build (`c52cde8`) with `install -r` left the checked rows, columns, files and settings unchanged, apart from Android's `profileInstalled` file. This has not been tried on a physical phone, and no release with it has been published. A signed `f.011` (code 12) was built from it on 24 December 2026, and `f.012` (code 13) was started on 25 December, so those numbers are used.

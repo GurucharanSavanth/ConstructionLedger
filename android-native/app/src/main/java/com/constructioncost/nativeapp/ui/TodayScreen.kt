@@ -52,10 +52,10 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val project = state.projectId
     val date = rememberLedgerDate()
     val today = date.today
-    val loadedSummary = remember(project, date) { vm.repository.summary(project, today) }.readLedger(vm)
-    val loadedPlans = remember(project) { vm.repository.instalments(project) }.readLedger(vm)
+    val summary = remember(project, date) { vm.repository.summary(project, today) }.readLedger(vm)
+    val plans = remember(project) { vm.repository.instalments(project) }.readLedger(vm)
     // The same query the list behind the figure totals, so the two cannot disagree.
-    val loadedUnsorted = remember(project) { vm.repository.filteredExpenseSummary(project, ExpenseFilter(status = "UNCLASSIFIED", postedOnly = true)) }.readLedger(vm)
+    val unsorted = remember(project) { vm.repository.filteredExpenseSummary(project, ExpenseFilter(status = "UNCLASSIFIED", postedOnly = true)) }.readLedger(vm)?.recordedPaise
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm).orEmpty()
     val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
     // Files are attached to entries, so they would crowd out the entry itself.
@@ -73,9 +73,6 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val recentBillIds = recent.filter { it.type == "EXPENSE" }.map { it.id }
     val recentBills = ledgerLookup(vm, recentBillIds, revision) { recentBillIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
     var sheet by rememberSaveable(project) { mutableStateOf("") }
-    val summary = loadedSummary
-    val plans = loadedPlans
-    val unsorted = loadedUnsorted?.recordedPaise
     if (summary == null || plans == null || unsorted == null) return StartupScreen("Loading project finances")
 
     val overdue = openPlans(plans).filter { epochDay(it.dueDate) < today.toEpochDay() }
@@ -115,17 +112,15 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
         if (untouched) item { FirstBillCard({ enter("Purchase") }, { enter("Payment") }, { enter("Plan") }) }
         else needs.firstOrNull()?.let { need -> item { NeedCard(need, others) } }
         item {
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = Color.White) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (untouched) "Where the money will stand" else "Where the money stands", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
-                    if (untouched) EmptyMoneyPicture() else MoneyPicture(moneySplit(summary.recordedPaise, summary.outstandingPaise, summary.paidPaise),
-                        onBills = { activity(ExpenseFilter(status = "BILLS")) }, onSettled = { sheet = "settled" },
-                        onUnpaid = { activity(ExpenseFilter(status = "OUTSTANDING")) }, onNotOnBill = { sheet = "free" }, onCash = { sheet = "cash" })
-                    if (budget != null) {
-                        HorizontalDivider(color = WebColors.line)
-                        BudgetLine(summary.recordedPaise, budget) { navigate("settings") }
-                    } else if (!untouched) OutlinedButton({ navigate("settings") }, Modifier.fillMaxWidth()) { Text("Set a budget") }
-                }
+            WebCard {
+                Text(if (untouched) "Where the money will stand" else "Where the money stands", color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                if (untouched) EmptyMoneyPicture() else MoneyPicture(moneySplit(summary.recordedPaise, summary.outstandingPaise, summary.paidPaise),
+                    onBills = { activity(ExpenseFilter(status = "BILLS")) }, onSettled = { sheet = "settled" },
+                    onUnpaid = { activity(ExpenseFilter(status = "OUTSTANDING")) }, onNotOnBill = { sheet = "free" }, onCash = { sheet = "cash" })
+                if (budget != null) {
+                    HorizontalDivider(color = WebColors.line)
+                    BudgetLine(summary.recordedPaise, budget) { navigate("settings") }
+                } else if (!untouched) OutlinedButton({ navigate("settings") }, Modifier.fillMaxWidth()) { Text("Set a budget") }
             }
         }
         if (untouched && budget == null) item { OutlinedButton({ navigate("settings") }, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { Text("Set a budget") } }

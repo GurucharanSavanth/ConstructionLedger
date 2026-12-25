@@ -13,7 +13,7 @@ The user deliberately deleted `docs/`. Keep it deleted; maintain project context
 - Working native app: `android-native/app/`, Kotlin/Compose, Room over SQLite. Root `settings.gradle.kts` maps `:app` here.
 - The root `app/` scaffold is retired and ignored by Git; a clone does not have it. Do not implement native features there or bring it back.
 - `BuildLedger_Web/` is a separate Git repository and is ignored by the parent repository. Check Git status/diffs in both repositories for cross-project changes; stage and commit in the repository that owns each file.
-- Root and `android-native/` both have Gradle entry points. Prefer root commands for the project users open. Native dependencies live in `android-native/gradle/libs.versions.toml`.
+- The only Gradle entry point is the root one; `android-native/` has no wrapper or settings of its own. Native dependencies live in `android-native/gradle/libs.versions.toml`.
 - `.tools/` holds ignored, local evidence. `output/` holds reports and copied APKs/assets; a copied APK is not proof of the current source build.
 - The checkout contains substantial existing work. Preserve unrelated edits and inspect current status before changing files. Git history exists in both repositories; do not initialize or replace either repository.
 

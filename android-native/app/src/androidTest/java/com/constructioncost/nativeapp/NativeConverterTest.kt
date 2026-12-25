@@ -65,7 +65,7 @@ class NativeConverterTest {
                         }
                     }
                     LegacyArchiveReader(context).read(Uri.fromFile(legacy), "fixture-password-123").use { archive ->
-                        val mapped = LegacyImportMapper(context).map(archive.state).records
+                        val mapped = LegacyImportMapper(context).map(archive.state)
                         for (table in LedgerRepository.TABLES) {
                             val expected = mapped.getJSONArray(table).rows(table)
                             val actual = records.getJSONArray(table).rows(table)

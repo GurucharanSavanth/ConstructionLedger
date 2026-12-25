@@ -29,7 +29,7 @@ Schema changes need explicit migration, exported schema and migration fixture up
 
 Keep costs, actual cash, supplier advances, agreements and schedules separate. Do not silently recalculate imported invoices. Reuse repository validation and exact Money helpers instead of reproducing financial rules in Compose.
 
-Backup installation must be based on an isolated validated candidate. Public `replaceRecordsFile` validates input; the internal inspected replacement path is only for BackupService's already inspected private staging file. Do not turn this optimization into a validation bypass.
+Backup installation must be based on an isolated validated candidate. `inspectRecordsFile` validates input; the internal `replaceInspectedRecordsFile` takes only a file it has just inspected. (`replaceRecordsFile` in the tests does both in turn.) Do not turn this optimization into a validation bypass.
 
 Preserve recovery markers, old originals and transaction rollback. Missing metadata alone does not authorize deleting a private original or recovery artifact. Keep attachment-operation locks and critical commit/cancellation behavior when moving code.
 
@@ -54,12 +54,12 @@ Run only the checks the change needs. For affected device journeys, use a dispos
 - `app/src/androidTest/`: Room/repository, backup/originals, migration, recovery, navigation and Compose workflows.
 - Project deletion and XLSX coverage: `data/repository/ProjectDeletionTest.kt`, `data/export/ProjectWorkbookExportTest.kt`, and Room edge migrations in `data/local/LedgerMigrationTest.kt`.
 - Project manager create/switch/cancel/active-and-final deletion UI coverage is in `ui/VendorNavigationTest.kt`.
-- `app/schemas/` and `app/src/androidTest/assets/`: Room schema and migration/format fixtures.
-- Legacy conversion work also reaches `scripts/convert-legacy*.mjs`, their `*.test.mjs` files and NativeConverterTest assets/cases.
-- SafV7FixtureTest requires a special disposable verification package and explicit preparation argument. RecoveryV7ActivityTest also requires that package. Inspect their guards before choosing a run; do not disable preconditions to make the default suite green.
+- `app/schemas/`: exported Room schemas, also read by the migration tests. `app/src/androidTest/assets/`: format fixtures.
+- Old web backups: `platform/LegacyImportMapper.kt`; `NativeConverterTest` and its `converter/` assets hold it and old native backups to exact results.
+- SafV7FixtureTest writes the sample ledger that the `update` stage enters in the old version. Inspect the guards of RecoveryV7ActivityTest and the other guarded classes before running one by hand; do not disable preconditions to make the default suite green.
 - LedgerPerformanceTest has long 10k/100k scenarios. Run it for relevant performance changes, record fixture/device conditions and avoid claiming a speedup from an unpaired sample.
-- Preserve the full run XML/logs before another connected run overwrites them. A passing focused rerun does not prove the previous broad run passed.
-- `scripts/test-device.py --serial SERIAL --disposable` preserves old/new receipts, source hashes and device identity. Its ordinary mode excludes classes marked `SeparateVerification`; verification, explicit SAF preparation and performance modes are separate. Use one class or method per focused invocation: installed AGP 9.4.1 truncates comma-valued instrumentation arguments. The receipt gate rejects any skipped case.
+- Each run keeps its logs, pictures and `report.md` in its own folder. A passing focused rerun does not prove the previous broad run passed.
+- `scripts/check.py` is the one test command: build, device suite on Android 13 and 16 (Android 8 only when asked for), guarded classes, process death and reboot, the shrunk release build, an update from the last tag, and the speed run ([how to use it](README.md#verification)). `scripts/check_test.py` tests the script. A new `@SeparateVerification` class must be added to `GUARDED` there. A test that failed once and then passed is named in the report: look at it, do not ignore it.
 - If the ordinary application already has data on the emulator, use the separate `verificationApplication=true` package for isolated project tests. Do not clear or uninstall the existing package to create a disposable target.
 
 After changes to money, posting, allocation, migration or restore, use literal expected paise and original bytes in meaningful regression cases. UI work also needs loading/error, recreation, draft retention and accessibility assertions relevant to that flow.
@@ -68,7 +68,7 @@ After changes to money, posting, allocation, migration or restore, use literal e
 
 The shared owner, committed-restore outcome, retained operations and shared read-recovery fixes exist. Current-source verification is recorded in the parent memory and audit; compile success alone does not establish full acceptance. The root CI workflow runs the full API-36 device suite; check the hosted result itself, since configuration and local passes do not prove a remote run.
 
-Project-management verification (2026-10-24): `:app:testDebugUnitTest` passed 32 tests with 0 failures; one symlink case was skipped because the Windows host lacks symlink privilege. `:app:lintDebug` passed. `python android-native/scripts/test-device.py --serial emulator-5554 --mode verification --class com.constructioncost.nativeapp.ui.VendorNavigationTest#projectManagerCreatesSwitchesAndCancelsDeletionInAnEmptyLedger --disposable` passed 1/1 on Pixel_10_Pro_XL/API 36. Receipt: `../.tools/device-runs/20261024-133851-verification-26d278c3/summary.json`. The ordinary package already contains `ledger.db`; use the verification package for isolated project fixtures and volume runs.
+Project-management verification (2026-10-24): `:app:testDebugUnitTest` passed 32 tests with 0 failures; one symlink case was skipped because the Windows host lacks symlink privilege. `:app:lintDebug` passed. (with the script that `scripts/check.py` has since replaced) `python android-native/scripts/test-device.py --serial emulator-5554 --mode verification --class com.constructioncost.nativeapp.ui.VendorNavigationTest#projectManagerCreatesSwitchesAndCancelsDeletionInAnEmptyLedger --disposable` passed 1/1 on Pixel_10_Pro_XL/API 36. Receipt: `../.tools/device-runs/20261024-133851-verification-26d278c3/summary.json`. The ordinary package already contains `ledger.db`; use the verification package for isolated project fixtures and volume runs.
 
 Keep no-login/offline ledger operation and narrow FileProvider grants. Internet and user-approved package installation permissions are authorized for GitHub APK updates; see UPDATES.md. Never clear a populated app's storage or uninstall it without preserving a verified backup. Release signing uses the BUILDLEDGER_* environment variables in `app/build.gradle.kts`; keep keys and passwords outside Git.
 
@@ -83,13 +83,13 @@ Match existing Kotlin formatting and Compose components. No new framework or dep
 
 ## Lifecycle verification follow-up
 
-- Clean ordinary gate on 2026-11-11 (later state is in the parent memory): 269/269 cases, zero failures/errors/skips, recorded in `../.tools/device-runs/20261111-230646-ordinary-120ca75f/summary.json`. Lifecycle matrix and phase commands: `../output/android-lifecycle-2026-11-11.md`.
+- Clean ordinary gate on 2026-11-11 (later state is in the parent memory): 269/269 cases, zero failures/errors/skips, recorded in `../.tools/device-runs/20261111-230646-ordinary-120ca75f/summary.json`.
 - Windows emulator graphics stalls were observed across app, SystemUI and launcher. Existing AVD ran the clean gate with process-local `-no-snapshot-load -no-snapshot-save -gpu swiftshader -no-window`; do not wipe or replace its data to reproduce this setup. Preserve prior failed reports and avoid concurrent UI captures during instrumentation.
-- `WorkflowRestartTest` and `ReminderOverflowProcessTest` are guarded `SeparateVerification` two-phase tests requiring different PIDs. Ordinary Gradle teardown removes disposable packages; install only metadata-verified `.verification` app/test APKs for direct phases. Preserve receipts and synthetic campaign evidence before teardown. Reminder continuity uses `am kill`, since force-stop removes notifications. See the lifecycle report for exact commands and cleanup guards.
+- `WorkflowRestartTest`, `ReminderOverflowProcessTest`, `ProcessDeathIntegrityTest` and `ReminderProcessTest` run in phases with different PIDs; the `restart` stage of `scripts/check.py` holds the order and what is done between the phases. Reminder continuity uses `am kill`, since force-stop removes notifications.
 
 
 ## CI workflow and process runner
 
-- CI now runs the full ordinary instrumentation suite, the guarded LedgerRestoreRecreationTest, EmptyLedgerBackupTest, ReminderBackgroundTest, ScheduleVolumeTest and ui.RecoveryV7ActivityTest, and `scripts/test-process.py --serial SERIAL --disposable` sequentially on API 36 with SwiftShader. The new runner performs its own single verification-only debug/test build, validates both APK metadata IDs/paths and instrumentation target, then executes four phases with distinct-PID assertions. Explicit build-time class selection prevents the default SeparateVerification exclusion from silently skipping these phases.
+- CI runs `scripts/check.py --only build` and then the device stages on API 36 with SwiftShader. The script builds the APKs once at the start of a run, checks that each is the verification app and sets them aside; every device stage of that run uses those copies, so an edit made meanwhile is not tested.
 - CI build/optimization/lint tasks use `verificationApplication=true`, so they do not reserve production release versions. The debug artifact is explicitly named buildledger-verification-debug. Branch/ref concurrency cancels obsolete runs; reports and unique device receipts upload on failure.
-- Runner host tests: `python -m unittest discover -s android-native/scripts -p "test_*receipts_test.py" -v`. Local CI-update verification passed 16/16 host tests, workflow YAML/shell contract checks, and four API-36 process phases (`../.tools/device-runs/20261111-233925-process-96391d28/summary.json`). Hosted execution is separate evidence.
+- Tests of the script itself: `python -m unittest discover -s android-native/scripts -p "*_test.py" -v`. A hosted run is separate evidence.

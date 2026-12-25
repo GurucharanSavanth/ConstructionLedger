@@ -33,10 +33,8 @@ internal object WebColors {
     val line = Color(0xFFDCE9E3)
     val soft = Color(0xFFF1F7F4)
     val background = Color(0xFFEAF3EF)
-    val header = background
     val blue = Color(0xFF0B5347)
     val blueSoft = Color(0xFFD3ECE3)
-    val teal = blue
     val mint = Color(0xFFBFE8DB)
     val track = Color(0xFFD3E6DE)
     // Money already settled, and money paid that is not on a bill yet.
@@ -54,7 +52,7 @@ internal object WebColors {
 // Built once: ColorScheme has no equals, so recreating it per call invalidates the whole subtree.
 private val webColors = lightColorScheme(primary = WebColors.blue, onPrimary = Color.White,
     primaryContainer = WebColors.mint, onPrimaryContainer = WebColors.ink,
-    secondary = WebColors.teal, secondaryContainer = WebColors.mint, onSecondaryContainer = WebColors.ink,
+    secondary = WebColors.blue, secondaryContainer = WebColors.mint, onSecondaryContainer = WebColors.ink,
     background = WebColors.background, surface = Color.White, surfaceVariant = WebColors.soft,
     surfaceContainer = Color.White, surfaceContainerLow = Color.White, surfaceContainerHigh = Color.White, surfaceContainerHighest = WebColors.soft,
     onSurface = WebColors.ink, onBackground = WebColors.ink,
@@ -69,9 +67,7 @@ private val webTypography = Typography().let { base ->
     fun TextStyle.web(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Float = 0f) =
         copy(fontFamily = figtree, fontSize = size.sp, lineHeight = line.sp, fontWeight = weight, letterSpacing = spacing.sp, fontFeatureSettings = "tnum")
     base.copy(
-        displayLarge = base.displayLarge.copy(fontFamily = figtree), displayMedium = base.displayMedium.copy(fontFamily = figtree),
-        displaySmall = base.displaySmall.copy(fontFamily = figtree), headlineLarge = base.headlineLarge.copy(fontFamily = figtree),
-        headlineMedium = base.headlineMedium.copy(fontFamily = figtree),
+        displaySmall = base.displaySmall.copy(fontFamily = figtree),
         headlineSmall = base.headlineSmall.web(31, 35, FontWeight.Bold, -0.8f),
         titleLarge = base.titleLarge.web(21, 27, FontWeight.Bold, -0.3f),
         titleMedium = base.titleMedium.web(16, 21, FontWeight.SemiBold),
@@ -160,19 +156,17 @@ internal fun WebTabs(options: List<Pair<String,String>>, selected: String, modif
 }
 
 @Composable
-internal fun WebListRow(title: String, subtitle: String, amount: String? = null, divider: Boolean = true, leading: (@Composable () -> Unit)? = null, click: (() -> Unit)? = null) {
+internal fun WebListRow(title: String, subtitle: String, click: () -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth().then(if(click != null) Modifier.clickable(onClick=click) else Modifier).padding(vertical=14.dp),
+        Row(Modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=14.dp),
             horizontalArrangement=Arrangement.spacedBy(10.dp), verticalAlignment=Alignment.CenterVertically) {
-            leading?.invoke()
             Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(3.dp)) {
                 Text(title, style=MaterialTheme.typography.titleMedium)
-                if(subtitle.isNotBlank()) Text(subtitle,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+                Text(subtitle,color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
             }
-            if(amount != null) Text(amount,style=MaterialTheme.typography.titleMedium)
-            if(click != null) WebIcon("chevron",Modifier.size(16.dp),WebColors.muted)
+            WebIcon("chevron",Modifier.size(16.dp),WebColors.muted)
         }
-        if(divider) HorizontalDivider(color=WebColors.line)
+        HorizontalDivider(color=WebColors.line)
     }
 }
 

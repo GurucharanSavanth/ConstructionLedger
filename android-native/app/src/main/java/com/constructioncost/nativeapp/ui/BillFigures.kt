@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
 import com.constructioncost.nativeapp.domain.*
-import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -41,16 +40,7 @@ internal val billUnits = listOf("unit", "sqft", "sq100", "kg", "tonne")
 
 internal fun unitName(unit: String) = when (unit) { "sqft" -> "sq ft"; "sq100" -> "100 sq ft"; else -> unit }
 
-/** The conversions [Money.calculate] knows; anything else is rejected there. */
-private fun unitFactor(from: String, to: String): BigDecimal? = when {
-    from == to -> BigDecimal.ONE
-    from == "sqft" && to == "sq100" -> BigDecimal("0.01")
-    from == "kg" && to == "tonne" -> BigDecimal("0.001")
-    from == "tonne" && to == "kg" -> BigDecimal("1000")
-    else -> null
-}
-
-internal fun unitsConvert(from: String, to: String) = unitFactor(from, to) != null
+internal fun unitsConvert(from: String, to: String) = Money.unitFactor(from, to) != null
 
 /** "40 × ₹420", with the units and the multiplier that the amount beside it needs. Null while the rate does not parse. */
 internal fun workingNote(quantity: String, quantityUnit: String, rate: String, rateUnit: String, multiplier: String): String? {
@@ -72,7 +62,7 @@ internal fun referenceQuantity(draft: EntryDraft): String? {
 
 /** "850 kg is 0.85 tonne", or null when there is nothing to convert or the quantity does not parse. */
 internal fun unitHint(quantity: String, from: String, to: String): String? {
-    val factor = unitFactor(from, to)?.takeIf { from != to } ?: return null
+    val factor = Money.unitFactor(from, to)?.takeIf { from != to } ?: return null
     val value = runCatching { Money.decimal(quantity) }.getOrNull() ?: return null
     return "${value.toPlainString()} ${unitName(from)} is ${value.multiply(factor).stripTrailingZeros().toPlainString()} ${if (to == "sq100") "hundred sq ft" else unitName(to)}"
 }

@@ -167,6 +167,7 @@ class DocumentPolicyTest {
             file.writeText("RIFF0000WEBPsynthetic")
             assertEquals("image/webp", DocumentPolicy.storedType(file, "image/webp"))
             assertEquals("text/plain", DocumentPolicy.storedType(file, "text/plain; charset=utf-8"))
+            assertEquals("Android 8 to 10 name CSV this way", "text/csv", DocumentPolicy.storedType(file, "text/comma-separated-values"))
             for (stated in listOf("image/jpeg", "application/vnd.ms-excel", "", "no type")) assertEquals(stated, "application/octet-stream", DocumentPolicy.storedType(file, stated))
             file.writeText("")
             assertThrows(IllegalArgumentException::class.java) { DocumentPolicy.storedType(file, "image/jpeg") }

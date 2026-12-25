@@ -34,11 +34,9 @@ import com.constructioncost.nativeapp.LedgerWidgetProvider
 import com.constructioncost.nativeapp.R
 import com.constructioncost.nativeapp.WidgetModel
 import com.constructioncost.nativeapp.WidgetMoney
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.openWidgetShortcut
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -50,7 +48,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -60,15 +57,10 @@ class WidgetStageTest {
     private val project = "default-project"
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val today = LocalDate.of(2026, 12, 21)
-    private lateinit var repository: LedgerRepository
+    private val repository get() = ledger.repository
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    @get:Rule(order = 1) val database = object : ExternalResource() {
-        override fun before() { repository = LedgerRepository.inMemory(context) }
-        override fun after() { repository.close() }
-    }
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
     private val store get() = preferences.preferences.store
 
     private fun seed() = runBlocking {
@@ -212,7 +204,7 @@ class WidgetStageTest {
             repository.instalments(project).first().single()
         }
         compose.runOnUiThread { model.preparePayment(instalment = plan) }
-        compose.setContent { WebTheme { EntryScreen(model, actions, {}) } }
+        compose.setContent { WebTheme { EntryScreen(model, noActions, {}) } }
         // The payment form keeps its Review button at the foot, outside the list.
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Review") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Review").performClick()
@@ -254,7 +246,7 @@ class WidgetStageTest {
     @Test fun theSettingsSwitchIsOffUntilTurnedOn() {
         seed()
         val model = LedgerViewModel(context, repository, SavedStateHandle(), store)
-        compose.setContent { WebTheme { SettingsScreen(model, actions) } }
+        compose.setContent { WebTheme { SettingsScreen(model, noActions) } }
         val label = "Show amounts on the home screen widget"
         compose.waitUntil(15_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
@@ -300,7 +292,7 @@ class WidgetStageTest {
     @Test fun theAddButtonOpensTheAddListOnceTheAppIsReady() {
         seed()
         val shortcut = mutableStateOf<String?>("add")
-        compose.setContent { BuildLedgerApp(repository, actions, store, shortcut = shortcut) }
+        compose.setContent { BuildLedgerApp(repository, noActions, store, shortcut = shortcut) }
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Bought materials")).fetchSemanticsNodes().isNotEmpty() }
         compose.waitUntil(5_000) { shortcut.value == null }
     }

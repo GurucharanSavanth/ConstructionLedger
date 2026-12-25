@@ -45,7 +45,7 @@ private fun classShown(form: PayContext, dimension: String, opened: List<String>
     form.draft.get(dimension).isNotBlank() || form.draft.get("plannedChanged$dimension") == "true" || severalPlanned(form, dimension).isNotEmpty()
 
 @Composable
-private fun PayClassFields(form: PayContext, opened: List<String>) {
+private fun PayClassFields(form: PayContext, opened: List<String>, warning: String = "") {
     val draft = form.draft
     payClasses.filter { classShown(form, it.dimension, opened) }.forEach { item ->
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -58,6 +58,7 @@ private fun PayClassFields(form: PayContext, opened: List<String>) {
                 style = MaterialTheme.typography.bodyMedium)
         }
     }
+    if (warning.isNotEmpty()) Text(warning, color = WebColors.alertInk, style = MaterialTheme.typography.bodyMedium)
 }
 
 private fun classChips(form: PayContext, opened: List<String>, open: (String) -> Unit): List<Pair<String, () -> Unit>> =
@@ -74,7 +75,6 @@ internal fun PlanForm(form: PayContext) {
     val draft = form.draft
     val today = rememberLedgerDate().today
     var opened by rememberSaveable { mutableStateOf("") }
-    var review by remember { mutableStateOf(false) }
     var tried by rememberSaveable { mutableStateOf(false) }
     val open = opened.split(",")
     fun show(part: String) { opened = "$opened,$part" }
@@ -92,16 +92,11 @@ internal fun PlanForm(form: PayContext) {
     val low = "$paidWords The amount cannot be lower.".takeIf { amount != null && amount < paid }
     val sameSupplier = draft.get("vendor") == before?.vendorId.orEmpty()
     fun check() {
-        try {
-            typedDate(draft.date)
-            require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
-            require(draft.get("description").isNotBlank()) { "Enter a description." }
-            require(draft.get("amount").isNotBlank()) { "Enter the amount." }
-            LedgerViewModel.instalment(draft)
-            require(low == null) { low.orEmpty() }
-            require(paid == 0L || sameSupplier) { "The supplier of a plan cannot be changed after a payment." }
-            review = true
-        } catch (error: Exception) { tried = true; form.vm.showError(error.message ?: "Check the amount and date.") }
+        require(draft.get("description").isNotBlank()) { "Enter a description." }
+        require(draft.get("amount").isNotBlank()) { "Enter the amount." }
+        LedgerViewModel.instalment(draft)
+        require(low == null) { low.orEmpty() }
+        require(paid == 0L || sameSupplier) { "The supplier of a plan cannot be changed after a payment." }
     }
     val figures = if (amount == null) emptyList()
         else if (paid > 0) listOfNotNull(SaveFigure(MoneyKind.PLAN, "Plan", amount), SaveFigure(MoneyKind.CASH, "Paid", paid),
@@ -115,7 +110,7 @@ internal fun PlanForm(form: PayContext) {
             .plus(listOfNotNull(part?.let { "Part of" to it }) + classFacts(form) + noteFacts(draft.get("note")))
     }
 
-    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip.takeIf { low == null }, unready = low) {
+    PayScaffold(form, figures, slip, ::check, { tried = true }, live = slip.takeIf { low == null }, unready = low) {
         item(key = "amount") {
             val problem = parsed.exceptionOrNull()?.message?.takeIf { typed.isNotBlank() } ?: "Enter the amount".takeIf { tried && typed.isBlank() } ?: low
             PayAmountField("How much will you pay?", typed, problem ?: paidWords.takeIf { paid > 0 }, problem != null, !form.state.saving) { form.change("amount", it) }
@@ -162,10 +157,6 @@ internal fun PlanForm(form: PayContext) {
             PayAddChips(listOfNotNull(contract) + classChips(form, open, ::show) +
                 listOfNotNull(("Note" to { show("note") }).takeIf { !noteShown }))
         }
-    }
-
-    if (review && slip != null) PaySlipDialog(slip, form.state.saving, form.state.actionError, { review = false }) {
-        form.vm.saveDraft { review = false; form.saved() }
     }
 }
 
@@ -259,7 +250,6 @@ internal fun ContractForm(form: PayContext) {
     val draft = form.draft
     val editing = form.editing
     var opened by rememberSaveable { mutableStateOf("") }
-    var review by remember { mutableStateOf(false) }
     var tried by rememberSaveable { mutableStateOf(false) }
     var reshape by remember { mutableStateOf<Pair<String, String>?>(null) }
     val open = opened.split(",")
@@ -296,14 +286,9 @@ internal fun ContractForm(form: PayContext) {
     }
     val status = runCatching { LedgerViewModel.commitment(draft) }
     fun check() {
-        try {
-            typedDate(draft.date)
-            require(draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
-            require(draft.get("description").isNotBlank()) { "Enter a description." }
-            require(calculated || draft.get("amount").isNotBlank()) { "Enter the amount." }
-            LedgerViewModel.commitment(draft)
-            review = true
-        } catch (error: Exception) { tried = true; form.vm.showError(error.message ?: "Check the amount and date.") }
+        require(draft.get("description").isNotBlank()) { "Enter a description." }
+        require(calculated || draft.get("amount").isNotBlank()) { "Enter the amount." }
+        LedgerViewModel.commitment(draft)
     }
     val figures = if (total == null) emptyList()
         else if (editing && totals != null) listOf(SaveFigure(MoneyKind.PLAN, "Plan", total), SaveFigure(MoneyKind.CASH, "Paid", totals.paidPaise),
@@ -315,7 +300,7 @@ internal fun ContractForm(form: PayContext) {
         val title = draft.get("description").trim()
         val supplier = form.vendorName(draft.get("vendor"))
         val whole = if (!editing) contractSlip(input.amountPaise, title, supplier,
-            input.schedules.map { ContractLine(it.title, longDateWords(it.dueDate), it.amountPaise) },
+            input.schedules.map { PaySlipRow(MoneyKind.PLAN, it.title, longDateWords(it.dueDate), it.amountPaise) },
             if (remind) "From 3 days before each" else null, ownRows = custom)
         else {
             val before = saved.associate { it.getString("id") to Money.parse(it.getString("amount")) }
@@ -328,7 +313,7 @@ internal fun ContractForm(form: PayContext) {
         whole.plus(classFacts(form) + noteFacts(draft.get("note")))
     }
 
-    PayScaffold(form, figures, reviewEnabled = true, review = ::check, live = slip.takeIf { draft.get("description").isNotBlank() }) {
+    PayScaffold(form, figures, slip, ::check, { tried = true }, live = slip.takeIf { draft.get("description").isNotBlank() }) {
         item(key = "amount") {
             val was = draft.get("originalAmount").toLongOrNull()?.takeIf { editing }?.let { "Was ${Money.format(it)}" }
             val typed = draft.get("amount")
@@ -421,7 +406,8 @@ internal fun ContractForm(form: PayContext) {
         }
         if (noteShown || payClasses.any { classShown(form, it.dimension, open) }) item(key = "extras") {
             BillCard {
-                PayClassFields(form, open)
+                PayClassFields(form, open, if (draft.get("revision").isBlank() || payClasses.none { classShown(form, it.dimension, open) }) ""
+                    else "A category changed here is changed on every instalment, also on one you set by itself.")
                 if (noteShown) Field("Note", draft.get("note"), { if ("note" !in open) show("note"); form.change("note", it) }, multiline = true)
             }
         }
@@ -434,9 +420,6 @@ internal fun ContractForm(form: PayContext) {
     reshape?.let { (key, value) ->
         Confirm("Make new equal instalments?", "Your changed dates and amounts will be replaced.",
             { form.change(key, value); form.change("schedules", "") }, { reshape = null })
-    }
-    if (review && slip != null) PaySlipDialog(slip, form.state.saving, form.state.actionError, { review = false }) {
-        form.vm.saveDraft { review = false; form.saved() }
     }
 }
 

@@ -11,36 +11,27 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 /** A wide screen shows the chosen record beside its list; a narrow one does what it always did. */
 @RunWith(AndroidJUnit4::class)
 class TabletLayoutTest {
     private val project = "default-project"
-    private lateinit var repository: LedgerRepository
+    private val repository get() = ledger.repository
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
     private val restoration = StateRestorationTester(compose)
     /** Below 1 the same screen holds more dp, as a tablet does. */
     private var shrink by mutableStateOf(1f)
 
     private fun start(wide: Boolean) {
         shrink = if (wide) .3f else 1f
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
@@ -52,24 +43,21 @@ class TabletLayoutTest {
         restoration.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density * shrink, 1f)) {
-                BuildLedgerApp(repository, actions, preferences.preferences.store)
+                BuildLedgerApp(repository, noActions, preferences.preferences.store)
             }
         }
-        await(hasTestTag("today"))
+        compose.await(hasTestTag("today"))
     }
 
-    private fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
-    private fun gone(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty() }
-    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
     private fun row(text: String) = hasText(text) and hasClickAction()
-    private fun open(matcher: SemanticsMatcher) { await(matcher); compose.onNode(matcher).performClick() }
+    private fun open(matcher: SemanticsMatcher) { compose.await(matcher); compose.onNode(matcher).performClick() }
     private fun title(text: String) = hasText(text) and SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.Heading)
 
     @Test fun aBillOpensBesideTheLedgerAndBackClosesItFirst() {
         start(wide = true)
-        tab("Ledger")
+        compose.tab("Ledger")
         open(row("TMT steel"))
-        await(title("Bill details"))
+        compose.await(title("Bill details"))
         compose.onAllNodes(isDialog()).assertCountEquals(0)
         compose.onNode(row("TMT steel")).assertIsDisplayed().assertIsSelected()
         // At this width the list is the drawn table.
@@ -78,21 +66,21 @@ class TabletLayoutTest {
         compose.waitUntil(15_000) { compose.onAllNodes(row("Foundation cement") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(title("Bill details")).assertCountEquals(1)
         Espresso.pressBack()
-        gone(title("Bill details"))
+        compose.awaitGone(title("Bill details"))
         compose.onNode(row("TMT steel")).assertIsDisplayed()
         Espresso.pressBack()
-        await(hasTestTag("today"))
+        compose.await(hasTestTag("today"))
     }
 
     @Test fun theOpenRecordAndWhatWasTypedSurviveANarrowWindowAndRestoration() {
         start(wide = true)
-        tab("Ledger")
+        compose.tab("Ledger")
         open(hasText("Cash") and hasAnyAncestor(hasTestTag("books")))
         open(row("Sri Balaji Steel") and hasText(Money.format(5_000_000), substring = true))
-        await(title("Payment details"))
+        compose.await(title("Payment details"))
         val reason = hasText("Refund or reversal reason") and hasSetTextAction()
         val pane = hasScrollToNodeAction() and !hasAnyDescendant(hasTestTag("books"))
-        await(pane)
+        compose.await(pane)
         compose.onNode(pane).performScrollToNode(reason)
         compose.onNode(reason).performTextInput("Wrong supplier")
         Espresso.closeSoftKeyboard()
@@ -103,11 +91,12 @@ class TabletLayoutTest {
         compose.onAllNodesWithTag("books").assertCountEquals(0)
         compose.onNode(hasText("Wrong supplier")).assertExists()
         restoration.emulateSavedInstanceStateRestore()
-        await(title("Payment details"))
+        compose.await(title("Payment details"))
         // The title is drawn at once and the record a moment later, once it is read: wait for it before looking.
-        await(hasText("Wrong supplier"))
+        // On a shorter phone it is below the fold, where a list draws nothing until it is scrolled.
+        compose.waitUntil(15_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Wrong supplier")) }.isSuccess }
         Espresso.pressBack()
-        await(hasTestTag("books"))
+        compose.await(hasTestTag("books"))
     }
 
     @Test fun theBackupReminderAtTheFootOfTheRailIsOnScreen() {
@@ -117,27 +106,27 @@ class TabletLayoutTest {
 
     @Test fun aSupplierAccountOpensBesideTheList() {
         start(wide = true)
-        tab("Suppliers")
+        compose.tab("Suppliers")
         open(row("Sri Balaji Steel"))
-        await(hasContentDescription("Edit supplier"))
+        compose.await(hasContentDescription("Edit supplier"))
         compose.onNodeWithTag("suppliers").assertIsDisplayed()
         compose.onNode(row("Sri Balaji Steel") and hasAnyAncestor(hasTestTag("suppliers"))).assertIsSelected()
         Espresso.pressBack()
-        gone(hasContentDescription("Edit supplier"))
+        compose.awaitGone(hasContentDescription("Edit supplier"))
         compose.onNodeWithTag("suppliers").assertIsDisplayed()
         // It closes as a record beside the Ledger does: by a cross, not a back arrow.
         open(row("Sri Balaji Steel"))
-        await(hasContentDescription("Edit supplier"))
+        compose.await(hasContentDescription("Edit supplier"))
         compose.onNodeWithContentDescription("Back").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close").performClick()
-        gone(hasContentDescription("Edit supplier"))
+        compose.awaitGone(hasContentDescription("Edit supplier"))
     }
 
     @Test fun reviewSitsAtTheFootOfTheSlipColumn() {
         start(wide = true)
         compose.onNodeWithContentDescription("Add Entry").performClick()
         open(hasText("Bought materials"))
-        await(hasTestTag("live-slip"))
+        compose.await(hasTestTag("live-slip"))
         val slip = compose.onNodeWithTag("live-slip").getUnclippedBoundsInRoot()
         val review = compose.onNode(hasText("Review") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("$review is not under $slip", review.left >= slip.left && review.top >= slip.bottom)
@@ -145,23 +134,23 @@ class TabletLayoutTest {
 
     @Test fun theRailsLedgerReturnsFromAnOpenFormToTheLedger() {
         start(wide = true)
-        tab("Ledger")
+        compose.tab("Ledger")
         open(row("TMT steel"))
-        await(title("Bill details"))
+        compose.await(title("Bill details"))
         val pane = hasScrollToNodeAction() and !hasAnyDescendant(hasTestTag("books"))
-        await(pane)
+        compose.await(pane)
         compose.onNode(pane).performScrollToNode(hasText("Edit bill"))
         compose.onNodeWithText("Edit bill").performClick()
-        await(hasTestTag("live-slip"))
-        tab("Ledger")
-        await(hasTestTag("books"))
-        gone(hasTestTag("live-slip"))
+        compose.await(hasTestTag("live-slip"))
+        compose.tab("Ledger")
+        compose.await(hasTestTag("books"))
+        compose.awaitGone(hasTestTag("live-slip"))
     }
 
     @Test fun aNarrowScreenStillOpensARecordOverTheLedger() {
         start(wide = false)
-        tab("Ledger")
+        compose.tab("Ledger")
         open(row("TMT steel"))
-        await(isDialog())
+        compose.await(isDialog())
     }
 }

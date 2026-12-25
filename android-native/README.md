@@ -37,24 +37,26 @@ Money posted to the ledger is integer paise. Recorded cost, cash paid, supplier 
 
 ## Verification
 
-JVM tests are in `app/src/test/`; instrumented Room, backup, recovery and Compose tests are in `app/src/androidTest/`. Exported schemas are in `app/schemas/` and migration fixtures are in `app/src/androidTest/assets/`. Add literal expected amounts or bytes for changes to financial or persistence behavior.
+JVM tests are in `app/src/test/`; instrumented Room, backup, recovery and Compose tests are in `app/src/androidTest/`. Exported schemas, which the migration tests read, are in `app/schemas/`; format fixtures are in `app/src/androidTest/assets/`. Add literal expected amounts or bytes for changes to financial or persistence behavior.
 
-Device tests require a disposable emulator and the separate verification package. The receipt runner saves device identity, source hashes and results before a rerun:
-
-```powershell
-python android-native/scripts/test-device.py --serial emulator-5554 --disposable
-python android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification
-```
-
-For a focused test, select one class or method per invocation:
+One command runs every check: the build with JVM tests and lint, the whole device suite on Android 13 and 16 (add Android 8 with `--android 26,33,36`; the phones in use have Android 12 or newer), the classes that need a fresh installation, process death and a restart of the phone, the shrunk release build as a new owner meets it, an update from the last published version with data in it, and the speed run with 10,000 and 100,000 expenses, the larger of which can say nothing for half an hour.
 
 ```powershell
-python android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.data.backup.BackupServiceTest
+python android-native/scripts/check.py
 ```
 
-To split the full suite over several emulators, give each one its own part with `--shard I/N` (for example `--shard 1/3`). Running three at once can overload one computer: a system "isn't responding" dialog then covers the app and fails tests, so rerun those classes alone.
+It starts emulators of its own and deletes them afterwards, two at once when there is memory for them (`--parallel 1` for a small computer; each takes about 5 GB). The x86_64 system images for the versions must be installed in the SDK. It uses only the separate verification package, refuses a real phone, and never touches the installed app. `report.md` in `.tools/device-runs/<time>-check/` says what failed, what failed once and passed when run again with nothing beside it, and what was not run. The exit code is 0 only if nothing failed twice.
 
-Use `python android-native/scripts/test-device.py --help` for fixture and performance modes. Classes marked `@SeparateVerification` run only when a mode or `--class` selects one; every run prints the ones it left out and lists them in `summary.json` under `guarded_classes_not_run`. Some tests require explicit preparation; retain their guards. A focused pass does not replace a failed or incomplete full run. Current dated evidence and limitations are in [project memory](../MEMORY.md).
+Smaller runs:
+
+```powershell
+python android-native/scripts/check.py --only build
+python android-native/scripts/check.py --only suite --android 33 --class com.constructioncost.nativeapp.data.backup.BackupServiceTest
+python android-native/scripts/check.py --serial emulator-5554 --disposable --only suite
+python android-native/scripts/check.py --help
+```
+
+A class marked `@SeparateVerification` must also be named in `check.py`, or the run fails: no guarded test can be forgotten. `UpdatePackageTest` needs the published V23 APK (`--public-apk`); without it the report lists the class as not run. A focused pass does not replace a failed or incomplete full run. Current dated evidence and limitations are in [project memory](../MEMORY.md).
 
 ## Backup and release
 
@@ -73,13 +75,4 @@ Without production credentials the release APK is unsigned and cannot be install
 
 ## Continuous integration
 
-`.github/workflows/android-native.yml` runs JVM tests, debug/release optimization checks, lint, Android-test compilation, receipt-runner tests and legacy converter tests. All CI Gradle builds use `-PverificationApplication=true`; release checks cannot reserve production version numbers. Uploaded debug APKs are verification builds and must not be distributed.
-
-An API-36 emulator with a Pixel 8 Pro screen uses software graphics and runs the full ordinary suite, the guarded classes that need no preparation (restore/recreation, empty-ledger backup, background reminder, schedule volume and recovery retry), then both genuine process-restart campaigns sequentially. The update package, process-death integrity, reboot reminder, performance, sync benchmark and SAF fixture classes stay manual. Run the same process gate locally on a disposable emulator:
-
-```text
-python android-native/scripts/test-process.py --serial emulator-5554 --disposable
-python -m unittest discover -s android-native/scripts -p "test_*receipts_test.py" -v
-```
-
-The process runner builds and installs only metadata-verified verification APKs, records source/APK hashes and device identity, and rejects failed, skipped or missing test results. It never clears or uninstalls application data; an existing unverified workflow campaign is preserved and rejected. Different-PID assertions prove the restart. Receipts are under `.tools/device-runs/` and uploaded with test/lint reports even after CI failures. New pushes cancel obsolete runs on the same ref. Hosted execution status must be checked independently of local results.
+`.github/workflows/android-native.yml` runs the same script: `check.py --only build`, then every device stage except the speed run on one API-36 emulator with a Pixel 8 Pro screen and software graphics. Android 13 is checked only by a local run. All builds use `-PverificationApplication=true`, so they cannot reserve a release number. Uploaded debug APKs are verification builds and must not be distributed. Reports are uploaded even after a failure; new pushes cancel obsolete runs on the same ref. Read the hosted result on GitHub: a local pass does not stand for it.

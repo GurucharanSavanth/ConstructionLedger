@@ -13,9 +13,7 @@ import java.util.UUID
 
 /** Converts the authenticated web state into a complete candidate Room snapshot. */
 class LegacyImportMapper(private val context: Context) {
-    data class Result(val records: JSONObject, val counts: Map<String, Int>, val recordedPaise: Long, val paidPaise: Long)
-
-    fun map(state: JSONObject, originals: Map<String, File> = emptyMap()): Result {
+    fun map(state: JSONObject, originals: Map<String, File> = emptyMap()): JSONObject {
         require(state.getInt("schema") == 1 && state.getJSONObject("project").text("currency", "INR") == "INR") { "Unsupported legacy ledger or currency" }
         val sourceNames = listOf("bills", "payments", "allocations", "plans", "contracts", "entries", "files", "audit")
         val source = sourceNames.associateWith { name -> state.getJSONArray(name).objects() }
@@ -139,11 +137,9 @@ class LegacyImportMapper(private val context: Context) {
         }
         require(conflicts.isEmpty()) { conflicts.joinToString("\n") + "\nCorrect this in the web app and export again." }
 
-        var recorded = 0L
         source.getValue("bills").forEach { bill ->
             val legacyId = bill.requiredId("id")
             val total = positive(bill, "total")
-            recorded = Math.addExact(recorded, total)
             val billId = "legacy:bill:$legacyId"
             val originalLines = bill.optJSONArray("lines")?.objects().orEmpty().ifEmpty { listOf(JSONObject().put("label", bill.text("title")).put("value", total)) }
             val weights = originalLines.map { line -> (if (line.has("value")) integer(line, "value") else if (line.has("directAmountPaise")) integer(line, "directAmountPaise") else 0L).also { amount -> require(amount >= 0) { "Negative legacy line" } } }
@@ -180,11 +176,9 @@ class LegacyImportMapper(private val context: Context) {
                 "expenseId" to billId, "classificationId" to key.second, "dimension" to key.first, "amountPaise" to amount) }
             evidence("bill", bill)
         }
-        var paid = 0L
         source.getValue("payments").forEach { p ->
             val legacyId = p.requiredId("id")
             val amount = positive(p, "amount")
-            paid = Math.addExact(paid, amount)
             val planId = p.optionalId("planId")
             require(planId == null || plans.containsKey(planId)) { "Legacy payment refers to a missing instalment" }
             record("payments", "legacy:payment:$legacyId", "projectId" to projectId, "amountPaise" to amount,
@@ -243,8 +237,7 @@ class LegacyImportMapper(private val context: Context) {
                 "beforeJson" to "null", "afterJson" to JSONObject(a.toString()).put("_auditProjectId", projectId).toString(), "createdAt" to timestamp(a.text("at")))
             evidence("audit", a)
         }
-        val counts = source.mapValues { it.value.size }
-        return Result(records, counts, recorded, paid)
+        return records
     }
 
     /**
@@ -256,7 +249,7 @@ class LegacyImportMapper(private val context: Context) {
         listOf("payments", "allocations", "plans", "contracts", "entries", "files", "audit").forEach { state.put(it, JSONArray()) }
         state.put("bills", JSONArray(lines.mapIndexed { index, line -> JSONObject(bill.toString()).put("id", "$index").put("total", 1L)
             .put("lines", JSONArray().put(JSONObject(line.toString()).put("value", 1L))) }))
-        val parts = map(state).records.getJSONArray("classification_allocations").objects().groupBy { it.getString("expenseId") }
+        val parts = map(state).getJSONArray("classification_allocations").objects().groupBy { it.getString("expenseId") }
         return lines.indices.map { index -> parts["legacy:bill:$index"].orEmpty().associate { it.getString("dimension") to it.getString("classificationId") } }
     }
 

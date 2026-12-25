@@ -34,6 +34,19 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class LedgerRepositoryTest {
+    @Test fun checkingABackupLeavesNoCopyOfTheLedgerBehind() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        fun copies() = listOf(context.cacheDir, context.getDatabasePath("any.db").parentFile!!)
+            .flatMap { it.list().orEmpty().filter { name -> name.startsWith("candidate-") && !name.endsWith(".lck") } }.toSet()
+        val before = copies()
+        val repository = LedgerRepository.inMemory(context)
+        try {
+            repository.saveProject(ProjectInfo("p", "House"))
+            repository.validateRecords(repository.exportRecords())
+        } finally { repository.close() }
+        assertEquals(before, copies())
+    }
+
     @Test fun attachmentLinksKeepTheirIdentityAndAuditActualRemovals() = runBlocking<Unit> {
         val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         try {
@@ -120,25 +133,6 @@ class LedgerRepositoryTest {
             assertEquals(0L, restored.summary("project").first().paidPaise)
             assertEquals(0L, restored.summary("project").first().advancePaise)
         } finally { repository.close(); restored.close(); context.deleteDatabase(name) }
-    }
-
-    @Test fun publicFileReplacementUsesOnePrivateValidatedCopy() = runBlocking<Unit> {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val source = LedgerRepository.inMemory(context)
-        val restored = LedgerRepository.inMemory(context)
-        val file = File.createTempFile("ledger-caller-", ".json", context.cacheDir)
-        try {
-            source.saveProject(ProjectInfo("project", "Build"))
-            source.saveExpense(ExpenseInput(id = "bill", projectId = "project", description = "Material", amountPaise = 10_000, date = "2026-01-01"))
-            source.exportRecordsTo(file)
-            val validated = file.readBytes()
-            restored.replacementCheckpoint = { phase -> if (phase == "rows-cleared") file.writeText("{}") }
-            restored.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-            assertEquals(10_000L, restored.summary("project").first().recordedPaise)
-            assertEquals("{}", file.readText())
-            assertEquals(true, validated.isNotEmpty())
-            restored.validateRecords(restored.exportRecords())
-        } finally { restored.replacementCheckpoint = {}; source.close(); restored.close(); file.delete() }
     }
 
     @Test fun restoreCannotResurrectRemovedCostsAgreementsOrSchedulesFromStaleEditors() = runBlocking<Unit> {
@@ -406,7 +400,7 @@ class LedgerRepositoryTest {
             assertEquals(ExpenseSummary(10, 1_000L, 750L, 250L), stage)
             val open = repository.filteredExpenseSummary("project", concrete.copy(status = "OUTSTANDING")).first()
             assertEquals(ExpenseSummary(75, 7_500L, 250L, 7_250L), open)
-            repository.voidExpense("bill-79", 0)
+            repository.deleteExpense("bill-79", 0)
             val afterVoid = repository.filteredExpenseSummary("project", concrete).first()
             assertEquals(ExpenseSummary(80, 7_900L, 750L, 7_150L), afterVoid)
             val voided = repository.filteredExpenseSummary("project", concrete.copy(status = "VOIDED")).first()
@@ -758,7 +752,7 @@ class LedgerRepositoryTest {
             repository.saveExpense(ExpenseInput(id = "plain", projectId = "project", description = "Unclassified bill", amountPaise = 5_000, date = "2026-01-02"))
             assertEquals(mapOf("Material" to 60_000L, "Labour" to 40_000L, "Unclassified / Legacy" to 5_000L), repository.costNature("project").first().associate { it.nature to it.amountPaise })
             assertEquals("Material", repository.expense("invoice")?.lines?.first { it.id == "material" }?.nature)
-            repository.voidExpense("invoice", 0)
+            repository.deleteExpense("invoice", 0)
             assertEquals(mapOf("Unclassified / Legacy" to 5_000L), repository.costNature("project").first().associate { it.nature to it.amountPaise })
         } finally { repository.close() }
     }

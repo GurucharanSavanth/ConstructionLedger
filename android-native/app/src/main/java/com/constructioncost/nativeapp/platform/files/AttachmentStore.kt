@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
-import android.util.AtomicFile
+import androidx.core.util.AtomicFile
 import androidx.core.content.FileProvider
 import com.constructioncost.nativeapp.LedgerExports
 import com.constructioncost.nativeapp.data.backup.BackupService

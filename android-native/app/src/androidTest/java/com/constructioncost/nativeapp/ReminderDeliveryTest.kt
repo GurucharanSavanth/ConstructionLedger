@@ -22,6 +22,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.ui.ledgerPreferences
 import kotlinx.coroutines.flow.first
@@ -37,6 +38,17 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
+/** A throwaway ledger's context; an Application, because the ViewModel is handed one. */
+private open class SandboxApp(base: Context, private val sandbox: File) : Application() {
+    init { attachBaseContext(base) }
+    override fun getApplicationContext(): Context = this
+    override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
+    override fun getDatabasePath(name: String) = sandbox.resolve(name) // a full path stays as it is
+    // Before Android 9 the ledger is opened through this; the mode asks for write-ahead logging.
+    override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
+        baseContext.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
+}
+
 @RunWith(AndroidJUnit4::class)
 class ReminderDeliveryTest {
     @Test fun overflowRemainsBoundedAcrossRetryReopenAndCancellation() = runBlocking<Unit> {
@@ -44,15 +56,7 @@ class ReminderDeliveryTest {
         val base = instrumentation.targetContext
         check(base.packageName.endsWith(".verification")) { "Use the disposable verification application" }
         val sandbox = File(base.cacheDir, "reminder-overflow-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        val context = object : android.content.ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
-            override fun getDatabasePath(name: String) = File(sandbox, name)
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
-        }
+        val context = SandboxApp(base, sandbox)
         val settingsKey = stringPreferencesKey("settings")
         val deliveriesKey = stringPreferencesKey("reminder_deliveries")
         val previous = base.ledgerPreferences.data.first()
@@ -161,20 +165,11 @@ class ReminderDeliveryTest {
         val base = instrumentation.targetContext
         val sandbox = File(base.cacheDir, "reminder-test-${UUID.randomUUID()}").apply { check(mkdirs()) }
         var failNotifications = false
-        val context = object : Application() {
-            init { attachBaseContext(base) }
+        val context = object : SandboxApp(base, sandbox) {
             override fun getSystemService(name: String): Any? {
                 if (failNotifications && name == Context.NOTIFICATION_SERVICE) throw IllegalStateException("Synthetic notification failure")
                 return super.getSystemService(name)
             }
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
-            override fun getDatabasePath(name: String) = File(sandbox, name)
-            // Android 8 opens through Context instead of resolving getDatabasePath first.
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
         }
         val settingsKey = stringPreferencesKey("settings")
         val previousSettings = base.ledgerPreferences.data.first()[settingsKey]
@@ -303,17 +298,7 @@ class ReminderDeliveryTest {
         val base = instrumentation.targetContext
         check(base.packageName.endsWith(".verification")) { "Use the disposable verification application" }
         val sandbox = File(base.cacheDir, "reminder-due-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        // An Application, because the ViewModel is handed one.
-        val context = object : Application() {
-            init { attachBaseContext(base) }
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(sandbox, "files").apply { mkdirs() }
-            override fun getDatabasePath(name: String) = File(sandbox, name)
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory)
-            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
-                SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).path, factory, errorHandler)
-        }
+        val context = SandboxApp(base, sandbox)
         val previous = base.ledgerPreferences.data.first()
         val manager = base.getSystemService(NotificationManager::class.java)
         fun posted() = manager.activeNotifications.filter {

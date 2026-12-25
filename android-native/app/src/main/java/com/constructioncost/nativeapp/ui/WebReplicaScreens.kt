@@ -17,7 +17,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
@@ -109,16 +108,10 @@ internal fun CostBar(label:String,amount:Long,total:Long,click:()->Unit) {
 
 /** Marks every case-insensitive occurrence of [query]; the visible text is unchanged. */
 private fun highlighted(text:String,query:String):AnnotatedString = buildAnnotatedString {
+    append(text)
     val q=query.trim()
-    var i=if(q.isEmpty()) -1 else text.indexOf(q,0,ignoreCase=true)
-    var at=0
-    while(i>=0) {
-        append(text.substring(at,i))
-        withStyle(SpanStyle(background=Color(0xFFFFF0B3),fontWeight=FontWeight.Bold)) { append(text.substring(i,i+q.length)) }
-        at=i+q.length
-        i=text.indexOf(q,at,ignoreCase=true)
-    }
-    append(text.substring(at))
+    if(q.isNotEmpty()) generateSequence(text.indexOf(q,ignoreCase=true)) { text.indexOf(q,it+q.length,ignoreCase=true) }.takeWhile { it>=0 }
+        .forEach { addStyle(SpanStyle(background=Color(0xFFFFF0B3),fontWeight=FontWeight.Bold),it,it+q.length) }
 }
 
 /** Where a bill stands, from its own settlement: paid, part paid or untouched. */
@@ -368,11 +361,12 @@ internal fun FilterSheet(vm:LedgerViewModel,title:String,filter:ExpenseFilter,cl
     val totals=remember(state.projectId) { vm.repository.categoryTotals(state.projectId,"COST") }.readLedger(vm).orEmpty()
     // A merged or archived cost head is offered only while bills are still under it, or while it is the one picked.
     val heads=classes.filter { head -> head.id==filter.classificationId || head.kind=="COST_HEAD" && (!head.archived || totals.any { it.id==head.id && it.expenseCount>0 }) }
+    val paths=remember(classes) { classificationPaths(classes) }
     ModalBottomSheet(onDismissRequest=close,sheetState=sheet,containerColor=Color.White) {
         Column(Modifier.fillMaxWidth().testTag("filters").imePadding().verticalScroll(rememberScrollState()).padding(start=20.dp,end=20.dp,bottom=20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Text(title,Modifier.semantics { heading() },style=MaterialTheme.typography.titleLarge)
             extra()
-            if(costHead) Choice("Cost head",filter.classificationId,heads.map { it.id to classificationPath(it, classes) },{ change(filter.copy(classificationId=it.ifBlank { null },directClassification=false)) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
+            if(costHead) Choice("Cost head",filter.classificationId,heads.map { it.id to paths.getValue(it.id) },{ change(filter.copy(classificationId=it.ifBlank { null },directClassification=false)) },modifier=Modifier.fillMaxWidth(),emptyLabel="All cost heads")
             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text("Dates",style=MaterialTheme.typography.titleMedium)
                 FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -440,7 +434,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
     val classes = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val monthly = remember(project) { vm.repository.monthly(project) }.readLedger(vm) ?: return LedgerLoading(header)
     val nature = remember(project) { vm.repository.costNature(project) }.readLedger(vm) ?: return LedgerLoading(header)
-    val comparison=insightComparison(rows.orEmpty())
+    val billedTotal=Money.sum(rows.orEmpty().map { it.amountPaise }.filter { it>0 })
     var everyHead by rememberSaveable(project,parent) { mutableStateOf(false) }
     val archived=classes.filter { it.archived }.mapTo(HashSet()) { it.id }
     val (billed,unbilled)=exploreResults(rows.orEmpty(),"",sort,{it.name},{it.amountPaise}).filter { it.amountPaise>0 || tab=="cost" && it.id!=null && it.id !in archived }.partition { it.amountPaise>0 }
@@ -468,7 +462,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                     else TextButton({ level(id) }) { Text(name,color=WebColors.blue) }
                 }
             }
-            if(byNature || rows!=null) Headline(if(byNature) natureTotal else comparison.totalPaise)
+            if(byNature || rows!=null) Headline(if(byNature) natureTotal else billedTotal)
             Text("Recorded bills only. Cash and plans are not in this total.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
             if(narrowsBills(nav.filter)) Text("The filters set on Bills are not used here. These figures cover all bills in the project.",style=MaterialTheme.typography.bodyMedium)
         } }
@@ -496,7 +490,7 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
         } }
         else {
             itemsIndexed(visibleRows) { index,row -> Box(bar(index==visibleRows.lastIndex && !offerEmpty)) {
-                CostBar(if(row.id==null && dimension=="COST") "No category yet" else row.name,row.amountPaise,comparison.totalPaise) {
+                CostBar(if(row.id==null && dimension=="COST") "No category yet" else row.name,row.amountPaise,billedTotal) {
                     if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) level(row.id)
                     else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
                 }

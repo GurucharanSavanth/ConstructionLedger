@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.LegacyImportMapper
 import kotlinx.coroutines.flow.first
@@ -239,7 +240,7 @@ class LedgerDraftTest {
     }
 
     @Test fun aLineChangedOnAnImportedBillChangesOnlyItsOwnCategories() = withModel({
-        replaceRecords(LegacyImportMapper(target).map(webBill()).records)
+        replaceRecords(LegacyImportMapper(target).map(webBill()))
     }) { repository, model ->
         val id = "legacy:bill:shop"
         suspend fun edit(): EntryDraft {

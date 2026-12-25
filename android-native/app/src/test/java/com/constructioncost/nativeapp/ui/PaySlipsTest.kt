@@ -1,6 +1,8 @@
 package com.constructioncost.nativeapp.ui
 
 import androidx.compose.ui.text.AnnotatedString
+import com.constructioncost.nativeapp.domain.ExpenseRow
+import com.constructioncost.nativeapp.domain.InstalmentRow
 import com.constructioncost.nativeapp.domain.Money
 import java.time.LocalDate
 import java.util.Locale
@@ -11,8 +13,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaySlipsTest {
-    private val bill = LinkedBill("TMT steel", 12_780_050L)
-    private val plan = LinkedPlan("Masonry work 1", 7_500_000L)
+    private val bill = ExpenseRow("bill", "p", "TMT steel", 12_780_050L, "2026-12-15")
+    private val plan = InstalmentRow("plan", "p", "Masonry work 1", 7_500_000L, "2026-12-15")
 
     @Test fun aDraftOpensOnTheTabItsLinksSayItIsFor() {
         assertEquals(PayTab.BILL, payTabFor("bill", "plan"))
@@ -98,7 +100,7 @@ class PaySlipsTest {
     }
 
     @Test fun aLongScheduleFoldsItsTailIntoOneRowThatStillAddsUp() {
-        val lines = (1..12).map { ContractLine("Work $it", "date $it", 2_500_000L) }
+        val lines = (1..12).map { PaySlipRow(MoneyKind.PLAN, "Work $it", "date $it", 2_500_000L) }
         val slip = contractSlip(30_000_000L, "Work", "", lines, "From 3 days before each")
         assertEquals(9, slip.rows.size)
         assertEquals("4 more instalments", slip.rows.last().title)

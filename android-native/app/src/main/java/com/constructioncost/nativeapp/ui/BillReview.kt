@@ -29,15 +29,6 @@ private fun costNote(draft: EntryDraft, calculation: Calculation?): String {
 private fun rateNote(draft: EntryDraft) = workingNote(draft.get("quantity"), draft.get("quantityUnit", "unit"), draft.get("rate"),
     draft.get("rateUnit", "unit"), draft.get("multiplier", "1"))
 
-/** The review step of a bill: what will be saved, then Save entry or Back to edit. */
-@Composable
-internal fun BillSlip(draft: EntryDraft, money: BillMoney, row: ExpenseRow?, duplicates: List<ExpenseRow>,
-    facts: List<Pair<String, String>>, paths: Map<String, String>, saving: Boolean, actionError: String?, save: () -> Unit, back: () -> Unit) {
-    SlipDialog(saving, "Save entry", actionError, back, save) {
-        BillSlipBody(if (draft.get("revision").isNotBlank()) "Review changes" else "Review entry", draft, money, row, duplicates, facts, paths)
-    }
-}
-
 /** What stands on a bill's slip, at the review step and beside the form on a wide screen. */
 @Composable
 internal fun ColumnScope.BillSlipBody(title: String, draft: EntryDraft, money: BillMoney, row: ExpenseRow?, duplicates: List<ExpenseRow>,

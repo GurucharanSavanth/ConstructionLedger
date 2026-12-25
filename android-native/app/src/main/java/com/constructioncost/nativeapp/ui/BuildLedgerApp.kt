@@ -109,7 +109,6 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
         // Set on the way in: a destination doing this itself would do it again after recreation.
         if (destination == "explore") ledger = ledger.forProject(state.projectId).copy(view = "BILLS", grouped = true, parent = null)
         if (destination == "calendar") ledger = ledger.forProject(state.projectId).copy(view = "PLANS", plans = "SCHEDULES")
-        if (destination == "payments") ledger = ledger.forProject(state.projectId).copy(view = "CASH")
         // Search, settings and projects sit on top of a tab; saved with it, they would come back in its place. Each pop removes only the
         // nearest one (and what is above it), so go on until none is left, whatever order they were opened in.
         if (destination in webDestinations.map { it.first }) { while (nav.popBackStack("search", true) || nav.popBackStack("settings", true) || nav.popBackStack("projects", true)) { } }
@@ -179,7 +178,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                         Button({ navigate("entry", restore = true) }, Modifier.fillMaxWidth().padding(bottom=12.dp).semanticsLabel("Add Entry")) { WebIcon("add",tint=Color.White);Text("Add",Modifier.padding(start=8.dp)) }
                         Column(Modifier.testTag("nav")) { webDestinations.filter { it.first!="entry" }.forEach { (target,label) -> WebNavItem(target,label,activeTab==target,false) { navigate(target, restore = true) } } }
                         Spacer(Modifier.weight(1f))
-                        Text("●  Stored on this device",color=WebColors.teal,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
+                        Text("●  Stored on this device",color=WebColors.blue,fontSize=12.sp,fontWeight=FontWeight.SemiBold)
                         Text("Private, offline-first\nBack up your project regularly.",Modifier.padding(top=9.dp),fontSize=12.sp,color=WebColors.muted)
                     } }
                 }
@@ -187,7 +186,7 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     // A form's button is pinned to the foot, so there the message goes to the top (below).
                     snackbarHost={ if (!form) SavedSnackbarHost(snackbar) },
                     topBar={
-                        if (!statement) Surface(color=WebColors.header) {
+                        if (!statement) Surface(color=WebColors.background) {
                             // On a phone turned sideways the system's buttons or the camera can be at either end. The rail already stands at the start.
                             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + if (wide) WindowInsetsSides.End else WindowInsetsSides.Horizontal))) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),

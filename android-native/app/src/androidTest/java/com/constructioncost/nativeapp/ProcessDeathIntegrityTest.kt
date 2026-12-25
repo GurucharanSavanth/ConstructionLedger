@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp
 
 import android.content.Context
-import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -9,6 +8,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.Sandbox
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.LedgerSummary
@@ -187,12 +188,7 @@ class ProcessDeathIntegrityTest {
 
     private fun sandbox(base: Context, root: File): Context {
         check(root.canonicalFile.parentFile == File(base.filesDir, campaign).canonicalFile)
-        return object : ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
-            override fun getCacheDir() = File(root, "cache").apply { check(mkdirs() || isDirectory) }
-            override fun getDatabasePath(name: String) = File(root, "databases/sandbox-$name").apply { check(parentFile!!.mkdirs() || parentFile!!.isDirectory) }
-        }
+        return Sandbox(base, root, "databases/sandbox-")
     }
 
     private fun durable(file: File, bytes: ByteArray) {

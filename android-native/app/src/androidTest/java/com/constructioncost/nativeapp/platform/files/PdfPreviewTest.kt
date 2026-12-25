@@ -3,6 +3,8 @@ package com.constructioncost.nativeapp.platform.files
 import android.graphics.Paint
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
@@ -25,13 +27,17 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.newId
 import com.constructioncost.nativeapp.platform.pdf.PdfScreen
+import com.constructioncost.nativeapp.platform.pdf.openPdfRenderer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 
 @RunWith(AndroidJUnit4::class)
 class PdfPreviewTest {
@@ -48,12 +54,7 @@ class PdfPreviewTest {
     }
     @get:Rule(order = 1) val compose = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun pageAndZoomUseOneVerifiedSessionAndClosingDoesNotShowCancellationError() {
-        repository = LedgerRepository.inMemory(context)
-        val store = AttachmentStore(context, repository)
-        val id = newId()
-        original = DocumentPolicy.safeFile(store.root, "$id.bin")
-        moved = DocumentPolicy.safeFile(store.root, "$id-held.bin")
+    private fun writeTwoPages(file: File) {
         val document = PdfDocument()
         try {
             for (number in 1..2) {
@@ -61,14 +62,35 @@ class PdfPreviewTest {
                 page.canvas.drawText("Page $number", 20f, 40f, Paint().apply { textSize = 20f })
                 document.finishPage(page)
             }
-            original.outputStream().use(document::writeTo)
+            file.outputStream().use(document::writeTo)
         } finally { document.close() }
+    }
+
+    @Test fun aPdfThatDoesNotOpenLeavesTheOthersReadable() {
+        assumeTrue("Android 8 shows no PDF after one that did not open; the app says so", Build.VERSION.SDK_INT >= 28)
+        original = File.createTempFile("good", ".pdf", context.cacheDir).also(::writeTwoPages)
+        moved = File.createTempFile("bad", ".pdf", context.cacheDir).apply { writeText("%PDF-1.4\nnot a complete PDF") }
+        fun open(file: File) = openPdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY))
+        repeat(2) {
+            assertThrows(IOException::class.java) { open(moved) }
+            open(original).use { assertEquals(2, it.pageCount) }
+        }
+    }
+
+    @Test fun pageAndZoomUseOneVerifiedSessionAndClosingDoesNotShowCancellationError() {
+        repository = LedgerRepository.inMemory(context)
+        val store = AttachmentStore(context, repository)
+        val id = newId()
+        original = DocumentPolicy.safeFile(store.root, "$id.bin")
+        moved = DocumentPolicy.safeFile(store.root, "$id-held.bin")
+        writeTwoPages(original)
         val hash = DocumentPolicy.sha256(original)
         val info = AttachmentInfo(id, "pdf-preview", "PDF preview fixture", "application/pdf", original.length(), hash, original.name, 1)
         val showing = mutableStateOf(true)
+        var opened = false
         compose.setContent { MaterialTheme {
             if (showing.value) Box(Modifier.width(220.dp).testTag("previewViewport")) {
-                PdfScreen(info, store) { showing.value = false }
+                PdfScreen(info, store, { opened = true }) { showing.value = false }
             } else Text("Viewer closed")
         } }
         fun awaitPage(number: Int) = compose.waitUntil(10_000) {
@@ -78,6 +100,8 @@ class PdfPreviewTest {
         val viewportWidth = compose.onNodeWithTag("previewViewport").fetchSemanticsNode().boundsInRoot.width
         val pageWidth = compose.onNodeWithContentDescription("PDF page 1 of 2").fetchSemanticsNode().boundsInRoot.width
         assertTrue("PDF page must fit its viewport", pageWidth <= viewportWidth)
+        if (Build.VERSION.SDK_INT < 35) compose.onNodeWithText("Open with").performClick()
+        assertEquals("A filled-in form can be opened elsewhere where Android draws it empty", Build.VERSION.SDK_INT < 35, opened)
         assertTrue(original.renameTo(moved))
         compose.onNodeWithText("Next page").performClick()
         awaitPage(2)

@@ -96,10 +96,11 @@ internal fun billRows(bill: ExpenseInput): List<BillRow> {
 
 /** Every category on the bill, with its share when a dimension has more than one, and the kind of cost per line. */
 internal fun billCategories(bill: ExpenseInput, nodes: List<ClassificationInfo>): List<Pair<String, String>> {
+    val paths = classificationPaths(nodes)
     val places = listOf("COST" to "Cost head", "WORK" to "Stage", "PLACE" to "Place").mapNotNull { (dimension, label) ->
         val own = bill.classifications.filter { it.dimension == dimension }
         if (own.isEmpty()) null else label to own.joinToString("\n") { part ->
-            val name = nodes.firstOrNull { it.id == part.classificationId }?.let { classificationPath(it, nodes) } ?: "Unknown category"
+            val name = paths[part.classificationId] ?: "Unknown category"
             if (own.size == 1) name else "$name · ${Money.format(part.amountPaise)}"
         }
     }
@@ -402,11 +403,7 @@ internal fun LazyListScope.contractRecord(row: CommitmentInfo, supplier: String,
     }
     // A card per dozen keeps a long schedule lazy.
     items(schedules.chunked(12), key = { it.first().id }) { group ->
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = Color.White) {
-            Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                group.forEachIndexed { index, plan -> ScheduleLine(plan, today, index > 0) { openSchedule(plan.id) } }
-            }
-        }
+        SetupCard { group.forEachIndexed { index, plan -> ScheduleLine(plan, today, index > 0) { openSchedule(plan.id) } } }
     }
     if (!row.archived) item {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

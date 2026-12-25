@@ -6,12 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.local.LedgerDatabase
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.trustedRepository
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import kotlinx.coroutines.runBlocking
@@ -102,15 +99,6 @@ class DocumentPreviewTest {
 
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    private fun trustedRepository(context: Context): LedgerRepository {
-        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
-        val sql = database.openHelper.writableDatabase
-        sql.query("PRAGMA integrity_check").use { cursor -> assertTrue(cursor.moveToFirst()); assertEquals("ok", cursor.getString(0)) }
-        sql.query("PRAGMA foreign_key_check").use { cursor -> assertFalse(cursor.moveToFirst()) }
-        LedgerRecoveryStateStore(context).markLedgerValidated()
-        return LedgerRepository(database, context)
-    }
-
     @Test fun largeImagesAreSampledAndInvalidImagesFailCleanly() {
         val file = File.createTempFile("preview-", ".png", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
         try {
@@ -122,10 +110,16 @@ class DocumentPreviewTest {
             assertEquals(1500, image.width)
             assertEquals(1000, image.height)
             image.recycle()
+            // A long till receipt: few pixels, but a side Android 8 cannot draw.
+            val receipt = Bitmap.createBitmap(200, 5000, Bitmap.Config.RGB_565)
+            file.outputStream().use { receipt.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            receipt.recycle()
+            previewImage(file).let { assertTrue("${it.height}", it.height <= 4096); it.recycle() }
             file.writeText("Not an image")
             assertThrows(IllegalArgumentException::class.java) { previewImage(file) }
             assertTrue(supportsLocalPreview("image/png"))
             assertTrue(supportsLocalPreview("audio/mpeg"))
+            assertTrue(supportsLocalPreview("text/comma-separated-values"))
             assertFalse(supportsLocalPreview("text/html"))
         } finally { file.delete() }
     }

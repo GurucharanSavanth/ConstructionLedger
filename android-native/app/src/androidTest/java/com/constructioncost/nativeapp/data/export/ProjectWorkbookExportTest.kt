@@ -73,6 +73,21 @@ class ProjectWorkbookExportTest {
         } finally { generated?.delete(); repository.close() }
     }
 
+    @Test fun aDeletedBillKeepsItsRowWithoutAnAmountToAddUp() = runBlocking<Unit> {
+        val target = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "deleted-bill-${UUID.randomUUID()}.xlsx")
+        try {
+            ProjectWorkbookWriter.write(target, ProjectInfo("project", "House"), emptyList()) { emit ->
+                listOf(false, true).forEach { voided ->
+                    emit("expenses", JSONObject().put("id", "bill-$voided").put("description", "Cement").put("_vendorName", "").put("amountPaise", 12505)
+                        .put("_settledPaise", 0).put("date", "2026-10-23").put("voided", voided))
+                }
+            }
+            val bills = ZipFile(target).use { zip -> zip.getInputStream(zip.getEntry("xl/worksheets/sheet4.xml")).bufferedReader().use { it.readText() } }
+            assertTrue(bills.contains(">Voided<"))
+            assertEquals(listOf("E2"), Regex("<c r=\"(E[0-9]+)\"[^>]*><v>125.05</v>").findAll(bills).map { it.groupValues[1] }.toList())
+        } finally { target.delete() }
+    }
+
     @Test fun workbookKeepsExactPaiseTextFormulaSafeRowsAndProjectReconciliation() = runBlocking<Unit> {
         val target = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "project-workbook-${UUID.randomUUID()}.xlsx")
         val attachment = AttachmentInfo("document", "project", "same name.pdf", "application/pdf", 4, "a".repeat(64), "doc.bin", 1)

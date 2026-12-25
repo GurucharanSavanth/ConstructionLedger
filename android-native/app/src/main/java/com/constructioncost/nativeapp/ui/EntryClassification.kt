@@ -35,7 +35,6 @@ internal fun ClassificationChoice(
     options: List<Pair<String, String>>,
     classes: List<ClassificationInfo>,
     kind: String,
-    parentId: String? = null,
     nested: Boolean = true,
     choose: (String) -> Unit,
     onCreated: ((ClassificationInfo) -> Unit)? = null
@@ -43,7 +42,7 @@ internal fun ClassificationChoice(
     var open by rememberSaveable(projectId, label) { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: selected?.takeIf { it.isNotBlank() } ?: "None"
     ChoiceTrigger(label, current) { open = true }
-    if (open) ClassificationSheet(vm, projectId, label, selected, options, classes, kind, { open = false }, parentId, nested,
+    if (open) ClassificationSheet(vm, projectId, label, selected, options, classes, kind, { open = false }, nested,
         choose = choose, onCreated = onCreated)
 }
 
@@ -59,7 +58,6 @@ internal fun ClassificationSheet(
     classes: List<ClassificationInfo>,
     kind: String,
     dismiss: () -> Unit,
-    parentId: String? = null,
     nested: Boolean = true,
     createNote: String = "Saved to Categories now.",
     choose: (String) -> Unit,
@@ -68,17 +66,17 @@ internal fun ClassificationSheet(
     val byId = remember(classes) { classes.associateBy { it.id } }
     val allowed = remember(options) { options.toMap() }
     val parents = remember(options, byId) { options.mapNotNull { byId[it.first]?.parentId?.takeIf(allowed::containsKey) }.toSet() }
-    var level by rememberSaveable(projectId, label, parentId) {
-        mutableStateOf(selected?.let { byId[it]?.parentId }?.takeIf(allowed::containsKey) ?: parentId.orEmpty())
+    var level by rememberSaveable(projectId, label) {
+        mutableStateOf(selected?.let { byId[it]?.parentId }?.takeIf(allowed::containsKey) ?: "")
     }
     var query by rememberSaveable(projectId, label) { mutableStateOf("") }
-    var creating by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf(false) }
-    var name by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf("") }
-    var attempted by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf(false) }
-    var localError by rememberSaveable(projectId, label, kind, parentId) { mutableStateOf<String?>(null) }
+    var creating by rememberSaveable(projectId, label, kind) { mutableStateOf(false) }
+    var name by rememberSaveable(projectId, label, kind) { mutableStateOf("") }
+    var attempted by rememberSaveable(projectId, label, kind) { mutableStateOf(false) }
+    var localError by rememberSaveable(projectId, label, kind) { mutableStateOf<String?>(null) }
     val state by vm.state.collectAsStateWithLifecycle()
     val levelNode = byId[level]
-    val createKind = if (level.isEmpty() || level == parentId) kind else childKind(levelNode?.kind) ?: kind.takeIf { it == "PLACE" }
+    val createKind = if (level.isEmpty()) kind else childKind(levelNode?.kind) ?: kind.takeIf { it == "PLACE" }
     val createParentId = level.ifEmpty { null }
     fun pick(id: String) { choose(id); dismiss() }
     val recents = remember(projectId, kind) { vm.repository.recentClassifications(projectId, kindDimension(kind)) }.readLedger(vm).orEmpty()
@@ -86,7 +84,7 @@ internal fun ClassificationSheet(
         Column(Modifier.fillMaxWidth().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(label, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                IconButton(dismiss, Modifier.size(48.dp).semantics { contentDescription = "Close" }) { WebIcon("close", tint = WebColors.ink) }
+                CloseButton("Close", dismiss)
             }
             val plural = when (kindDimension(kind)) { "WORK" -> "stages"; "PLACE" -> "places"; else -> "cost heads" }
             BillInput(query, { query = it }, description = "Search $plural", placeholder = "Search $plural",
@@ -169,13 +167,13 @@ internal fun ClassificationSheet(
                         if (recent.isNotEmpty()) {
                             item(key = "recent") {
                                 Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Recently used", Modifier.semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall)
+                                    SmallHeading("Recently used")
                                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         recent.forEach { PickChip(allowed.getValue(it.id), it.id == selected) { pick(it.id) } }
                                     }
                                 }
                             }
-                            item(key = "all-title") { Text("All $plural", Modifier.padding(vertical = 8.dp).semantics { heading() }, color = WebColors.muted, style = MaterialTheme.typography.titleSmall) }
+                            item(key = "all-title") { SmallHeading("All $plural", Modifier.padding(vertical = 8.dp)) }
                         }
                         item(key = "none") { CategoryRow("Not set", selected.isNullOrBlank(), false) { pick("") } }
                     }

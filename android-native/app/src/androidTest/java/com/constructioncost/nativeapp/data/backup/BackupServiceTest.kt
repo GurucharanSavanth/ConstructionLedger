@@ -10,6 +10,7 @@ import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.trustedRepository
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
@@ -174,13 +175,6 @@ class BackupServiceTest {
             stopped(owned)
             assertEquals("somebody's own file", owned.readText())
         } finally { repository.close(); sandbox.deleteRecursively() }
-    }
-    private fun trustedRepository(context: Context, database: LedgerDatabase = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()): LedgerRepository {
-        val sql = database.openHelper.writableDatabase
-        sql.query("PRAGMA integrity_check").use { cursor -> assertTrue(cursor.moveToFirst()); assertEquals("ok", cursor.getString(0)) }
-        sql.query("PRAGMA foreign_key_check").use { cursor -> assertFalse(cursor.moveToFirst()) }
-        LedgerRecoveryStateStore(context).markLedgerValidated()
-        return LedgerRepository(database, context)
     }
 
     @Test fun importCapacityIncludesExactBoundariesAndRejectsOverflow() {
@@ -497,7 +491,7 @@ class BackupServiceTest {
                 assertEquals("Legacy fixture house", legacy.state.getJSONObject("project").getString("name"))
                 assertEquals("%PDF-1.4\noriginal fixture\n", legacy.files.getValue("legacy-pdf-1").readText())
                 val mapped = LegacyImportMapper(context).map(legacy.state)
-                val report = BackupService(context, repository, store).restorePrepared(mapped.records, legacy.files)
+                val report = BackupService(context, repository, store).restorePrepared(mapped, legacy.files)
                 assertEquals("BuildLedgerLegacy", report.format)
                 assertEquals(1, report.fileCount)
                 assertEquals("%PDF-1.4\noriginal fixture\n", store.fileFor(repository.attachment("legacy-pdf-1")!!).readText())

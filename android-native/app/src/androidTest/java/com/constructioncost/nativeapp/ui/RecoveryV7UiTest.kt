@@ -24,7 +24,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ProjectInfo
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -112,13 +111,10 @@ class RecoveryV7UiTest {
         val ledger = LedgerRepository.inMemory(context).also { repository = it }
         runBlocking { ledger.saveProject(ProjectInfo("v7-preferences", "Preference recovery fixture")) }
         val preferences = SwitchablePreferences()
-        val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-            renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-            importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
         lateinit var model: LedgerViewModel
         compose.setContent {
             val owner = checkNotNull(LocalViewModelStoreOwner.current)
-            BuildLedgerApp(ledger, actions, preferences)
+            BuildLedgerApp(ledger, noActions, preferences)
             SideEffect { model = ViewModelProvider(owner)[LedgerViewModel::class.java] }
         }
         compose.waitUntil(10_000) {
@@ -162,14 +158,12 @@ class RecoveryV7UiTest {
         val preferences = SwitchablePreferences().apply { failReads.set(false); failWrites.set(false) }
         val restores = AtomicInteger()
         var restoredPassword: String? = "not-called"
-        val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-            renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {},
-            restoreBackup = { restoredPassword = it; restores.incrementAndGet() }, importLegacy = {},
-            exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
+        val actions = noActions.copy(restoreBackup = { restoredPassword = it; restores.incrementAndGet() })
 
         compose.setContent { BuildLedgerApp(ledger, actions, preferences) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Project settings").performClick()
+        compose.await("Backup and restore")
         compose.onNodeWithText("Backup and restore").performClick()
         compose.onNodeWithText("Backup and restore").assertIsDisplayed()
         compose.onNodeWithText("Choose a backup").performScrollTo().performClick()

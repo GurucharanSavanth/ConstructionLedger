@@ -3,7 +3,6 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.ui.draw.rotate
 import android.app.DatePickerDialog
 import android.content.Context
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +13,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -42,11 +42,12 @@ import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.ClassificationInfo
 import java.time.LocalDate
 
+/** [placeholder] is the hint in the empty box. [onDark] is for a dark card: a white label, and the caller writes out the [error]. */
 @Composable
 internal fun Field(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
     numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true,
     error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null,
-    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start, placeholder: String = label) {
+    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start, placeholder: String? = if (showLabel) null else label, onDark: Boolean = false) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val keep: (String) -> Unit = if (transformation === groupRupees) { next -> change(keptAmount(value, next)) } else change
@@ -60,17 +61,17 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
         keyboardActions = KeyboardActions(onDone = onDone?.let { done -> { done() } }),
         visualTransformation = if (password) PasswordVisualTransformation() else transformation,
         decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if(showLabel) Text(label, color = WebColors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            if(showLabel) Text(label, color = if (onDark) androidx.compose.ui.graphics.Color.White else WebColors.ink, fontSize = 14.sp, fontWeight = if (onDark) FontWeight.SemiBold else FontWeight.Medium)
             Box(Modifier.fillMaxWidth().heightIn(min = if(multiline) 94.dp else 52.dp).background(androidx.compose.ui.graphics.Color.White, RoundedCornerShape(16.dp))
-                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> MaterialTheme.colorScheme.error; focused -> WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp))
+                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> if (onDark) WebColors.alert else MaterialTheme.colorScheme.error; focused -> if (onDark) WebColors.mint else WebColors.blue; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
                 // The input fills the box, so [align] has the whole width to work in.
                 Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
-                    if(!showLabel && value.isEmpty()) Text(placeholder,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+                    if(placeholder != null && value.isEmpty()) Text(placeholder,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
                     input()
                 }
             }
-            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            if (error != null && !onDark) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         } })
 }
 
@@ -96,7 +97,7 @@ internal fun pickDate(context: Context, value: String, change: (String) -> Unit)
 @Composable
 internal fun Section(title: String, expandedInitially: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(expandedInitially) }
-    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TextButton({ expanded = !expanded }, Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }, contentPadding = PaddingValues(0.dp)) {
                 Text("${if(expanded) "▾" else "▸"} $title", Modifier.weight(1f))
@@ -111,23 +112,28 @@ internal fun Choice(label: String, selected: String?, options: List<Pair<String,
     var open by remember { mutableStateOf(false) }
     val current = options.firstOrNull { it.first == selected }?.second ?: selected?.takeIf { it.isNotBlank() } ?: emptyLabel
     ChoiceTrigger(label, current, modifier, showLabel) { open = true }
-    if (open) {
-        var query by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { open = false }, title = { Text("Choose $label") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("Search $label", query, { query = it })
-                val matching = options.filter { it.second.contains(query.trim(), true) }
-                if (matching.isEmpty()) Text("No matches. Try another search.", color = WebColors.muted)
-                LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    if (allowNone) item { TextButton({ choose(""); open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("None / unclassified") } }
-                    if (onCreate != null) item { TextButton({ open = false; onCreate() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Create category…") } }
-                    items(matching, key = { it.first }) { (id, name) ->
-                        CategoryRow(name, id == selected, false) { choose(id); open = false } // marks and announces the current choice
-                    }
-                }
+    if (open) PickDialog("Choose $label", "Search $label", options, selected, "Close", { open = false }, first = {
+        if (allowNone) item { TextButton({ choose(""); open = false }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("None / unclassified") } }
+        if (onCreate != null) item { TextButton({ open = false; onCreate() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Create category…") } }
+    }) { choose(it); open = false }
+}
+
+/** A searchable list to pick one of [options] from; [first] goes above them, and [selected] is marked and announced. */
+@Composable
+internal fun PickDialog(title: String, search: String, options: List<Pair<String, String>>, selected: String?, closeLabel: String, close: () -> Unit,
+    first: LazyListScope.() -> Unit = {}, pick: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Field(search, query, { query = it })
+            val matching = options.filter { it.second.contains(query.trim(), true) }
+            if (matching.isEmpty()) Text("No matches. Try another search.", color = WebColors.muted)
+            LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                first()
+                items(matching, key = { it.first }) { (id, name) -> CategoryRow(name, id == selected, false) { pick(id) } }
             }
-        }, confirmButton = { TextButton({ open = false }) { Text("Close") } })
-    }
+        }
+    }, confirmButton = { TextButton(close) { Text(closeLabel) } })
 }
 
 @Composable
@@ -185,21 +191,4 @@ internal fun Confirm(title: String, explanation: String, confirm: () -> Unit, di
     AlertDialog(onDismissRequest = dismiss, title = { Text(title.trim()) }, text = { Text(explanation.trim()) },
         confirmButton = { TextButton({ dismiss(); confirm() }) { Text(title.trim().removeSuffix("?")) } },
         dismissButton = { TextButton(dismiss) { Text("Cancel") } })
-}
-
-internal fun classificationPath(node: ClassificationInfo, nodes: List<ClassificationInfo>): String {
-    val labels = mutableListOf(node.name)
-    val visited = mutableSetOf(node.id)
-    var parent = node.parentId
-    while (parent != null && visited.add(parent)) {
-        val ancestor = nodes.firstOrNull { it.id == parent } ?: break
-        labels.add(ancestor.name); parent = ancestor.parentId
-    }
-    return labels.asReversed().joinToString(" / ")
-}
-
-internal fun kindDimension(kind: String): String = when (kind) {
-    "STAGE", "SUBSTAGE", "MATERIAL" -> "WORK"
-    "PLACE" -> "PLACE"
-    else -> "COST"
 }

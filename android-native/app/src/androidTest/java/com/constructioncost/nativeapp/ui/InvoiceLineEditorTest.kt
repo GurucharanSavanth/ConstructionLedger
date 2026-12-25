@@ -7,11 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.ClassificationInfo
 import com.constructioncost.nativeapp.domain.ClassificationPart
 import com.constructioncost.nativeapp.domain.DetailedAmount
@@ -19,40 +17,23 @@ import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.ExpenseLineInput
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class InvoiceLineEditorTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private var testRepository: LedgerRepository? = null
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val databaseCleanup = object : ExternalResource() {
-        override fun after() {
-            InstrumentationRegistry.getInstrumentation().runOnMainSync { models.clear() }
-            testRepository?.close(); testRepository = null
-        }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun viewModel(): LedgerViewModel {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val repository = LedgerRepository.inMemory(context).also { testRepository = it }
         runBlocking { repository.ensureDefaultProject() }
-        lateinit var model: LedgerViewModel
-        compose.activityRule.scenario.onActivity {
-            model = LedgerViewModel(context, repository,
-                SavedStateHandle(mapOf("project" to "default-project")), preferences.preferences.store)
-            models.put("entry-line-editor", model)
-        }
-        runBlocking { withTimeout(5_000) { model.state.first { it.ready } } }
-        return model
+        return ledger.model("project" to "default-project")
     }
 
     @Test fun unfinishedLineEditRetainsIdentityAndFieldsAfterRecreation() {
@@ -204,7 +185,6 @@ class InvoiceLineEditorTest {
 
     /** A store with the default project and two cost heads, closed by the cleanup rule. */
     private fun billStore(): LedgerRepository {
-        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext).also { testRepository = it }
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveClassification(ClassificationInfo("materials", "default-project", "Materials", "COST_HEAD"))
@@ -272,7 +252,6 @@ class InvoiceLineEditorTest {
     @Test fun savedInvoiceLinesComeBackInTheOrderTyped() {
         val draft = mutableStateOf(EntryDraft.fresh("default-project").with("description", "Cement").with("amount", "3000"))
         val model = viewModel()
-        val repository = testRepository!!
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
         for ((name, amount) in listOf("Sand" to "2000", "Rods" to "5000")) {
             compose.onNodeWithText("Add a line").performClick()
@@ -307,10 +286,15 @@ class InvoiceLineEditorTest {
         compose.setContent { MaterialTheme { Column { InvoiceLines(model, "default-project", draft.value, { key, value -> draft.value = draft.value.with(key, value) }, emptyList()) } } }
         compose.onNodeWithText("Cement").performClick()
         compose.onNodeWithText("What is it?").performTextReplacement("Cement checked")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Quantity (optional)"))
-        compose.onNodeWithText("Quantity (optional)").performTextReplacement("60")
-        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Rate (optional, ₹)"))
-        compose.onNodeWithText("Rate (optional, ₹)").performTextReplacement("500")
+        // The keyboard opens late on Android 8 and moves the list while it is scrolled, so scroll and type until both hold.
+        fun fill(label: String, value: String) = compose.waitUntil("$label filled", 10_000) {
+            runCatching {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(label))
+                compose.onNodeWithText(label).performTextReplacement(value)
+            }.isSuccess
+        }
+        fill("Quantity (optional)", "60")
+        fill("Rate (optional, ₹)", "500")
         compose.onNodeWithText("Keep line").performClick()
         compose.runOnIdle {
             val line = LedgerViewModel.expense(draft.value).lines.single()

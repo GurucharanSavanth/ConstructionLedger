@@ -3,7 +3,6 @@ package com.constructioncost.nativeapp.data.repository
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.content.Context
-import android.content.ContextWrapper
 import android.net.Uri
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
@@ -31,11 +30,7 @@ class RecordBoundariesTest {
         // A real file, so that startup validation can run on it.
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(base.cacheDir, "year-range-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        val repository = LedgerRepository(object : ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
-            override fun getDatabasePath(name: String) = File(root, "databases/$name").apply { parentFile?.mkdirs() }
-        })
+        val repository = LedgerRepository(Sandbox(base, root))
         try {
             repository.saveProject(ProjectInfo("house", "House"))
             val over = "+10000-01-01"
@@ -121,12 +116,7 @@ class RecordBoundariesTest {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         fun sandbox(label: String): Pair<Context, File> {
             val root = File(base.cacheDir, "$label-${UUID.randomUUID()}").apply { check(mkdirs()) }
-            val context = object : ContextWrapper(base) {
-                override fun getApplicationContext(): Context = this
-                override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
-                override fun getCacheDir() = File(root, "cache").apply { check(mkdirs() || isDirectory) }
-                override fun getDatabasePath(name: String) = File(root, "databases/$name").apply { parentFile?.mkdirs() }
-            }
+            val context = Sandbox(base, root)
             return context to root
         }
         val (sourceContext, sourceRoot) = sandbox("v7-cross-project-source")
@@ -272,59 +262,49 @@ class RecordBoundariesTest {
 
     @Test fun failedVerificationAfterWatermarkPublicationRetainsGenerationAcrossReopen() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) {
-            val databaseName = "restore-published-${java.util.UUID.randomUUID()}.db"
-            fun open() = LedgerRepository(androidx.room.Room.databaseBuilder(context,
-                com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), context)
-            var repository = open()
-            val marker = File(context.getDatabasePath(databaseName).path + ".restore-revision")
-            val file = File.createTempFile("restore-published-", ".json", context.cacheDir)
-            try {
-                val empty = repository.exportRecords()
-                repository.saveProject(ProjectInfo("project", "House"))
-                repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
-                    amountPaise = 10_000, date = "2026-01-01"))
-                val original = repository.exportRecords()
-                suspend fun restore(records: org.json.JSONObject) {
-                    if (streamed) {
-                        file.writeText(records.toString())
-                        repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                    } else repository.replaceRecords(records)
-                }
-                restore(original)
-                val stale = repository.expense("invoice")!!
-                restore(empty)
-                val previousMarker = marker.readText().toLong()
-                repository.replacementCheckpoint = { phase ->
-                    if (phase == "watermark-published") throw java.io.IOException("Injected verification failure")
-                }
-                assertThrows(java.io.IOException::class.java) { runBlocking { restore(original) } }
-                assertTrue(marker.isFile)
-                assertTrue(marker.readText().toLong() > previousMarker)
-                assertEquals(empty.toString(), repository.exportRecords().toString())
-                repository.close(); repository = open()
-                restore(original)
-                assertThrows(IllegalArgumentException::class.java) { runBlocking {
-                    repository.saveExpense(stale.copy(note = "Stale edit"))
-                } }
-                assertEquals("", repository.expense("invoice")!!.note)
-                assertEquals(10_000L, repository.summary("project").first().recordedPaise)
-            } finally {
-                repository.close(); file.delete(); context.deleteDatabase(databaseName)
-                android.util.AtomicFile(marker).delete()
+        val databaseName = "restore-published-${java.util.UUID.randomUUID()}.db"
+        fun open() = LedgerRepository(androidx.room.Room.databaseBuilder(context,
+            com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), context)
+        var repository = open()
+        val marker = File(context.getDatabasePath(databaseName).path + ".restore-revision")
+        try {
+            val empty = repository.exportRecords()
+            repository.saveProject(ProjectInfo("project", "House"))
+            repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
+                amountPaise = 10_000, date = "2026-01-01"))
+            val original = repository.exportRecords()
+            repository.replaceRecords(original)
+            val stale = repository.expense("invoice")!!
+            repository.replaceRecords(empty)
+            val previousMarker = marker.readText().toLong()
+            repository.replacementCheckpoint = { phase ->
+                if (phase == "watermark-published") throw java.io.IOException("Injected verification failure")
             }
+            assertThrows(java.io.IOException::class.java) { runBlocking { repository.replaceRecords(original) } }
+            assertTrue(marker.isFile)
+            assertTrue(marker.readText().toLong() > previousMarker)
+            assertEquals(empty.toString(), repository.exportRecords().toString())
+            repository.close(); repository = open()
+            repository.replaceRecords(original)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.saveExpense(stale.copy(note = "Stale edit"))
+            } }
+            assertEquals("", repository.expense("invoice")!!.note)
+            assertEquals(10_000L, repository.summary("project").first().recordedPaise)
+        } finally {
+            repository.close(); context.deleteDatabase(databaseName)
+            android.util.AtomicFile(marker).delete()
         }
     }
 
     @Test fun malformedRestoreWatermarkRejectsReplacementWithoutChangingLiveLedger() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) for (invalid in listOf("not-a-revision", "-1")) {
+        for (invalid in listOf("not-a-revision", "-1")) {
             val databaseName = "restore-invalid-watermark-${java.util.UUID.randomUUID()}.db"
             fun open() = LedgerRepository(androidx.room.Room.databaseBuilder(context,
                 com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), context)
             var repository = open()
             val watermark = android.util.AtomicFile(File(context.getDatabasePath(databaseName).path + ".restore-revision"))
-            val file = File.createTempFile("restore-invalid-watermark-", ".json", context.cacheDir)
             try {
                 repository.saveProject(ProjectInfo("project", "House"))
                 repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
@@ -333,13 +313,11 @@ class RecordBoundariesTest {
                 val candidate = org.json.JSONObject(before)
                 candidate.getJSONArray("expenses").getJSONObject(0).put("amountPaise", 20_000)
                 repository.validateRecords(candidate)
-                file.writeText(candidate.toString())
                 watermark.baseFile.writeText(invalid)
                 var replacementStarted = false
                 repository.replacementCheckpoint = { replacementStarted = true }
                 assertThrows(IllegalArgumentException::class.java) { runBlocking {
-                    if (streamed) repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                    else repository.replaceRecords(candidate)
+                    repository.replaceRecords(candidate)
                 } }
                 assertFalse(replacementStarted)
                 assertEquals(before, repository.exportRecords().toString())
@@ -348,147 +326,122 @@ class RecordBoundariesTest {
                 assertEquals(before, repository.exportRecords().toString())
                 assertEquals(10_000L, repository.summary("project").first().recordedPaise)
             } finally {
-                repository.close(); file.delete(); context.deleteDatabase(databaseName); watermark.delete()
+                repository.close(); context.deleteDatabase(databaseName); watermark.delete()
             }
         }
     }
 
     @Test fun inaccessibleRestoreWatermarkCannotPublishOrReplaceLiveLedger() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) {
-            val databaseName = "restore-unwritable-watermark-${java.util.UUID.randomUUID()}.db"
-            val blocker = File.createTempFile("restore-watermark-parent-", ".blocker", context.cacheDir)
-            val unavailablePath = File(blocker, databaseName)
-            val failingContext = object : android.content.ContextWrapper(context) {
-                override fun getDatabasePath(name: String): File = if (name == databaseName) unavailablePath else super.getDatabasePath(name)
-            }
-            fun open(repositoryContext: android.content.Context) = LedgerRepository(androidx.room.Room.databaseBuilder(context,
-                com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), repositoryContext)
-            var repository = open(failingContext)
-            val file = File.createTempFile("restore-unwritable-watermark-", ".json", context.cacheDir)
-            try {
-                repository.saveProject(ProjectInfo("project", "House"))
-                repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
-                    amountPaise = 10_000, date = "2026-01-01"))
-                val before = repository.exportRecords().toString()
-                val candidate = org.json.JSONObject(before)
-                candidate.getJSONArray("expenses").getJSONObject(0).put("amountPaise", 20_000)
-                repository.validateRecords(candidate)
-                file.writeText(candidate.toString())
-                var replacementStarted = false
-                repository.replacementCheckpoint = { replacementStarted = true }
-                // A regular-file parent forces publication failure without relying on root or filesystem permissions.
-                assertThrows(java.io.IOException::class.java) { runBlocking {
-                    if (streamed) repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                    else repository.replaceRecords(candidate)
-                } }
-                assertFalse(replacementStarted)
-                assertEquals(before, repository.exportRecords().toString())
-                assertFalse(File(unavailablePath.path + ".restore-revision").exists())
-                assertTrue(blocker.isFile)
-                repository.close(); repository = open(context)
-                assertEquals(before, repository.exportRecords().toString())
-                assertEquals(10_000L, repository.summary("project").first().recordedPaise)
-            } finally {
-                repository.close(); file.delete(); blocker.delete(); context.deleteDatabase(databaseName)
-                android.util.AtomicFile(File(context.getDatabasePath(databaseName).path + ".restore-revision")).delete()
-            }
+        val databaseName = "restore-unwritable-watermark-${java.util.UUID.randomUUID()}.db"
+        val blocker = File.createTempFile("restore-watermark-parent-", ".blocker", context.cacheDir)
+        val unavailablePath = File(blocker, databaseName)
+        val failingContext = object : android.content.ContextWrapper(context) {
+            override fun getDatabasePath(name: String): File = if (name == databaseName) unavailablePath else super.getDatabasePath(name)
+        }
+        fun open(repositoryContext: android.content.Context) = LedgerRepository(androidx.room.Room.databaseBuilder(context,
+            com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), repositoryContext)
+        var repository = open(failingContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "House"))
+            repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
+                amountPaise = 10_000, date = "2026-01-01"))
+            val before = repository.exportRecords().toString()
+            val candidate = org.json.JSONObject(before)
+            candidate.getJSONArray("expenses").getJSONObject(0).put("amountPaise", 20_000)
+            repository.validateRecords(candidate)
+            var replacementStarted = false
+            repository.replacementCheckpoint = { replacementStarted = true }
+            // A regular-file parent forces publication failure without relying on root or filesystem permissions.
+            assertThrows(java.io.IOException::class.java) { runBlocking {
+                repository.replaceRecords(candidate)
+            } }
+            assertFalse(replacementStarted)
+            assertEquals(before, repository.exportRecords().toString())
+            assertFalse(File(unavailablePath.path + ".restore-revision").exists())
+            assertTrue(blocker.isFile)
+            repository.close(); repository = open(context)
+            assertEquals(before, repository.exportRecords().toString())
+            assertEquals(10_000L, repository.summary("project").first().recordedPaise)
+        } finally {
+            repository.close(); blocker.delete(); context.deleteDatabase(databaseName)
+            android.util.AtomicFile(File(context.getDatabasePath(databaseName).path + ".restore-revision")).delete()
         }
     }
 
     @Test fun restoredAllocationRejectsPreRestoreCorrection() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) {
-            val repository = LedgerRepository.inMemory(context)
-            val file = File.createTempFile("restore-allocation-", ".json", context.cacheDir)
-            try {
-                repository.saveProject(ProjectInfo("project", "House"))
-                repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Invoice",
-                    amountPaise = 10_000, date = "2026-01-01"))
-                repository.savePayment(PaymentInput(id = "cash", projectId = "project", amountPaise = 4_000,
-                    date = "2026-01-01", allocations = listOf(PaymentAllocationInput("invoice", 4_000))))
-                val stale = repository.paymentAllocationStates("cash").single()
-                val records = repository.exportRecords()
-                if (streamed) {
-                    file.writeText(records.toString())
-                    repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                } else repository.replaceRecords(records)
-                val before = repository.exportRecords().toString()
-                assertThrows(IllegalArgumentException::class.java) { runBlocking {
-                    repository.correctAllocation(stale.allocationId, stale.fingerprint, 1_000, null, "stale")
-                } }
-                assertEquals(before, repository.exportRecords().toString())
-                val current = repository.paymentAllocationStates("cash").single()
-                assertNotEquals(stale.fingerprint, current.fingerprint)
-                repository.correctAllocation(current.allocationId, current.fingerprint, 1_000, null, "current")
-                assertEquals(4_000L, repository.summary("project").first().paidPaise)
-                assertEquals(1_000L, repository.summary("project").first().advancePaise)
-            } finally { repository.close(); file.delete() }
-        }
+        val repository = LedgerRepository.inMemory(context)
+        try {
+            repository.saveProject(ProjectInfo("project", "House"))
+            repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Invoice",
+                amountPaise = 10_000, date = "2026-01-01"))
+            repository.savePayment(PaymentInput(id = "cash", projectId = "project", amountPaise = 4_000,
+                date = "2026-01-01", allocations = listOf(PaymentAllocationInput("invoice", 4_000))))
+            val stale = repository.paymentAllocationStates("cash").single()
+            val records = repository.exportRecords()
+            repository.replaceRecords(records)
+            val before = repository.exportRecords().toString()
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.correctAllocation(stale.allocationId, stale.fingerprint, 1_000, null, "stale")
+            } }
+            assertEquals(before, repository.exportRecords().toString())
+            val current = repository.paymentAllocationStates("cash").single()
+            assertNotEquals(stale.fingerprint, current.fingerprint)
+            repository.correctAllocation(current.allocationId, current.fingerprint, 1_000, null, "current")
+            assertEquals(4_000L, repository.summary("project").first().paidPaise)
+            assertEquals(1_000L, repository.summary("project").first().advancePaise)
+        } finally { repository.close() }
     }
 
     @Test fun sameRevisionRestoreRejectsPreRestoreEdit() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) {
-            val repository = LedgerRepository.inMemory(context)
-            val file = File.createTempFile("restore-revision-", ".json", context.cacheDir)
-            try {
-                repository.saveProject(ProjectInfo("project", "House"))
-                repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
-                    amountPaise = 10_000, date = "2026-01-01"))
-                val stale = repository.expense("invoice")!!
-                val records = repository.exportRecords()
-                records.getJSONArray("expenses").getJSONObject(0).put("description", "Restored invoice")
-                if (streamed) {
-                    file.writeText(records.toString())
-                    repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                } else repository.replaceRecords(records)
-                assertThrows(IllegalArgumentException::class.java) { runBlocking {
-                    repository.saveExpense(stale.copy(note = "Stale edit"))
-                } }
-                assertEquals("Restored invoice", repository.expense("invoice")!!.description)
-                assertEquals(10_000L, repository.summary("project").first().recordedPaise)
-                val current = repository.expense("invoice")!!
-                repository.saveExpense(current.copy(note = "Fresh edit"))
-                assertEquals("Fresh edit", repository.expense("invoice")!!.note)
-            } finally { repository.close(); file.delete() }
-        }
+        val repository = LedgerRepository.inMemory(context)
+        try {
+            repository.saveProject(ProjectInfo("project", "House"))
+            repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
+                amountPaise = 10_000, date = "2026-01-01"))
+            val stale = repository.expense("invoice")!!
+            val records = repository.exportRecords()
+            records.getJSONArray("expenses").getJSONObject(0).put("description", "Restored invoice")
+            repository.replaceRecords(records)
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                repository.saveExpense(stale.copy(note = "Stale edit"))
+            } }
+            assertEquals("Restored invoice", repository.expense("invoice")!!.description)
+            assertEquals(10_000L, repository.summary("project").first().recordedPaise)
+            val current = repository.expense("invoice")!!
+            repository.saveExpense(current.copy(note = "Fresh edit"))
+            assertEquals("Fresh edit", repository.expense("invoice")!!.note)
+        } finally { repository.close() }
     }
 
     @Test fun repeatedRestoreAfterEmptyLedgerRejectsRetainedEdit() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        for (streamed in listOf(false, true)) for (persistent in listOf(false, true)) {
+        for (persistent in listOf(false, true)) {
             val databaseName = "restore-empty-${java.util.UUID.randomUUID()}.db"
             fun open() = if (persistent) LedgerRepository(androidx.room.Room.databaseBuilder(context,
                 com.constructioncost.nativeapp.data.local.LedgerDatabase::class.java, databaseName).build(), context)
                 else LedgerRepository.inMemory(context)
             var repository = open()
-            val file = File.createTempFile("restore-empty-revision-", ".json", context.cacheDir)
             try {
                 val empty = repository.exportRecords()
                 repository.saveProject(ProjectInfo("project", "House"))
                 repository.saveExpense(ExpenseInput(id = "invoice", projectId = "project", description = "Original",
                     amountPaise = 10_000, date = "2026-01-01"))
                 val original = repository.exportRecords()
-                suspend fun restore(records: org.json.JSONObject) {
-                    if (streamed) {
-                        file.writeText(records.toString())
-                        repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-                    } else repository.replaceRecords(records)
-                }
-                restore(original)
+                repository.replaceRecords(original)
                 val stale = repository.expense("invoice")!!
-                restore(empty)
+                repository.replaceRecords(empty)
                 if (persistent) { repository.close(); repository = open() }
-                restore(original)
+                repository.replaceRecords(original)
                 assertThrows(IllegalArgumentException::class.java) { runBlocking {
                     repository.saveExpense(stale.copy(note = "Stale edit"))
                 } }
                 assertEquals("", repository.expense("invoice")!!.note)
                 assertEquals(10_000L, repository.summary("project").first().recordedPaise)
             } finally {
-                repository.close(); file.delete()
-                context.deleteDatabase(databaseName)
+                repository.close(); context.deleteDatabase(databaseName)
                 android.util.AtomicFile(File(context.getDatabasePath(databaseName).path + ".restore-revision")).delete()
             }
         }

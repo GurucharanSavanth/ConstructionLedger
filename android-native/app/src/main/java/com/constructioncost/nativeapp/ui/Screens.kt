@@ -90,10 +90,7 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
     val shown = calendarEvents(events.take(75), plans.orEmpty())
     val billIds = shown.filter { it.type == "EXPENSE" }.map { it.id }
     val bills = ledgerLookup(vm, billIds, revision) { billIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
-    if (dayCounts == null || plans == null) {
-        LazyColumn(Modifier.fillMaxSize()) { item { header() }; item { Text("Loading saved records", Modifier.padding(22.dp), color = WebColors.muted) } }
-        return
-    }
+    if (dayCounts == null || plans == null) return LedgerLoading(header)
     val counts = dayCounts.associate{it.date to it.eventCount}
     // What is still to be paid on each day.
     val planned = remember(plans) { openPlans(plans).groupBy { it.dueDate }.mapValues { (_, due) -> Money.sum(due.map { it.outstandingPaise }) } }
@@ -167,26 +164,6 @@ internal fun CalendarScreen(vm: LedgerViewModel, add: () -> Unit, detail: (Strin
 @Composable
 internal fun FileLead() {
     Box(Modifier.size(44.dp).background(WebColors.blueSoft, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) { WebIcon("documents") }
-}
-
-
-internal data class InsightComparison(
-    val ranked: List<InsightRow>,
-    val totalPaise: Long,
-    val unclassifiedPaise: Long,
-    val coveredPaise: Long,
-    val otherPaise: Long
-) {
-    val other: List<InsightRow> get() = ranked.drop(5)
-}
-
-internal fun insightComparison(rows: List<InsightRow>): InsightComparison {
-    val ranked = rows.filter { it.amountPaise > 0 }
-        .sortedWith(compareByDescending<InsightRow> { it.amountPaise }.thenBy { it.name })
-    val total = Money.sum(ranked.map { it.amountPaise })
-    val unclassified = ranked.firstOrNull { it.id == null }?.amountPaise ?: 0L
-    return InsightComparison(ranked, total, unclassified, Math.subtractExact(total, unclassified),
-        Money.sum(ranked.drop(5).map { it.amountPaise }))
 }
 
 internal fun insightSharePercent(amountPaise: Long, totalPaise: Long): String =
@@ -418,10 +395,10 @@ internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) 
             merge = { pick("merge") }, reassign = if (category.archived) null else ({ pick("reassign") }),
             archive = { optionsFor = ""; archiveCandidate = category }) { optionsFor = "" }
     }
-    if (picking.isNotEmpty() && sourceCategory != null) CategoryTargetDialog(
+    if (picking.isNotEmpty() && sourceCategory != null) PickDialog(
         if (picking == "merge") "Merge ${sourceCategory.name} into" else "Move the bills of ${sourceCategory.name} to",
-        classes.filter { !it.archived && it.id != source && kindDimension(it.kind) == kindDimension(sourceCategory.kind) }.map { it.id to paths.getValue(it.id) },
-        pick = { target = it; confirming = picking; picking = "" }) { picking = ""; source = "" }
+        "Find where it goes", classes.filter { !it.archived && it.id != source && kindDimension(it.kind) == kindDimension(sourceCategory.kind) }.map { it.id to paths.getValue(it.id) },
+        null, "Cancel", { picking = ""; source = "" }) { target = it; confirming = picking; picking = "" }
     if (editorOpen) {
         val original = classes.firstOrNull { it.id == editing }
         AlertDialog(onDismissRequest = { editorOpen = false }, title = { Text(if (original == null) "Add category" else "Edit category") }, text = {
@@ -479,9 +456,9 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
                 }
                 val wrongLength = backupPassword.length !in 10..1024
                 val refusal = if (!backupPasswordError) null else if (wrongLength) "Use 10 to 1024 characters and keep the password safe." else "The two passwords do not match."
-                OnDarkField("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, hint = "At least 10 characters", error = refusal.takeIf { wrongLength })
+                Field("Password", backupPassword, { backupPassword = it; backupPasswordError = false }, password = true, placeholder = "At least 10 characters", error = refusal.takeIf { wrongLength }, onDark = true)
                 // A mistyped password can't be recovered, so the backup would never restore.
-                OnDarkField("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, imeAction = ImeAction.Done, error = refusal.takeIf { !wrongLength })
+                Field("Password again", backupConfirm, { backupConfirm = it; backupPasswordError = false }, password = true, imeAction = ImeAction.Done, error = refusal.takeIf { !wrongLength }, onDark = true)
                 if (refusal != null) Text(refusal, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     color = WebColors.alert, style = MaterialTheme.typography.labelLarge)
                 Text("Nobody can recover this password. Keep it somewhere safe.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)

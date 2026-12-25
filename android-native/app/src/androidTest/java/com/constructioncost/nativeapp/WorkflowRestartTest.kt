@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp
 
 import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import android.os.Process
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -10,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.Sandbox
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
@@ -133,12 +133,7 @@ class WorkflowRestartTest {
         check(InstrumentationRegistry.getArguments().getString("class") == "${javaClass.name}#$method")
         val root = File(base.filesDir, campaign)
         check(root.canonicalFile.parentFile == base.filesDir.canonicalFile)
-        return object : ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
-            override fun getCacheDir() = File(root, "cache").apply { check(mkdirs() || isDirectory) }
-            override fun getDatabasePath(name: String) = File(root, "databases/sandbox-$name").apply { check(parentFile!!.mkdirs() || parentFile!!.isDirectory) }
-        } to root
+        return Sandbox(base, root, "databases/sandbox-") to root
     }
 
     private fun durable(file: File, value: ByteArray) {

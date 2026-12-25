@@ -3,20 +3,13 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -26,7 +19,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,7 +26,6 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -42,12 +33,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.ProjectInfo
 
@@ -127,26 +114,6 @@ internal fun RestorePasswordDialog(submit: (String) -> Unit, cancel: () -> Unit)
         }
     }, confirmButton = { TextButton(::go, enabled = fits()) { Text("Continue") } },
         dismissButton = { TextButton(cancel) { Text("Cancel") } })
-}
-
-/** A password box for the dark card: its label is white and it may carry a hint. */
-@Composable
-internal fun OnDarkField(label: String, value: String, change: (String) -> Unit, hint: String? = null, imeAction: ImeAction = ImeAction.Next, error: String? = null) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    BasicTextField(value, change, Modifier.fillMaxWidth().then(if (error == null) Modifier else Modifier.semantics { error(error) }), singleLine = true,
-        interactionSource = interaction,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = WebColors.ink), cursorBrush = SolidColor(WebColors.blue),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, capitalization = KeyboardCapitalization.None, imeAction = imeAction),
-        visualTransformation = PasswordVisualTransformation(),
-        decorationBox = { input -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(Color.White, RoundedCornerShape(16.dp))
-                .border(if (focused || error != null) 2.dp else 1.dp, when { error != null -> WebColors.alert; focused -> WebColors.mint; else -> WebColors.fieldBorder }, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
-                if (value.isEmpty() && hint != null) Text(hint, color = WebColors.muted, style = MaterialTheme.typography.bodyLarge)
-                input()
-            }
-        } })
 }
 
 /**
@@ -253,18 +220,4 @@ internal fun CategoryOptionsSheet(name: String, kindWord: String, archived: Bool
             SetupRow(if (archived) "Unarchive" else "Archive", if (archived) "Shown again in new entries" else "Hidden from new entries, kept on old ones", icon = "folder", click = archive)
         }
     }
-}
-
-/** Picks the category a merge or move goes into. Nothing happens until it is confirmed afterwards. */
-@Composable
-internal fun CategoryTargetDialog(title: String, options: List<Pair<String, String>>, pick: (String) -> Unit, dismiss: () -> Unit) {
-    var query by remember { mutableStateOf("") }
-    AlertDialog(onDismissRequest = dismiss, title = { Text(title) }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Field("Find where it goes", query, { query = it })
-            val matching = options.filter { it.second.contains(query.trim(), true) }
-            if (matching.isEmpty()) Text("No matches. Try another search.", color = WebColors.muted)
-            LazyColumn(Modifier.heightIn(max = 340.dp)) { items(matching, key = { it.first }) { (id, label) -> CategoryRow(label, false, false) { pick(id) } } }
-        }
-    }, confirmButton = {}, dismissButton = { TextButton(dismiss) { Text("Cancel") } })
 }

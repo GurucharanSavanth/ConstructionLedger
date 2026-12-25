@@ -6,20 +6,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 /** Every row of every table, as text: id to column to value. */
@@ -29,48 +24,31 @@ private typealias Saved = Map<String, Map<String, Map<String, String>>>
 @RunWith(AndroidJUnit4::class)
 class MoneyPathsTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
     private val project = "default-project"
     private var saved = 0
 
     private fun model(seed: suspend LedgerRepository.() -> Unit): LedgerViewModel {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         runBlocking { repository.ensureDefaultProject(); repository.seed() }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("money", vm)
-        }
-        compose.waitUntil(10_000) { vm.state.value.ready }
-        return vm
+        return ledger.model()
     }
 
     private suspend fun LedgerRepository.bill(id: String, title: String, paise: Long, vendor: String? = null,
         classes: List<ClassificationPart> = emptyList()) = saveExpense(ExpenseInput(id = id, projectId = project,
         description = title, amountPaise = paise, date = "2026-01-05", vendorId = vendor, classifications = classes))
 
-    private fun await(matcher: SemanticsMatcher) =
-        compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
-
     /** Scrolls the screen's own list to [matcher] and returns the node. */
     private fun reach(matcher: SemanticsMatcher): SemanticsNodeInteraction {
-        await(hasScrollToNodeAction())
+        compose.await(hasScrollToNodeAction())
         compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(matcher)
         return compose.onNode(matcher)
     }
 
     private fun inDialog(text: String): SemanticsNodeInteraction {
         val matcher = hasText(text, substring = true) and hasAnyAncestor(isDialog())
-        await(matcher)
+        compose.await(matcher)
         return compose.onNode(matcher)
     }
 
@@ -122,7 +100,7 @@ class MoneyPathsTest {
             savePayment(PaymentInput(id = "pay", projectId = project, amountPaise = paise, date = "2026-01-10",
                 allocations = onBills.map { PaymentAllocationInput(it.first, it.second) }))
         }
-        compose.setContent { MaterialTheme { DetailScreen(vm, "pay", "PAYMENT", actions, {}, { _, _ -> }) } }
+        compose.setContent { MaterialTheme { DetailScreen(vm, "pay", "PAYMENT", noActions, {}, { _, _ -> }) } }
         return vm
     }
 
@@ -181,7 +159,7 @@ class MoneyPathsTest {
         }
         compose.runOnUiThread { vm.openNewEntry("Payment") {} }
         compose.waitUntil(10_000) { vm.state.value.draft.kind == "Payment" }
-        compose.setContent { MaterialTheme { EntryScreen(vm, actions) { saved++ } } }
+        compose.setContent { MaterialTheme { EntryScreen(vm, noActions) { saved++ } } }
         return vm
     }
 
@@ -307,7 +285,7 @@ class MoneyPathsTest {
         }
         compose.runOnUiThread { vm.openNewEntry("Payment") {} }
         compose.waitUntil(10_000) { vm.state.value.draft.kind == "Payment" }
-        compose.setContent { MaterialTheme { EntryScreen(vm, actions) { saved++ } } }
+        compose.setContent { MaterialTheme { EntryScreen(vm, noActions) { saved++ } } }
         reach(hasText("A plan")).performClick()
         reach(hasText("Plan One")).performClick()
         vm.linked("slab", "p1")
@@ -337,7 +315,7 @@ class MoneyPathsTest {
         compose.waitUntil(10_000) { vm.state.value.draft.get("cancelledPaid") == "10000" }
         // As a draft kept by the earlier version has it.
         compose.runOnUiThread { vm.field("cancelledPaid", "") }
-        compose.setContent { MaterialTheme { EntryScreen(vm, actions) { saved++ } } }
+        compose.setContent { MaterialTheme { EntryScreen(vm, noActions) { saved++ } } }
         compose.waitUntil(10_000) { vm.state.value.draft.get("cancelledPaid") == "10000" }
     }
 
@@ -356,8 +334,8 @@ class MoneyPathsTest {
         var editing by mutableStateOf(false)
         compose.setContent {
             MaterialTheme {
-                if (editing) EntryScreen(vm, actions) { saved++ }
-                else DetailScreen(vm, "c", "COMMITMENT", actions, { editing = true }, { _, _ -> })
+                if (editing) EntryScreen(vm, noActions) { saved++ }
+                else DetailScreen(vm, "c", "COMMITMENT", noActions, { editing = true }, { _, _ -> })
             }
         }
         val before = rows()
@@ -394,7 +372,7 @@ class MoneyPathsTest {
         compose.setContent { WebTheme { CategoriesScreen(vm) } }
         val before = rows()
         fun allocation(expense: String, category: String) = before.id("classification_allocations", "expenseId" to expense, "classificationId" to category)
-        await(hasContentDescription("Options for Scaffolding hire"))
+        compose.await(hasContentDescription("Options for Scaffolding hire"))
         compose.onNodeWithContentDescription("Options for Scaffolding hire").performClick()
         compose.onNodeWithText("Merge into another cost head").performClick()
         inDialog("Site sundries").performClick()

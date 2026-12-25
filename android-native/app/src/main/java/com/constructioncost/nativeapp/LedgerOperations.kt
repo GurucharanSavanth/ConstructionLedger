@@ -221,7 +221,7 @@ class LedgerOperations(private val app: ConstructionApplication) {
         val archive = LegacyArchiveReader(app).read(uri, password)
         try {
             val mapped = withContext(Dispatchers.IO) { LegacyImportMapper(app).map(archive.state, archive.files) }
-            val report = backups.inspectPrepared(mapped.records)
+            val report = backups.inspectPrepared(mapped)
             val checksum = archive.metadata.getJSONObject("database").getString("sha256")
             archive.close()
             confirmedAction = {
@@ -230,7 +230,7 @@ class LedgerOperations(private val app: ConstructionApplication) {
                     val restored = LegacyArchiveReader(app).read(uri, password).use { candidate ->
                         committing()
                         require(candidate.metadata.getJSONObject("database").getString("sha256") == checksum) { "Selected legacy backup changed during confirmation" }
-                        backups.restorePrepared(mapped.records, candidate.files, ::progress)
+                        backups.restorePrepared(mapped, candidate.files, ::progress)
                     }
                     // A web ledger has no such switches, so the phone keeps the ones it has.
                     val kept = try { JSONObject(app.ledgerPreferences.data.first()[stringPreferencesKey("settings")] ?: "{}") }

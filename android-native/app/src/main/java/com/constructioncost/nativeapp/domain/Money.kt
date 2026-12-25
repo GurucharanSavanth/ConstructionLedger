@@ -35,7 +35,17 @@ object Money {
         val amount = BigDecimal(paise, 2)
         val format = java.text.NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN"))
         format.minimumFractionDigits = if (paise.remainder(BigInteger.valueOf(100)) == BigInteger.ZERO) 0 else 2
-        return format.format(amount)
+        // Older Androids put a space after the sign.
+        return format.format(amount).replace("\u00a0", "")
+    }
+
+    /** The conversions [calculate] knows; it rejects anything else. */
+    fun unitFactor(from: String, to: String): BigDecimal? = when {
+        from == to -> BigDecimal.ONE
+        from == "sqft" && to == "sq100" -> BigDecimal("0.01")
+        from == "kg" && to == "tonne" -> BigDecimal("0.001")
+        from == "tonne" && to == "kg" -> BigDecimal("1000")
+        else -> null
     }
 
     fun calculate(
@@ -50,13 +60,7 @@ object Money {
         val factor = decimal(multiplier)
         require(qty > BigDecimal.ZERO && factor > BigDecimal.ZERO) { "Quantity and multiplier must be greater than zero." }
         require(unitRate.stripTrailingZeros().scale() <= 2) { "Rate supports at most two decimal places." }
-        val conversion = when {
-            quantityUnit == rateUnit -> BigDecimal.ONE
-            quantityUnit == "sqft" && rateUnit == "sq100" -> BigDecimal("0.01")
-            quantityUnit == "kg" && rateUnit == "tonne" -> BigDecimal("0.001")
-            quantityUnit == "tonne" && rateUnit == "kg" -> BigDecimal("1000")
-            else -> throw IllegalArgumentException("Unsupported unit conversion.")
-        }
+        val conversion = requireNotNull(unitFactor(quantityUnit, rateUnit)) { "Unsupported unit conversion." }
         val base = qty.multiply(unitRate).multiply(factor).multiply(conversion)
         val discountRate = decimal(discountPercent)
         val taxRate = decimal(taxPercent)
@@ -107,12 +111,6 @@ object Money {
 data class Calculation(val totalPaise: Long, val basePaise: Long, val discountPaise: Long, val taxPaise: Long, val transportPaise: Long, val adjustmentPaise: Long)
 
 object Settlement {
-    fun outstanding(obligation: Long, settlements: List<Long>): Long {
-        require(obligation >= 0) { "Invalid obligation." }
-        val settled = Money.sum(settlements)
-        require(settled in 0..obligation) { "Settlement exceeds obligation." }
-        return Math.subtractExact(obligation, settled)
-    }
     fun available(payment: Long, allocations: List<Long>): Long {
         require(payment > 0 && allocations.all { it > 0 }) { "Invalid payment allocation." }
         val allocated = Money.sum(allocations)

@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp.data.local
 
 import android.content.Context
-import android.content.ContextWrapper
 import android.database.sqlite.SQLiteDatabaseCorruptException
 import android.database.sqlite.SQLiteException
 import android.net.Uri
@@ -12,6 +11,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.Sandbox
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
@@ -26,12 +26,7 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class LedgerRecoveryStateStoreTest {
-    private fun isolatedContext(base: Context, sandbox: File) = object : ContextWrapper(base) {
-        override fun getApplicationContext(): Context = this
-        override fun getFilesDir() = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
-        override fun getCacheDir() = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
-        override fun getDatabasePath(name: String) = File(sandbox, "databases/$name").apply { parentFile?.mkdirs() }
-    }
+    private fun isolatedContext(base: Context, sandbox: File) = Sandbox(base, sandbox)
 
     @Test fun profileCachesPermitFreshStartupButUnknownOriginalsStillRequireRecovery() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext

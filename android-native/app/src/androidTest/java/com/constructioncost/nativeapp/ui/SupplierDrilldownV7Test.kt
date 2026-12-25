@@ -3,35 +3,25 @@ package com.constructioncost.nativeapp.ui
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.PaymentInput
 import com.constructioncost.nativeapp.domain.VendorInfo
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SupplierDrilldownV7Test {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     @Test fun unknownSupplierDrilldownShowsOnlyItsInvoices() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveVendor(VendorInfo("supplier", "default-project", "Known supplier"))
@@ -45,9 +35,9 @@ class SupplierDrilldownV7Test {
                 title = "Unrelated planned payment", amountPaise = 7_000, dueDate = "2026-10-22"))
             assertTrue(repository.projectAudits("default-project").first().isNotEmpty())
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(hasText("Ledger") and hasAnyAncestor(hasTestTag("nav"))).performClick()
+        compose.tab("Ledger")
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Kind of cost").fetchSemanticsNodes().isNotEmpty() }

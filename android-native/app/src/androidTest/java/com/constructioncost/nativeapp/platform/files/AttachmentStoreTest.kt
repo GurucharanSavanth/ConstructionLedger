@@ -11,20 +11,20 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
-import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.backup.BackupService
-import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.trustedRepository
 import com.constructioncost.nativeapp.domain.ActivityNote
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.DocumentImportDetails
 import com.constructioncost.nativeapp.domain.ExpenseInput
 import com.constructioncost.nativeapp.platform.pdf.renderPdfPage
+import com.constructioncost.nativeapp.platform.pdf.openPdfRenderer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -126,15 +126,6 @@ class AttachmentStoreTest {
             sandbox.deleteRecursively()
         }
     }
-    private fun trustedRepository(context: Context): LedgerRepository {
-        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
-        val sql = database.openHelper.writableDatabase
-        sql.query("PRAGMA integrity_check").use { cursor -> assertTrue(cursor.moveToFirst()); assertEquals("ok", cursor.getString(0)) }
-        sql.query("PRAGMA foreign_key_check").use { cursor -> assertFalse(cursor.moveToFirst()) }
-        LedgerRecoveryStateStore(context).markLedgerValidated()
-        return LedgerRepository(database, context)
-    }
-
     @Test fun healthyReconciliationRetainsUnknownOriginalsAndConflictingTrash() = runBlocking<Unit> {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val sandbox = File(base.cacheDir, "retained-originals-${UUID.randomUUID()}").apply { check(mkdirs()) }
@@ -554,8 +545,9 @@ class AttachmentStoreTest {
 
             damaged.writeText("%PDF-1.4\nnot a complete PDF")
             val bad = store.importDocument(FileProvider.getUriForFile(base, "${context.packageName}.files", damaged), projectId)
-            assertThrows(Exception::class.java) {
-                store.openPdf(bad).use { file -> PdfRenderer(file).use { require(it.pageCount > 0) } }
+            // On Android 8 one such PDF spoils every later one in this process, and other tests open some.
+            if (android.os.Build.VERSION.SDK_INT >= 28) assertThrows(Exception::class.java) {
+                store.openPdf(bad).use { file -> openPdfRenderer(file).use { require(it.pageCount > 0) } }
             }
             store.delete(bad.id)
             assertFalse(store.fileFor(bad).exists())

@@ -17,29 +17,26 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The update check builds the last published version from its tag.
+          fetch-depth: 0
       - uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78 # v6.2.0
         with:
           distribution: temurin
           java-version: "25"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Set up Android SDK tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
       - name: Install compile platform
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
-      - name: Build and verify
-        run: bash gradlew help :app:assembleDebug :app:assembleRelease :app:bundleRelease :app:testDebugUnitTest :app:lintDebug :app:lintRelease :app:compileDebugAndroidTestKotlin -PverificationApplication=true --no-daemon --console=plain
-      - name: Verify device receipt checks
-        run: python3 -m unittest discover -s android-native/scripts -p 'test_*receipts_test.py' -v
-      - name: Test legacy conversion
-        run: node --test android-native/scripts/convert-legacy.test.mjs android-native/scripts/convert-legacy-units.test.mjs
+      - name: Test the check script
+        run: python3 -m unittest discover -s android-native/scripts -p '*_test.py' -v
+      - name: Build, JVM tests and lint
+        run: python3 android-native/scripts/check.py --only build
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: buildledger-verification-debug
@@ -64,21 +61,7 @@ jobs:
           ram-size: 4096M
           emulator-options: -no-window -no-snapshot -gpu swiftshader -noaudio -no-boot-anim -camera-back none
           disable-animations: false
-          # The first adb lines: a "System UI isn't responding" box would take the focus from the app, and the setting
-          # that hides it counts only from the next configuration change.
-          script: |
-            set -e
-            adb shell settings put global hide_error_dialogs 1
-            adb shell settings put system font_scale 1.05
-            sleep 2
-            adb shell settings put system font_scale 1.0
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.LedgerRestoreRecreationTest
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.EmptyLedgerBackupTest
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ReminderBackgroundTest
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ScheduleVolumeTest
-            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ui.RecoveryV7ActivityTest
-            python3 android-native/scripts/test-process.py --serial emulator-5554 --disposable
+          script: python3 android-native/scripts/check.py --serial emulator-5554 --disposable --only suite,guarded,restart,release,update
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -87,8 +70,6 @@ jobs:
           retention-days: 14
           path: |
             android-native/app/build/reports/tests/
-            android-native/app/build/reports/androidTests/
-            android-native/app/build/outputs/androidTest-results/
             android-native/app/build/reports/lint-results-*
             android-native/app/build/outputs/mapping/release/
             .tools/device-runs/

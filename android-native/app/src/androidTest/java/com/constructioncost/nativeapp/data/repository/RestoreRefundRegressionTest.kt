@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp.data.repository
 
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
@@ -14,7 +13,6 @@ import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -27,7 +25,7 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class RestoreRefundRegressionTest {
     @Test fun replacementsRetireDeletionCommandsAndPreserveQuarantineAfterRestart() = runBlocking<Unit> {
-        for (streamed in listOf(false, true)) for (phase in listOf("PREPARED", "QUARANTINED", "ROWS_DELETED")) {
+        for (phase in listOf("PREPARED", "QUARANTINED", "ROWS_DELETED")) {
             val context = sandbox()
             var repository = LedgerRepository(context)
             try {
@@ -48,7 +46,7 @@ class RestoreRefundRegressionTest {
                 if (phase == "ROWS_DELETED") repository.deleteProjectRows("project")
                 File(store.root, "restored.bin").writeBytes(bytes)
 
-                replace(repository, context, snapshot, streamed)
+                repository.replaceRecords(snapshot)
                 assertTrue(repository.projectDeletionJournals().isEmpty())
                 assertEquals(listOf("project"), repository.projects.first().map { it.id })
                 assertEquals(12345L, repository.summary("project").first().recordedPaise)
@@ -65,7 +63,7 @@ class RestoreRefundRegressionTest {
                 assertEquals(12345L, repository.summary("project").first().recordedPaise)
                 assertTrue(File(reopenedStore.root, "restored.bin").readBytes().contentEquals(bytes))
                 assertTrue(quarantined.readBytes().contentEquals(bytes))
-                replace(repository, context, snapshot, streamed)
+                repository.replaceRecords(snapshot)
                 repository.validateStorage()
                 assertTrue(repository.projectDeletionJournals().isEmpty())
                 assertTrue(quarantined.readBytes().contentEquals(bytes))
@@ -82,7 +80,7 @@ class RestoreRefundRegressionTest {
     }
 
     @Test fun replacementFailureRollsBackRetiredCommandsAndRowsAcrossRestart() = runBlocking<Unit> {
-        for (streamed in listOf(false, true)) for (phase in listOf("PREPARED", "QUARANTINED", "ROWS_DELETED")) {
+        for (phase in listOf("PREPARED", "QUARANTINED", "ROWS_DELETED")) {
             for (checkpoint in listOf("rows-cleared", "rows-imported")) {
                 val context = sandbox()
                 var repository = LedgerRepository(context)
@@ -96,7 +94,7 @@ class RestoreRefundRegressionTest {
                     val before = repository.exportRecords().toString()
                     val journal = repository.projectDeletionJournals()
                     repository.replacementCheckpoint = { if (it == checkpoint) error("Injected restore interruption") }
-                    val failure = runCatching { replace(repository, context, candidate, streamed) }.exceptionOrNull()
+                    val failure = runCatching { repository.replaceRecords(candidate) }.exceptionOrNull()
                     assertEquals("Injected restore interruption", failure?.message)
                     repository.replacementCheckpoint = {}
                     assertEquals(before, repository.exportRecords().toString())
@@ -105,7 +103,7 @@ class RestoreRefundRegressionTest {
                     repository = LedgerRepository(context)
                     assertEquals(before, repository.exportRecords().toString())
                     assertEquals(journal, repository.projectDeletionJournals())
-                    replace(repository, context, candidate, streamed)
+                    repository.replaceRecords(candidate)
                     assertTrue(repository.projectDeletionJournals().isEmpty())
                     assertEquals(6789L, repository.summary("project").first().recordedPaise)
                 } finally { repository.close(); removeSandbox(context) }
@@ -169,22 +167,10 @@ class RestoreRefundRegressionTest {
         return List(count) { byExpense["bill-$it"] ?: 0L }
     }
 
-    private suspend fun replace(repository: LedgerRepository, context: Context, records: JSONObject, streamed: Boolean) {
-        if (streamed) {
-            val file = File(context.cacheDir, "candidate.json").apply { writeText(records.toString()) }
-            repository.replaceRecordsFile(file, LedgerRepository.SNAPSHOT_VERSION)
-        } else repository.replaceRecords(records)
-    }
-
     private fun sandbox(): Context {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(base.cacheDir, "restore-refund-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        return object : ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(root, "files").apply { check(mkdirs() || isDirectory) }
-            override fun getCacheDir() = File(root, "cache").apply { check(mkdirs() || isDirectory) }
-            override fun getDatabasePath(name: String) = File(root, "database/$name").apply { parentFile?.mkdirs() }
-        }
+        return Sandbox(base, root)
     }
 
     private fun removeSandbox(context: Context) {

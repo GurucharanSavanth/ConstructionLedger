@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 internal fun supportsLocalPreview(mime: String) = mime.startsWith("image/") || mime.startsWith("audio/") ||
-    mime.startsWith("video/") || mime in setOf("text/plain", "text/csv")
+    mime.startsWith("video/") || mime in setOf("text/plain", "text/csv", DocumentPolicy.OLD_CSV_TYPE)
 
 internal fun previewText(file: File): String = file.reader(Charsets.UTF_8).use { reader ->
     val text = StringBuilder()
@@ -77,7 +77,9 @@ internal fun previewImage(file: File, maxPixels: Long = 4_000_000L): Bitmap {
     BitmapFactory.decodeFile(file.path, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unsupported image." }
     var sample = 1
-    while ((bounds.outWidth.toLong() / sample) * (bounds.outHeight.toLong() / sample) > maxPixels) sample *= 2
+    // Android 8 draws nothing for a picture with a side longer than the graphics chip takes, 4096 on small ones.
+    while ((bounds.outWidth.toLong() / sample) * (bounds.outHeight.toLong() / sample) > maxPixels ||
+        maxOf(bounds.outWidth, bounds.outHeight) / sample > 4096) sample *= 2
     val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
         ?: error("Image cannot be decoded.")
     val orientation = runCatching { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }

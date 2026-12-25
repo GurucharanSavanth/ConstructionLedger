@@ -26,22 +26,19 @@
         </LinearLayout>
 
         <LinearLayout android:id="@+id/widget_money" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:visibility="gone">
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:gravity="center_vertical" android:orientation="horizontal">
-                <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                    <TextView android:id="@+id/widget_label" android:layout_width="match_parent" android:layout_height="20sp"
-                        android:autoSizeMaxTextSize="15sp" android:autoSizeMinTextSize="10sp" android:autoSizeTextType="uniform"
-                        android:maxLines="1" android:textColor="@color/widget_muted" />
-                    <TextView android:id="@+id/widget_unpaid" android:layout_width="match_parent" android:layout_height="36sp"
-                        android:autoSizeMaxTextSize="27sp" android:autoSizeMinTextSize="14sp" android:autoSizeTextType="uniform"
-                        android:maxLines="1" android:textColor="@color/widget_ink" android:textStyle="bold" />
-                </LinearLayout>
-                <TextView android:id="@+id/widget_late" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp" android:background="@drawable/widget_chip_late" android:maxLines="1"
-                    android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:textColor="@color/widget_dark"
-                    android:textSize="15sp" android:textStyle="bold" android:visibility="gone" />
+            android:gravity="center_vertical" android:orientation="horizontal" android:visibility="gone">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView android:id="@+id/widget_label" android:layout_width="match_parent" android:layout_height="20sp"
+                    android:autoSizeMaxTextSize="15sp" android:autoSizeMinTextSize="10sp" android:autoSizeTextType="uniform"
+                    android:maxLines="1" android:textColor="@color/widget_muted" />
+                <TextView android:id="@+id/widget_unpaid" android:layout_width="match_parent" android:layout_height="36sp"
+                    android:autoSizeMaxTextSize="27sp" android:autoSizeMinTextSize="14sp" android:autoSizeTextType="uniform"
+                    android:maxLines="1" android:textColor="@color/widget_ink" android:textStyle="bold" />
             </LinearLayout>
+            <TextView android:id="@+id/widget_late" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:background="@drawable/widget_chip_late" android:maxLines="1"
+                android:paddingHorizontal="12dp" android:paddingVertical="6dp" android:textColor="@color/widget_dark"
+                android:textSize="15sp" android:textStyle="bold" android:visibility="gone" />
         </LinearLayout>
 
         <TextView android:id="@+id/widget_stack" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"

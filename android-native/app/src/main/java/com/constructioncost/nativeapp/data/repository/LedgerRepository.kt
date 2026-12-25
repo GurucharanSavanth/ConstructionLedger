@@ -3,10 +3,12 @@ package com.constructioncost.nativeapp.data.repository
 import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
+import android.database.DatabaseErrorHandler
+import android.database.sqlite.SQLiteDatabase
 import android.util.JsonReader
 import android.util.JsonToken
 import android.util.JsonWriter
-import android.util.AtomicFile
+import androidx.core.util.AtomicFile
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.withTransaction
@@ -84,13 +86,14 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     private val sql get() = database.openHelper.writableDatabase
     private fun query(text: String, vararg args: Any?) = SimpleSQLiteQuery(text, args)
     private fun rows(text: String, vararg args: Any?): List<JSONObject> = sql.query(query(text, *args)).use { c ->
-        buildList { while (c.moveToNext()) add(JSONObject().also { row ->
-            c.columnNames.forEachIndexed { i, name -> row.put(name, when (c.getType(i)) {
-                android.database.Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
-                android.database.Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
-                android.database.Cursor.FIELD_TYPE_STRING -> c.getString(i)
-                else -> error("Unexpected SQLite type for $name")
-            }) }
+        buildList { while (c.moveToNext()) add(c.toJson()) }
+    }
+    private fun android.database.Cursor.toJson() = JSONObject().also { row ->
+        columnNames.forEachIndexed { i, name -> row.put(name, when (getType(i)) {
+            android.database.Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
+            android.database.Cursor.FIELD_TYPE_INTEGER -> getLong(i)
+            android.database.Cursor.FIELD_TYPE_STRING -> getString(i)
+            else -> error("Unexpected SQLite type for $name")
         }) }
     }
     private fun row(table: String, id: String): JSONObject? = rows("SELECT * FROM $table WHERE id=?", id).singleOrNull()?.also { normalize(table, it) }
@@ -401,7 +404,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     fun instalments(projectId: String): Flow<List<InstalmentRow>> = dao.instalments(query("WITH paid AS (SELECT instalmentId,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) total FROM payments WHERE projectId=? AND instalmentId IS NOT NULL GROUP BY instalmentId) SELECT i.id,i.projectId,i.title,i.amountPaise,i.dueDate,i.commitmentId,i.vendorId,COALESCE(p.total,0) paidPaise,i.amountPaise-COALESCE(p.total,0) outstandingPaise,i.cancelled,i.remind,i.revision,i.note AS note,COALESCE(r.leadDays,3) reminderDays FROM instalments i LEFT JOIN paid p ON p.instalmentId=i.id LEFT JOIN reminders r ON r.instalmentId=i.id WHERE i.projectId=? ORDER BY ${byDate("i.dueDate")},i.id", projectId, projectId))
     fun attachments(projectId: String): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,(SELECT COUNT(*) FROM attachment_links l WHERE l.attachmentId=a.id) referenceCount FROM attachments a WHERE a.projectId=? ORDER BY a.createdAt DESC", projectId))
     /** Newest image files, metadata only; reference counts are not read. */
-    fun photos(projectId: String, limit: Int = Int.MAX_VALUE): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,0 referenceCount FROM attachments a WHERE a.projectId=? AND a.mimeType LIKE 'image/%' ORDER BY a.createdAt DESC,a.id LIMIT ?", projectId, limit))
+    fun photos(projectId: String): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,0 referenceCount FROM attachments a WHERE a.projectId=? AND a.mimeType LIKE 'image/%' ORDER BY a.createdAt DESC,a.id", projectId))
     /** [entries] leaves out files and deleted bills and, unless empty, reads only the records with those ids. */
     fun activity(projectId: String, limit: Int = 75, offset: Int = 0, fromDate: String = "", toDate: String = "", includeExpenses: Boolean = true,
                  query: String = "", recordType: String? = null, sortByRecordedTime: Boolean = false, expenseFilter: ExpenseFilter? = null, settlementStatus: String = "ALL", before: ActivityCursor? = null, entries: List<String>? = null): Flow<List<ActivityRow>> {
@@ -540,7 +543,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         rows("SELECT classificationId FROM planned_classifications WHERE $target=? ORDER BY classificationId", id).map { it.getString("classificationId") }
     }
     fun monthly(projectId: String): Flow<List<MonthlyRow>> = dao.monthly(query("SELECT month,SUM(recordedPaise) recordedPaise,SUM(paidPaise) paidPaise FROM (SELECT substr(date,1,length(date)-3) month,amountPaise recordedPaise,0 paidPaise FROM expenses WHERE projectId=? AND NOT voided UNION ALL SELECT substr(date,1,length(date)-3),0,CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END FROM payments WHERE projectId=?) GROUP BY month ORDER BY month", projectId, projectId))
-    fun monthlyCash(projectId: String): Flow<List<MonthlyRow>> = dao.monthly(query("SELECT * FROM (SELECT substr(date,1,7) AS month,0 AS recordedPaise,SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END) AS paidPaise FROM payments WHERE projectId=? GROUP BY month ORDER BY month DESC LIMIT 12) ORDER BY month", projectId))
     fun audits(recordId: String, recordType: String, projectId: String): Flow<List<AuditInfo>> {
         require(recordType in setOf("expenses", "payments", "instalments", "commitments", "activity_entries", "attachments", "vendors", "classifications")) { "Unsupported audit owner" }
         val extras = when (recordType) {
@@ -682,7 +684,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         require(sourceId != targetId)
         val source = row("classifications", sourceId) ?: error("Source missing")
         val target = related("classifications", targetId, source.getString("projectId"))!!
-        require(dimension(source.getString("kind")) == dimension(target.getString("kind"))) { "Cannot move between dimensions" }
+        require(kindDimension(source.getString("kind")) == kindDimension(target.getString("kind"))) { "Cannot move between dimensions" }
         require(!target.getBoolean("archived")) { "Target classification is archived" }
         if (archive) require(scalar("SELECT COUNT(*) value FROM classifications WHERE parentId=?", sourceId) == 0L) { "Reparent source children before merging this classification" }
         val expenses = mutableSetOf<String>()
@@ -804,7 +806,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         }
         require(input.classifications.map { it.dimension to it.classificationId }.distinct().size == input.classifications.size)
         val stored = rows("SELECT classificationId FROM classification_allocations WHERE expenseId=?", input.id).map { it.getString("classificationId") }
-        input.classifications.forEach { part -> positive(part.amountPaise); val c = category(part.classificationId, input.projectId, stored); require(part.dimension == dimension(c.getString("kind"))) }
+        input.classifications.forEach { part -> positive(part.amountPaise); val c = category(part.classificationId, input.projectId, stored); require(part.dimension == kindDimension(c.getString("kind"))) }
         input.classifications.groupBy { it.dimension }.forEach { (_, parts) -> require(Money.sum(parts.map { it.amountPaise }) == input.amountPaise) { "Classification dimension must reconcile" } }
         val next = json("id" to input.id, "projectId" to input.projectId, "description" to input.description, "amountPaise" to input.amountPaise, "date" to input.date, "vendorId" to input.vendorId, "note" to input.note, "mode" to input.mode, "calculationJson" to (input.calculation?.let { calculationJson(it).toString() } ?: ""), "revision" to nextRevision, "voided" to false, "commitmentId" to input.commitmentId, "instalmentId" to input.instalmentId, "idempotencyKey" to (before?.getString("idempotencyKey") ?: input.idempotencyKey), "requestJson" to (before?.getString("requestJson") ?: request), "invoiceNumber" to input.invoiceNumber)
         save("expenses", next)
@@ -828,10 +830,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             json("parentColumn" to parent, "targetType" to targetType, "rows" to JSONArray(next)))
     }
     private fun settled(expenseId: String): Long = scalar("SELECT ${EXPENSE_SETTLED.replace("a.expenseId=e.id", "a.expenseId=?")} value", expenseId)
-    suspend fun voidExpense(id: String, revision: Long) = write {
-        val before = row("expenses", id) ?: error("Expense missing"); require(!before.getBoolean("voided")); require(settled(id) == 0L) { "Reverse or refund settled payments before voiding" }
-        val nextRevision = revision(before, revision); save("expenses", before.put("voided", true).put("revision", nextRevision), "VOID")
-    }
     suspend fun deleteExpense(id: String, expectedRevision: Long) = write {
         val before = row("expenses",id) ?: error("Expense missing")
         require(!before.getBoolean("voided")) { "This bill was already deleted" }
@@ -1164,7 +1162,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         save("reminders", json("id" to reminderId(input.id), "instalmentId" to input.id, "enabled" to input.remind, "leadDays" to input.reminderDays))
         val classes = if (input.classificationIds == null || input.classificationDimensions == null) input.classificationIds else
             rows("SELECT p.classificationId,c.kind FROM planned_classifications p JOIN classifications c ON c.id=p.classificationId WHERE p.instalmentId=? ORDER BY p.id", input.id)
-                .filter { dimension(it.getString("kind")) !in input.classificationDimensions }.map { it.getString("classificationId") } + input.classificationIds
+                .filter { kindDimension(it.getString("kind")) !in input.classificationDimensions }.map { it.getString("classificationId") } + input.classificationIds
         savePlannedClassifications("INSTALMENT", input.id, input.projectId, classes, before == null)
         checkPlannedReferences(instalmentId = input.id)
         contract?.let { checkContractPlanned(it.getString("id"), it.getLong("amountPaise"), planned) }
@@ -1506,6 +1504,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         val candidateContext = object : ContextWrapper(context) {
             override fun getApplicationContext(): Context = this
             override fun getDatabasePath(name: String): File = File(context.cacheDir, name)
+            // Before Android 9 the database is opened through this, which ignores the path above and leaves the copy among the app's databases.
+            override fun openOrCreateDatabase(name: String, mode: Int, factory: SQLiteDatabase.CursorFactory?, errorHandler: DatabaseErrorHandler?): SQLiteDatabase =
+                context.openOrCreateDatabase(getDatabasePath(name).path, mode, factory, errorHandler)
         }
         val candidate = Room.databaseBuilder(candidateContext, LedgerDatabase::class.java, name).build()
         try {
@@ -1538,14 +1539,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                 FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE NOT e.voided GROUP BY e.projectId""")
         )
     }
-    suspend fun replaceRecordsFile(file: File, schemaVersion: Int, storageNames: Map<String, String> = emptyMap()) = withContext(Dispatchers.IO) {
-        val staged = File.createTempFile("ledger-restore-", ".json", context.cacheDir)
-        try {
-            file.inputStream().use { input -> staged.outputStream().use { output -> input.copyTo(output) } }
-            inspectRecordsFile(staged, schemaVersion)
-            replaceInspectedRecordsFile(staged, schemaVersion, storageNames)
-        } finally { staged.delete() }
-    }
     // BackupService calls this for its private staged file after isolated cross-row validation.
     /** [beforeCommit] runs inside the replacement, after every row is in: a failure there leaves the ledger as it was. */
     internal suspend fun replaceInspectedRecordsFile(file: File, schemaVersion: Int, storageNames: Map<String, String> = emptyMap(),
@@ -1568,13 +1561,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             fun emit(table: String, statement: String, vararg args: Any?, include: (JSONObject) -> Boolean = { true }) {
                 sql.query(query(statement, *args)).use { cursor ->
                     while (cursor.moveToNext()) {
-                        val item = JSONObject()
-                        cursor.columnNames.forEachIndexed { index, name -> item.put(name, when (cursor.getType(index)) {
-                            android.database.Cursor.FIELD_TYPE_NULL -> JSONObject.NULL
-                            android.database.Cursor.FIELD_TYPE_INTEGER -> cursor.getLong(index)
-                            android.database.Cursor.FIELD_TYPE_STRING -> cursor.getString(index)
-                            else -> error("Unexpected export field type")
-                        }) }
+                        val item = cursor.toJson()
                         normalize(table, item)
                         if (item.has("_hasLines")) item.put("_hasLines", item.getLong("_hasLines") != 0L)
                         if (item.has("_voided")) item.put("_voided", item.getLong("_voided") != 0L)
@@ -1604,12 +1591,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                     item.getString("beforeJson"), item.getString("afterJson")) == projectId
             }) }
             if (projectId == "legacy-project") emit("import_records", "SELECT * FROM import_records")
-        }
-    }
-    private fun validateState(records: JSONObject) {
-        require(records.keys().asSequence().toSet() == TABLES.toSet()) { "Backup tables do not match this database version" }
-        TABLES.forEach { table ->
-            records.getJSONArray(table).objects().forEach { validateRecord(table, it) }
         }
     }
     private fun validateRecord(table: String, item: JSONObject) {
@@ -1642,26 +1623,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             val calculation = item.getString("calculationJson")
             if (calculation.isNotEmpty()) require(Money.calculate(parseCalculation(JSONObject(calculation))).totalPaise == item.getLong("amountPaise")) { "Calculated expense does not reconcile" }
             else require(item.getString("mode") == "DIRECT_AMOUNT") { "Calculated expense has no input evidence" }
-        }
-    }
-    suspend fun validateRecords(records: JSONObject) = withContext(Dispatchers.IO) {
-        validateState(records)
-        val candidate = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
-        try { candidate.withTransaction { val repository = LedgerRepository(candidate, context); repository.insertRecords(records); repository.checkStoredState() } } finally { candidate.close() }
-    }
-    suspend fun replaceRecords(records: JSONObject) {
-        // Freeze caller-owned JSON before validation so a concurrent mutation cannot bypass it.
-        val frozen = JSONObject(records.toString()); validateRecords(frozen)
-        write {
-            val revisions = restoreRevisionFloors()
-            sql.execSQL("PRAGMA defer_foreign_keys=ON")
-            sql.execSQL("DELETE FROM project_deletions")
-            TABLES.reversed().forEach { sql.execSQL("DELETE FROM $it") }
-            replacementCheckpoint("rows-cleared")
-            insertRecords(frozen)
-            replacementCheckpoint("rows-imported")
-            advanceRestoredRevisions(revisions)
-            checkStoredState()
         }
     }
     internal fun requireRevisionsFrom(value: Long) { restoreRevisionWatermark = maxOf(restoreRevisionWatermark, value) }
@@ -1699,16 +1660,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             sql.execSQL("UPDATE $table SET revision=?", arrayOf(floor))
         }
         persistRestoreRevision(floors.values.first())
-    }
-    private fun insertRecords(records: JSONObject) {
-        TABLES.forEach { table ->
-            val pending = records.getJSONArray(table).objects().toMutableList()
-            val parentColumn = when (table) { "classifications", "attachments" -> "parentId"; "payments" -> "originalPaymentId"; else -> null }
-            while (pending.isNotEmpty()) {
-                val ready = pending.filter { parentColumn == null || it.isNull(parentColumn) || row(table, it.getString(parentColumn)) != null }
-                require(ready.isNotEmpty()) { "Cyclic parent references in $table" }; ready.forEach { insert(table, it) }; pending.removeAll(ready.toSet())
-            }
-        }
     }
     private fun checkStoredState() {
         sql.query("PRAGMA foreign_key_check").use { require(!it.moveToFirst()) { "Foreign key validation failed" } }
@@ -1811,7 +1762,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         private val KINDS = setOf("STAGE", "SUBSTAGE", "MATERIAL", "COST_HEAD", "COST_SUBHEAD", "COST_DETAIL", "PLACE")
         private val MODES = setOf("DIRECT_AMOUNT", "CALCULATED")
         private val COST_NATURES = setOf("", "Material", "Labour", "Professional Service", "Equipment Purchase", "Equipment Hire", "Utility / Connection", "Transport", "Fee / Approval", "Other")
-        private fun dimension(kind: String) = when (kind) { "STAGE", "SUBSTAGE", "MATERIAL" -> "WORK"; "PLACE" -> "PLACE"; else -> "COST" }
         private fun checkParent(kind: String, parent: String?) {
             require(when (kind) { "STAGE", "COST_HEAD" -> parent == null; "SUBSTAGE" -> parent == "STAGE"; "MATERIAL" -> parent == "SUBSTAGE"; "COST_SUBHEAD" -> parent == "COST_HEAD"; "COST_DETAIL" -> parent == "COST_SUBHEAD"; "PLACE" -> parent == null || parent == "PLACE"; else -> false }) { "Invalid classification parent type" }
         }
@@ -1827,7 +1777,6 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             put("quantityUnit", value.quantityUnit); put("rateUnit", value.rateUnit)
         }
         private fun parseCalculation(value: JSONObject) = DetailedAmount(value.getString("quantity"), value.getString("rate"), value.getString("multiplier"), value.getString("discountAmount"), value.getString("discountPercent"), value.getString("taxAmount"), value.getString("taxPercent"), value.getString("transport"), value.getString("adjustment"), value.getString("quantityUnit"), value.getString("rateUnit"))
-        private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
         private fun normalize(table: String, row: JSONObject) { BOOLEAN_COLUMNS.getValue(table).forEach { if (row.get(it) !is Boolean) row.put(it, row.getLong(it) == 1L) } }
         private val BOOLEAN_COLUMNS by lazy { SCHEMA.mapValues { (_, fields) -> fields.filterValues { it == "B" }.keys } }
         private val SCHEMA = mapOf(

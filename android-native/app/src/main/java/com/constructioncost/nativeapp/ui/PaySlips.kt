@@ -4,6 +4,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import com.constructioncost.nativeapp.domain.ExpenseRow
+import com.constructioncost.nativeapp.domain.InstalmentRow
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.epochDay
 import java.time.LocalDate
@@ -24,9 +26,6 @@ internal fun payTabFor(expense: String, instalment: String): PayTab = when {
     instalment.isNotBlank() -> PayTab.PLAN
     else -> PayTab.ADVANCE
 }
-
-internal data class LinkedBill(val description: String, val outstandingPaise: Long)
-internal data class LinkedPlan(val title: String, val outstandingPaise: Long)
 
 internal fun longDateWords(iso: String, locale: Locale = Locale.getDefault()): String =
     runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern("d MMMM yyyy", locale)) }.getOrDefault(iso)
@@ -119,15 +118,15 @@ private fun methodWords(method: String) = if (method.equals("UPI", true)) "UPI" 
 // ---- limits -------------------------------------------------------------------------------------------------
 
 /** The most one payment can be: a bill's unpaid part and a plan's due part both cap it. */
-internal fun paymentLimit(bill: LinkedBill?, plan: LinkedPlan?): Long? =
+internal fun paymentLimit(bill: ExpenseRow?, plan: InstalmentRow?): Long? =
     listOfNotNull(bill?.outstandingPaise, plan?.outstandingPaise).minOrNull()
 
 /** The line under the amount. "All that is due" is said only when the amount really is the plan's whole due part. */
-internal fun paymentLimitWords(amount: Long?, bill: LinkedBill?, plan: LinkedPlan?): String? {
+internal fun paymentLimitWords(amount: Long?, bill: ExpenseRow?, plan: InstalmentRow?): String? {
     val limit = paymentLimit(bill, plan) ?: return null
     val planIsLimit = plan != null && plan.outstandingPaise == limit
     return when {
-        planIsLimit && amount == limit -> "All that is due on ${plan!!.title}"
+        planIsLimit && amount == limit -> "All that is due on ${plan.title}"
         planIsLimit -> "Up to ${Money.format(limit)} for this plan"
         else -> "Up to ${Money.format(limit)} for this bill"
     }
@@ -182,7 +181,7 @@ private fun howFact(tab: PayTab, method: String, reference: String): List<Pair<S
         ?.let { listOf("How" to it.joinToString(", ")) }.orEmpty()
 
 internal fun paymentSlip(tab: PayTab, amount: Long, supplier: String, method: String, reference: String, what: String, dateText: String,
-    bill: LinkedBill?, plan: LinkedPlan?): PaySlip {
+    bill: ExpenseRow?, plan: InstalmentRow?): PaySlip {
     val billLeft = bill?.let { Math.subtractExact(it.outstandingPaise, amount) }
     val cash = PaySlipRow(MoneyKind.CASH, "Cash out", if (tab == PayTab.BILL && bill != null) "For ${bill.description}"
         else if (method.isBlank()) "Paid" else (if (tab == PayTab.ADVANCE) "By " else "Paid by ") + methodWords(method), amount)
@@ -213,14 +212,12 @@ internal fun planSlip(amount: Long, title: String, supplier: String, dueText: St
 internal fun noteFacts(note: String, files: Int = 0): List<Pair<String, String>> = listOfNotNull(
     note.trim().takeIf { it.isNotEmpty() }?.let { "Note" to it }, files.takeIf { it > 0 }?.let { "Receipt" to "$it attached" })
 
-internal data class ContractLine(val title: String, val dateText: String, val paise: Long)
-
-internal fun contractSlip(total: Long, title: String, supplier: String, lines: List<ContractLine>, reminder: String?, ownRows: Boolean = false): PaySlip {
+internal fun contractSlip(total: Long, title: String, supplier: String, lines: List<PaySlipRow>, reminder: String?, ownRows: Boolean = false): PaySlip {
     // Only an untouched equal split is folded: rows the person changed are all shown before saving.
     val shown = if (ownRows) lines.size else 8
-    val rows = lines.take(shown).map { PaySlipRow(MoneyKind.PLAN, it.title, it.dateText, it.paise) } +
+    val rows = lines.take(shown) +
         lines.drop(shown).takeIf { it.isNotEmpty() }?.let { rest ->
-            listOf(PaySlipRow(MoneyKind.PLAN, "${rest.size} more instalments", "${rest.first().dateText} to ${rest.last().dateText}", Money.sum(rest.map { it.paise })))
+            listOf(PaySlipRow(MoneyKind.PLAN, "${rest.size} more instalments", "${rest.first().note} to ${rest.last().note}", Money.sum(rest.map { it.paise })))
         }.orEmpty()
     return PaySlip("Review entry", RecordKind.PLAN, Money.format(total), if (supplier.isBlank()) title else "$title, with $supplier", rows,
         "A plan only. Cost and cash do not change.", listOfNotNull(reminder?.let { "Reminders" to it }))

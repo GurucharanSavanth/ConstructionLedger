@@ -1,13 +1,13 @@
 package com.constructioncost.nativeapp
 
 import android.net.Uri
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.Sandbox
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.ui.ledgerPreferences
@@ -56,12 +56,7 @@ class EmptyLedgerBackupTest {
             assertEquals(BigInteger.ZERO, report.financials.paidPaise)
             assertEquals(BigInteger.ZERO, report.financials.outstandingPaise)
             val sandbox = File(app.cacheDir, "empty-restore-${UUID.randomUUID()}").apply { check(mkdirs()) }
-            val isolated = object : ContextWrapper(app) {
-                override fun getApplicationContext(): Context = this
-                override fun getFilesDir() = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
-                override fun getCacheDir() = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
-                override fun getDatabasePath(name: String) = File(sandbox, "databases/$name").apply { parentFile!!.mkdirs() }
-            }
+            val isolated = Sandbox(app, sandbox)
             val restored = LedgerRepository(isolated)
             try {
                 BackupService(isolated, restored, AttachmentStore(isolated, restored))

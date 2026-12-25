@@ -15,6 +15,11 @@ internal fun epochDay(date: String): Long = LocalDate.parse(date).toEpochDay()
 data class ProjectInfo(val id: String, val name: String, val budgetPaise: Long? = null, val revision: Long = 0, val archived: Boolean = false)
 data class ProjectDeletionSummary(val projectId: String, val projectName: String, val recordCount: Long, val attachmentCount: Long, val attachmentBytes: Long)
 data class ClassificationInfo(val id: String, val projectId: String, val name: String, val kind: String, val parentId: String? = null, val sortOrder: Int = 0, val archived: Boolean = false, val nature: String = "")
+internal fun kindDimension(kind: String): String = when (kind) {
+    "STAGE", "SUBSTAGE", "MATERIAL" -> "WORK"
+    "PLACE" -> "PLACE"
+    else -> "COST"
+}
 data class VendorInfo(val id: String, val projectId: String, val name: String, val note: String = "", val outstandingPaise: Long = 0)
 data class CommitmentInfo(val id: String, val projectId: String, val title: String, val amountPaise: Long, val vendorId: String? = null, val date: String = LocalDate.now().toString(), val revision: Long = 0, val archived: Boolean = false, val note: String = "", val calculationJson: String = "")
 data class AttachmentInfo(val id: String, val projectId: String, val name: String, val mimeType: String, val size: Long, val sha256: String, val storageName: String, val createdAt: Long, val revision: Long = 0, val parentId: String? = null, val referenceCount: Int = 0, val category: String = "", val status: String = "", val revisionLabel: String = "", val work: String = "", val place: String = "", val notes: String = "")

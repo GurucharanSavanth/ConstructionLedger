@@ -17,48 +17,37 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.time.LocalDate
 
 @RunWith(AndroidJUnit4::class)
 class LedgerScreenUiTest {
     private val project = "default-project"
-    private lateinit var repository: LedgerRepository
+    private val repository get() = ledger.repository
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createAndroidComposeRule<ComponentActivity>()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     private fun seed(records: suspend LedgerRepository.() -> Unit) {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking { repository.ensureDefaultProject(); repository.records() }
     }
 
-    private fun await(text: String) = compose.waitUntil(15_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
-    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
-    private fun view(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).performClick()
     private fun list() = compose.onNode(hasScrollToNodeAction())
     private fun start(content: () -> Unit) {
         content()
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
     }
     private fun openLedger() {
-        tab("Ledger")
-        await("Group by")
+        compose.tab("Ledger")
+        compose.await("Group by")
     }
 
     @Test fun theBillFilterSurvivesARestoreThatStartsBeforeTheProjectIsKnown() {
@@ -67,18 +56,18 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "owed", projectId = project, description = "Owed steel", amountPaise = 20_000, date = "2026-01-03"))
         }
         val restoration = StateRestorationTester(compose)
-        start { restoration.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { restoration.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNode(hasText("Unpaid") and isSelectable()).performClick()
-        await("still to pay")
+        compose.await("still to pay")
         compose.onNodeWithText("Paid cement").assertDoesNotExist()
 
         // A kept ViewModel already knows the project, which hides the fault; process death starts a new one.
         compose.runOnIdle { compose.activity.viewModelStore.clear() }
         restoration.emulateSavedInstanceStateRestore()
 
-        await("Owed steel")
-        await("still to pay")
+        compose.await("Owed steel")
+        compose.await("still to pay")
         compose.onNode(hasText("Unpaid") and isSelectable()).assertIsSelected()
         compose.onNodeWithText("Paid cement").assertDoesNotExist()
     }
@@ -94,11 +83,11 @@ class LedgerScreenUiTest {
         start {
             compose.setContent {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
             }
         }
-        tab("Ledger")
-        await("Bills")
+        compose.tab("Ledger")
+        compose.await("Bills")
         fun segment(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("books"))).getUnclippedBoundsInRoot()
         assertTrue("The switch did not stack", segment("Cash").top >= segment("Bills").bottom)
         assertTrue("The switch did not stack", segment("All").top >= segment("Plans").bottom)
@@ -108,9 +97,9 @@ class LedgerScreenUiTest {
             list().performScrollToIndex(0)
         }
         whole("TMT steel, 6.2 tonnes", 42_780_050)
-        view("Cash")
+        compose.view("Cash")
         whole("Sri Balaji Steel", 30_000_000)
-        view("Plans")
+        compose.view("Plans")
         whole("Electrician first instalment", 7_500_000)
     }
 
@@ -122,11 +111,11 @@ class LedgerScreenUiTest {
         start {
             compose.setContent {
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
             }
         }
-        tab("Ledger")
-        await("Bills")
+        compose.tab("Ledger")
+        compose.await("Bills")
         fun labelSize(name: String): TextUnit {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav")), useUnmergedTree = true)
@@ -154,11 +143,11 @@ class LedgerScreenUiTest {
             // Dated before all of them but entered last, so it heads the list of everything.
             saveExpense(ExpenseInput(id = "old", projectId = project, description = "Old part paid bill", amountPaise = 10_000, paidPaise = 2_500, date = "2020-01-01"))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("All")
-        await("Old part paid bill")
-        await("${Money.format(7_500)} due")
+        compose.view("All")
+        compose.await("Old part paid bill")
+        compose.await("${Money.format(7_500)} due")
         compose.onNode(hasText("Old part paid bill") and hasText("${Money.format(7_500)} due")).assertExists()
     }
 
@@ -170,9 +159,9 @@ class LedgerScreenUiTest {
                 allocations = listOf(PaymentAllocationInput("bricks", 8_250_000))))
             savePayment(PaymentInput(id = "ahead", projectId = project, amountPaise = 5_000, date = "2026-01-04", vendorId = "cement", reference = "Method: UPI · Reference: 77"))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("All")
+        compose.view("All")
         val paid = hasText("Payment, Ramesh Cement Traders")
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("On Bricks and river sand") and paid).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText("Payment, UPI, 77") and paid).assertExists()
@@ -180,19 +169,19 @@ class LedgerScreenUiTest {
 
     @Test fun aTabTapAfterManageSuppliersDoesNotBringSettingsBack() {
         seed {}
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
-        tab("Ledger")
-        view("All")
-        await("Nothing recorded yet")
-        tab("Files")
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
+        compose.tab("Ledger")
+        compose.view("All")
+        compose.await("Nothing recorded yet")
+        compose.tab("Files")
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Project settings").performClick()
         val settings = hasScrollToNodeAction() and hasAnyAncestor(isDialog())
         compose.waitUntil(15_000) { compose.onAllNodes(settings).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(settings).performScrollToNode(hasText("Manage suppliers"))
         compose.onNodeWithText("Manage suppliers").performClick()
-        await("Add a supplier")
-        tab("Files")
+        compose.await("Add a supplier")
+        compose.tab("Files")
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("files").fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodes(isDialog()).assertCountEquals(0)
     }
@@ -202,12 +191,12 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "gone", projectId = project, description = "Returned tiles", amountPaise = 10_000, date = LocalDate.now().toString()))
             deleteExpense("gone", expenseRow("gone")!!.revision)
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("Plans")
-        await("Month")
+        compose.view("Plans")
+        compose.await("Month")
         compose.onNode(hasText("Month") and hasAnyAncestor(hasTestTag("plans"))).performClick()
-        await("Plan on this day")
+        compose.await("Plan on this day")
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("Returned tiles")) }.isSuccess }
         compose.waitUntil(15_000) { runCatching { compose.onNode(hasText("Returned tiles") and hasText("Deleted")).assertExists() }.isSuccess }
         compose.onAllNodesWithText("Unpaid").assertCountEquals(0)
@@ -220,17 +209,17 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "wire", projectId = project, description = "Binding wire", amountPaise = 10_000, date = "2026-01-03", vendorId = "steel"))
             saveExpense(ExpenseInput(id = "shed", projectId = project, description = "Shed rods", amountPaise = 5_000, date = "2026-01-04"))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         val owed = hasText("Sri Balaji Steel") and hasText("2 unpaid bills")
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(owed) }.isSuccess }
         compose.onNode(owed).performClick()
-        await("Binding wire")
+        compose.await("Binding wire")
         compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick()
-        await("Filter bills")
+        compose.await("Filter bills")
         compose.onNodeWithContentDescription("Search supplier, item, category, invoice or room...").performTextInput("rods")
         compose.onNodeWithText("Show results").performScrollTo().performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Binding wire").fetchSemanticsNodes().isEmpty() }
-        await("Steel rods")
+        compose.await("Steel rods")
         compose.onNodeWithContentDescription("Remove filter: Search: rods").assertExists()
         compose.onNodeWithContentDescription("Remove filter: Sri Balaji Steel").assertExists()
         compose.onNodeWithText("Shed rods").assertDoesNotExist()
@@ -242,7 +231,7 @@ class LedgerScreenUiTest {
             saveInstalment(InstalmentInput(id = "first", projectId = project, title = "Mason first stage", amountPaise = 10_000, dueDate = today.minusDays(3).toString()))
             saveInstalment(InstalmentInput(id = "second", projectId = project, title = "Mason second stage", amountPaise = 25_000, dueDate = today.minusDays(2).toString()))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         compose.onNodeWithText("Also: 2 payments overdue, ${Money.format(35_000)} in all").performClick()
         val sheet = hasAnyAncestor(hasTestTag("figures"))
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Overdue") and hasText(Money.format(35_000)) and sheet).fetchSemanticsNodes().isNotEmpty() }
@@ -260,7 +249,7 @@ class LedgerScreenUiTest {
             }
             saveClassification(ClassificationInfo("empty", project, "Head without bills", "COST_HEAD"))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("7 groups")) }.isSuccess }
@@ -273,14 +262,14 @@ class LedgerScreenUiTest {
         list().performScrollToNode(hasText("Head without bills"))
         list().performScrollToNode(hasText("Head 7"))
         compose.onNodeWithText("Head 7").performClick()
-        await("Bill for head 7")
+        compose.await("Bill for head 7")
         compose.onNodeWithContentDescription("Remove filter: Head 7").assertExists()
         compose.onNodeWithText("Bill for head 6").assertDoesNotExist()
     }
 
     @Test fun aLongListOfMaterialsBuildsOnlyTheBarsOnScreen() {
         seed { repeat(60) { saveExpense(ExpenseInput(id = "m$it", projectId = project, description = "Item $it", amountPaise = 100_000L - it, date = "2026-01-01")) } }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNodeWithText("Group by").performClick()
         val material = hasText("Material") and isSelectable()
@@ -300,7 +289,7 @@ class LedgerScreenUiTest {
         start { compose.setContent {
             val pixels = with(LocalDensity.current) { side.roundToPx() }
             val buttons = remember(pixels) { WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, pixels, 0)).build() }
-            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(buttons)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(buttons)) { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         } }
         fun right(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot().right
         // The tab bar itself runs to the edge; only its buttons keep clear.
@@ -310,10 +299,10 @@ class LedgerScreenUiTest {
     @Test fun atDoubleTextASearchResultPutsItsAmountUnderTheName() {
         seed { saveExpense(ExpenseInput(id = "cement", projectId = project, description = "Foundation cement", amountPaise = 123_456_750, date = "2026-01-02")) }
         start { compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         } }
         search("cement")
-        await("1 match for “cement”")
+        compose.await("1 match for “cement”")
         val name = compose.onNodeWithText("Foundation cement", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val amount = compose.onNodeWithText(Money.format(123_456_750), useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("$amount is not under $name", amount.top >= name.bottom)
@@ -325,7 +314,7 @@ class LedgerScreenUiTest {
         date = "2026-01-02", classifications = listOf(ClassificationPart(head, "COST", paise)))
     private fun openBillFilters() {
         compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick()
-        await("Filter bills")
+        compose.await("Filter bills")
     }
     private fun openCostHeads() = compose.onNode(hasContentDescription("Cost head: ", substring = true)).performScrollTo().performClick()
     private fun offered(head: String) = hasText(head) and hasAnyAncestor(isDialog()) and hasClickAction()
@@ -337,12 +326,12 @@ class LedgerScreenUiTest {
             saveExpense(billOn("electrical", "a", "Meter board", 100_000))
             saveExpense(billOn("granite", "b", "Kitchen slab", 200_000))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("Electrical")) }.isSuccess }
         compose.onNodeWithText("Electrical").performClick()
-        await("Direct: Electrical")
+        compose.await("Direct: Electrical")
         compose.onNodeWithText("Direct: Electrical").performScrollTo().performClick()
         compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Remove filter: Electrical (direct only)").fetchSemanticsNodes().isNotEmpty() }
         openBillFilters()
@@ -350,7 +339,7 @@ class LedgerScreenUiTest {
         compose.onNode(offered("Flooring")).performClick()
         compose.onNodeWithText("Show results").performScrollTo().performClick()
         // The bill is on Granite, inside Flooring.
-        await("Kitchen slab")
+        compose.await("Kitchen slab")
         compose.onNodeWithContentDescription("Remove filter: Flooring").assertExists()
         compose.onNodeWithText("Meter board").assertDoesNotExist()
     }
@@ -361,20 +350,20 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "old", projectId = project, description = "Old sand", amountPaise = 500_000, date = "2020-01-10"))
             saveExpense(ExpenseInput(id = "new", projectId = project, description = "New sand", amountPaise = 200_000, date = LocalDate.now().toString()))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNodeWithText("Group by").performClick()
-        await(Money.format(700_000))
+        compose.await(Money.format(700_000))
         compose.onNodeWithText(note).assertDoesNotExist()
-        view("Bills")
-        await("2 bills")
+        compose.view("Bills")
+        compose.await("2 bills")
         openBillFilters()
         compose.onNodeWithText("This year").performScrollTo().performClick()
         compose.onNodeWithText("Show results").performScrollTo().performClick()
-        await("1 bill")
+        compose.await("1 bill")
         compose.onNodeWithText("Group by").performClick()
-        await(note)
-        await(Money.format(700_000))
+        compose.await(note)
+        compose.await(Money.format(700_000))
     }
 
     @Test fun aMergedCostHeadIsNoLongerOfferedButAnArchivedOneWithBillsIs() {
@@ -386,14 +375,14 @@ class LedgerScreenUiTest {
             val old = classifications(project).first().single { it.id == "old" }
             saveClassification(old.copy(archived = true), old)
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("2 groups")) }.isSuccess }
         compose.onNodeWithText("Old roofing").assertExists()
         compose.onNodeWithText("with no bills", substring = true).assertDoesNotExist()
-        view("Bills")
-        await("2 bills")
+        compose.view("Bills")
+        compose.await("2 bills")
         openBillFilters()
         openCostHeads()
         compose.waitUntil(15_000) { compose.onAllNodes(offered("Old roofing")).fetchSemanticsNodes().isNotEmpty() }
@@ -413,21 +402,21 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "kept", projectId = project, description = "Granite slab", amountPaise = 900_000, date = "2026-01-03"))
             deleteExpense("gone", 0)
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         search("Granite slab")
-        await("Bills · 1")
+        compose.await("Bills · 1")
         compose.onNode(hasText("Granite slab") and hasText(Money.format(900_000))).assertExists()
         compose.onNodeWithText(Money.format(1_000_000)).assertDoesNotExist()
     }
 
     @Test fun searchCountsCategoriesUnderAllAndSaysOneMatch() {
         seed { saveClassification(head("granite", "Granite")); saveExpense(billOn("granite", "slab", "Granite slab", 1_000_000)) }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         search("Granite")
-        await("2 matches for “Granite”")
+        compose.await("2 matches for “Granite”")
         compose.onNodeWithText("All · 2").assertExists()
         compose.onNodeWithContentDescription("Search this project").performTextInput(" slab")
-        await("1 match for “Granite slab”")
+        compose.await("1 match for “Granite slab”")
         compose.onNodeWithText("All · 1").assertExists()
     }
 
@@ -437,13 +426,13 @@ class LedgerScreenUiTest {
             saveExpense(ExpenseInput(id = "labour", projectId = project, description = "Site labour", amountPaise = 5_000_000, date = "2026-01-02"))
             saveExpense(ExpenseInput(id = "nails", projectId = project, description = "Nails", amountPaise = 100_000, date = "2026-01-03", vendorId = "ravi"))
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         val unnamed = hasText("No supplier named") and hasText("1 unpaid bill") and hasText(Money.format(5_000_000))
         val ravi = hasText("Ravi") and hasText("1 unpaid bill") and hasText(Money.format(100_000))
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(unnamed) }.isSuccess }
         assertTrue(compose.onNode(unnamed).getUnclippedBoundsInRoot().top < compose.onNode(ravi).getUnclippedBoundsInRoot().top)
         compose.onNode(unnamed).performClick()
-        await("Site labour")
+        compose.await("Site labour")
         compose.onNodeWithContentDescription("Remove filter: No supplier").assertExists()
         compose.onNodeWithText("Nails").assertDoesNotExist()
     }
@@ -457,20 +446,22 @@ class LedgerScreenUiTest {
             saveInstalment(InstalmentInput(id = "late", projectId = project, title = "Unrelated late plan", amountPaise = 5_000, dueDate = today.minusDays(2).toString()))
         }
         val restoration = StateRestorationTester(compose)
-        start { restoration.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { restoration.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("All")
-        await("Head bill")
+        compose.view("All")
+        compose.await("Head bill")
         val costHead = hasContentDescription("Cost head: ", substring = true)
-        fun openFilters() { compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick(); await("Filter activity") }
+        fun openFilters() { compose.onNode(hasContentDescription("Filters", substring = true) and hasClickAction()).performClick(); compose.await("Filter activity") }
         fun showResults() = compose.onNodeWithText("Show results").performScrollTo().performClick()
         fun chooseHead() {
+            val head = hasText("Masonry head") and hasAnyAncestor(isDialog()) and hasClickAction()
             compose.onNode(costHead).performScrollTo().performClick()
-            compose.onNode(hasText("Masonry head") and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+            compose.await(head)
+            compose.onNode(head).performClick()
         }
         fun overdue() = compose.onNode(hasText("Overdue planned payments") and isSelectable()).performScrollTo().performClick()
         fun onlyTheLatePlan() {
-            await("Unrelated late plan")
+            compose.await("Unrelated late plan")
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Head bill").fetchSemanticsNodes().isEmpty() }
             compose.onNodeWithContentDescription("Remove filter: Overdue planned payments").assertExists()
             compose.onNodeWithContentDescription("Remove filter: Masonry head").assertDoesNotExist()
@@ -488,7 +479,7 @@ class LedgerScreenUiTest {
 
         // Overdue first: there is no cost head to pick until another status is chosen.
         compose.onNodeWithText("Clear filters").performClick()
-        await("Head bill")
+        compose.await("Head bill")
         openFilters()
         overdue()
         compose.onNode(costHead).assertDoesNotExist()
@@ -508,13 +499,13 @@ class LedgerScreenUiTest {
             }
         }
         val total = Money.format(100L * plans * (plans + 1) / 2)
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("All")
+        compose.view("All")
         val filters = hasContentDescription("Filters", substring = true) and hasClickAction()
         compose.waitUntil(15_000) { compose.onAllNodes(filters).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(filters).performClick()
-        await("Filter activity")
+        compose.await("Filter activity")
         compose.onNode(hasText("Overdue planned payments") and isSelectable()).performScrollTo().performClick()
         compose.onNodeWithText("Show results").performScrollTo().performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("Late plan", substring = true)).fetchSemanticsNodes().isNotEmpty() }
@@ -550,10 +541,10 @@ class LedgerScreenUiTest {
                 allocations = listOf(PaymentAllocationInput("rods", 2_000_000))))
             refundPayment("advance", 1_000_000, "Returned by Balaji", "2026-12-16")
         }
-        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        start { compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) } }
         openLedger()
-        view("Cash")
-        await("Money paid out, less refunds")
+        compose.view("Cash")
+        compose.await("Money paid out, less refunds")
         fun line(vararg words: String) = compose.onNode(words.drop(1).fold(hasText(words[0])) { found, word -> found and hasText(word) })
         fun awaitLine(vararg words: String) = compose.waitUntil(15_000) { runCatching { line(*words).assertExists() }.isSuccess }
         // 13,440,000, then 14,140,000, then 19,140,000, then 18,140,000 after the refund.
@@ -566,13 +557,13 @@ class LedgerScreenUiTest {
         compose.onAllNodesWithText(Money.format(18_140_000)).assertCountEquals(2)
 
         compose.onNode(hasText("Not on a bill") and isSelectable()).performClick()
-        await("Paid, not on a bill")
+        compose.await("Paid, not on a bill")
         compose.onAllNodesWithText(Money.format(3_700_000)).assertCountEquals(2)
         line("Sri Balaji Steel", Money.format(3_000_000)).assertExists()
         compose.onAllNodesWithText("Ramesh Cement", substring = true).assertCountEquals(0)
 
         compose.onNode(hasText("Refunds") and isSelectable()).performClick()
-        await("Refunds and reversals")
+        compose.await("Refunds and reversals")
         compose.onAllNodesWithText("Binding wire", substring = true).assertCountEquals(0)
 
         compose.onNode(hasText("Supplier") and isSelectable()).performScrollTo().performClick()
@@ -582,6 +573,6 @@ class LedgerScreenUiTest {
 
         list().performScrollToNode(hasText("Apply an advance to a bill"))
         compose.onNodeWithText("Apply an advance to a bill").performClick()
-        await("Use an advance on a bill")
+        compose.await("Use an advance on a bill")
     }
 }

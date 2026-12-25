@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.constructioncost.nativeapp.domain.typedDate
 import java.util.Date
 import kotlin.math.PI
 import kotlin.math.cos
@@ -52,7 +51,6 @@ internal fun timerRan(draft: EntryDraft, now: TimerClock): Long {
 internal fun WorkLogForm(form: PayContext) {
     val draft = form.draft
     val context = LocalContext.current
-    var review by remember { mutableStateOf(false) }
     var now by remember { mutableStateOf(TimerClock.now(context)) }
     // The start time is part of the saved draft, so the clock runs on while the app is closed.
     val started = draft.get("timerStarted").toLongOrNull()
@@ -60,18 +58,13 @@ internal fun WorkLogForm(form: PayContext) {
     LaunchedEffect(started) { while (started != null) { now = TimerClock.now(context); delay(1000) } }
     val seconds = stored + timerRan(draft, now)
     fun check() {
-        try {
-            typedDate(draft.date)
-            require(draft.get("description").isNotBlank()) { "Enter a description." }
-            form.vm.pauseTimerForReview()
-            review = true
-        } catch (error: Exception) { form.vm.showError(error.message ?: "Check the amount and date.") }
+        require(draft.get("description").isNotBlank()) { "Enter a description." }
+        form.vm.pauseTimerForReview()
     }
 
     val slip = workSlip(seconds, draft.get("description"), longDateWords(draft.date), draft.get("note"), form.editing)
 
-    PayScaffold(form, listOf(SaveFigure(MoneyKind.PLAN, "No cost, no cash")),
-        reviewEnabled = true, review = ::check, live = slip) {
+    PayScaffold(form, listOf(SaveFigure(MoneyKind.PLAN, "No cost, no cash")), slip, ::check) {
         item(key = "timer") {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 val state = when {
@@ -116,11 +109,6 @@ internal fun WorkLogForm(form: PayContext) {
             Text("The timer keeps running if you close the app. Review stops it.", Modifier.padding(horizontal = 10.dp),
                 color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
         }
-    }
-
-    if (review) PaySlipDialog(workSlip(draft.get("timerSeconds").toLongOrNull() ?: 0, draft.get("description"), longDateWords(draft.date),
-        draft.get("note"), form.editing), form.state.saving, form.state.actionError, { review = false }) {
-        form.vm.saveDraft { review = false; form.saved() }
     }
 }
 

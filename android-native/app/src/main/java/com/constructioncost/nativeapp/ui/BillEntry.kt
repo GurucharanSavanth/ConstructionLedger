@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.CancellationException
@@ -36,8 +35,8 @@ import java.time.ZoneId
 
 private val dimensions = listOf("COST", "WORK", "PLACE")
 
-/** An optional detail of a bill: a filled row once [value] is set, a "+ [chip]" until then. */
-private data class Detail(val key: String, val chip: String, val label: String, val value: String?)
+/** An optional detail of a bill: a filled row once [value] is set, a "+ [label]" until then. */
+private data class Detail(val key: String, val label: String, val value: String?)
 
 /** How many parts a saved bill's cost is split into for [dimension]; a split has no single value in the draft. */
 private fun splitCount(draft: EntryDraft, dimension: String): Int = if (draft.get("changed$dimension") == "true") 0 else runCatching {
@@ -50,16 +49,15 @@ private fun splitCount(draft: EntryDraft, dimension: String): Int = if (draft.ge
  * The kind only changes the words; what is saved is the same draft as before.
  */
 @Composable
-internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Unit, projects: List<ProjectInfo>,
-    classes: List<ClassificationInfo>, vendors: List<VendorInfo>, files: List<AttachmentInfo>,
-    commitments: List<CommitmentInfo>, plans: List<InstalmentRow>) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val draft = state.draft
+internal fun BillEntry(form: PayContext) {
+    val vm = form.vm
+    val state = form.state
+    val draft = form.draft
     val repo = vm.repository
-    val project = draft.projectId.ifBlank { state.projectId }
-    val paths = remember(classes) { classificationPaths(classes) }
-    val editing = draft.get("revision").isNotBlank()
-    val staleProject = draft.projectId != state.projectId && projects.none { it.id == draft.projectId }
+    val project = form.project
+    val classes = form.classes
+    val paths = form.paths
+    val editing = form.editing
     val words = billWords(draft.kind, editing)
     val change: (String, String) -> Unit = { key, value -> vm.field(key, value) }
     // The saved bill, only to say what it was before this edit. Nothing here is written back.
@@ -136,20 +134,20 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
 
     fun classValue(dimension: String): String? = draft.get(dimension).takeIf { it.isNotBlank() }?.let { paths[it] ?: it }
         ?: splitCount(draft, dimension).takeIf { it > 1 }?.let { "Split across $it" }
-    val planTitle = draft.get("instalment").takeIf { it.isNotBlank() }?.let { id -> plans.firstOrNull { it.id == id }?.title ?: "Linked" }
-    val contractTitle = draft.get("commitment").takeIf { it.isNotBlank() }?.let { id -> commitments.firstOrNull { it.id == id }?.title ?: "Linked" }
+    val planTitle = draft.get("instalment").takeIf { it.isNotBlank() }?.let { id -> form.plans.firstOrNull { it.id == id }?.title ?: "Linked" }
+    val contractTitle = draft.get("commitment").takeIf { it.isNotBlank() }?.let { id -> form.commitments.firstOrNull { it.id == id }?.title ?: "Linked" }
     val quantityValue = referenceQuantity(draft)
     val byKey = listOfNotNull(
-        Detail("receipt", "Receipt", if (selected.size == 1) "Receipt" else "Receipts", selected.size.takeIf { it > 0 }?.let { "$it attached" }),
-        Detail("number", "Bill number", "Bill number", draft.get("invoiceNumber").ifBlank { null }),
-        Detail("COST", "Cost head", "Cost head", classValue("COST")),
-        Detail("WORK", "Stage", "Stage", classValue("WORK")),
-        Detail("PLACE", "Place", "Place", classValue("PLACE")),
-        Detail("nature", "Kind of cost", "Kind of cost", draft.get("nature").ifBlank { null }?.let(::natureLabel)).takeIf { !hasLines && !legacy },
-        Detail("quantity", "Quantity, for reference", "Quantity, for reference", quantityValue).takeIf { mode != "CALCULATED" && !legacy && !hasLines },
-        Detail("plan", "Planned payment", "Planned payment", planTitle),
-        Detail("contract", "Contract", "Contract", contractTitle),
-        Detail("note", "Note", "Note", draft.get("note").ifBlank { null }),
+        Detail("receipt", if (selected.size > 1) "Receipts" else "Receipt", selected.size.takeIf { it > 0 }?.let { "$it attached" }),
+        Detail("number", "Bill number", draft.get("invoiceNumber").ifBlank { null }),
+        Detail("COST", "Cost head", classValue("COST")),
+        Detail("WORK", "Stage", classValue("WORK")),
+        Detail("PLACE", "Place", classValue("PLACE")),
+        Detail("nature", "Kind of cost", draft.get("nature").ifBlank { null }?.let(::natureLabel)).takeIf { !hasLines && !legacy },
+        Detail("quantity", "Quantity, for reference", quantityValue).takeIf { mode != "CALCULATED" && !legacy && !hasLines },
+        Detail("plan", "Planned payment", planTitle),
+        Detail("contract", "Contract", contractTitle),
+        Detail("note", "Note", draft.get("note").ifBlank { null }),
     ).associateBy { it.key }
     val fromBill = if (draft.kind == "Received bill" && !editing) listOf("number", "receipt") else emptyList()
     val order = when (draft.kind) {
@@ -167,13 +165,12 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     }
 
     fun slipFacts(): List<Pair<String, String>> {
-        val vendor = vendors.firstOrNull { it.id == draft.get("vendor") }?.name
         // What will be stored: on an invoice that can be its lines' own categories and not the one picked for the bill.
         val stored = runCatching { LedgerViewModel.expense(draft, checkPaid = false).classifications.groupBy({ it.dimension }, { it.classificationId }) }.getOrNull()
         fun category(dimension: String): String? = if (stored == null) classValue(dimension)
             else stored[dimension]?.let { ids -> ids.singleOrNull()?.let { paths[it] ?: it } ?: "Split across ${ids.size}" }
         return listOfNotNull(
-            words.fact to (vendor ?: "Not set"),
+            words.fact to (form.vendors.firstOrNull { it.id == draft.get("vendor") }?.name ?: "Not set"),
             "Date" to longDateWords(draft.date),
             draft.get("invoiceNumber").takeIf { it.isNotBlank() }?.let { "Bill number" to it },
             (category("COST") ?: "Not set".takeIf { draft.kind == "Labour" })?.let { "Cost head" to it },
@@ -195,7 +192,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     val reviewBar: @Composable (List<SaveFigure>, Pair<Long, Long>?, Boolean) -> Unit = { shown, split, onInk ->
         ReviewBar(shown,
             if (state.saving) "Saving…" else if (reviewing) "Checking invoice…" else if (editing) "Review changes" else "Review",
-            !state.saving && !staleProject && !reviewing, ::startReview, problem?.short, split = split, onInk = onInk)
+            !state.saving && !form.stale && !reviewing, ::startReview, problem?.short, split = split, onInk = onInk)
     }
     WithSlip(live, foot = { reviewBar(emptyList(), null, true) }) { two -> BoxWithConstraints(Modifier.fillMaxSize()) {
         // Very large text, or little room above the keyboard: the figures scroll with the form and only the button stays.
@@ -203,7 +200,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                draftNotices(vm, state, projects, "The saved bill stays as it is until you save.")
+                draftNotices(vm, state, form.projects, "The saved bill stays as it is until you save.")
                 item(key = "amount") {
                     if (view == "DIRECT_AMOUNT") PayAmountField(words.amount, draft.get("amount"), amountError, amountError != null, !state.saving) { change("amount", it) }
                     else WorkedAmount(if (view == "CALCULATED") "Cost, worked out below"
@@ -247,7 +244,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     BillCard(spacing = 18) {
                         Field(words.what, draft.get("description"), { change("description", it) }, enabled = !state.saving,
                             error = errorFor(BillPart.DESCRIPTION))
-                        SupplierBox(vm, draft, vendors, words.who, change, errorFor(BillPart.SUPPLIER) != null)
+                        SupplierBox(vm, draft, form.vendors, words.who, change, errorFor(BillPart.SUPPLIER) != null)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             DateChips("When", draft.date, { change("date", it) })
                             errorFor(BillPart.DATE)?.let { ErrorText(it) }
@@ -273,7 +270,7 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     item(key = "open-$key") {
                         val close = { shut(key) }
                         when (key) {
-                            "receipt" -> ReceiptCard(actions, project, files, selected, { change("attachments", it.joinToString(",")) }, close)
+                            "receipt" -> ReceiptCard(form.actions, project, form.files, selected, { change("attachments", it.joinToString(",")) }, close)
                             "number" -> DetailCard("Bill number", close) {
                                 BillInput(draft.get("invoiceNumber"), { change("invoiceNumber", it) }, description = "Bill number", placeholder = "As on the bill")
                             }
@@ -291,12 +288,12 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                                 Text("The final amount stays the cost.", color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                             }
                             "plan" -> DetailCard("Planned payment", close) {
-                                Choice("Planned payment", draft.get("instalment"), plans.filter { it.id == draft.get("instalment") || !it.cancelled && (draft.get("vendor").isBlank() || it.vendorId == draft.get("vendor")) }
+                                Choice("Planned payment", draft.get("instalment"), form.plans.filter { it.id == draft.get("instalment") || !it.cancelled && (draft.get("vendor").isBlank() || it.vendorId == draft.get("vendor")) }
                                     .map { it.id to "${it.title} · ${it.dueDate} · ${if (it.cancelled) "Cancelled" else Money.format(it.outstandingPaise)}" },
                                     { change("instalment", it) }, showLabel = false)
                             }
                             "contract" -> DetailCard("Contract", close) {
-                                Choice("Contract", draft.get("commitment"), commitments.filter { !it.archived || it.id == draft.get("commitment") }
+                                Choice("Contract", draft.get("commitment"), form.commitments.filter { !it.archived || it.id == draft.get("commitment") }
                                     .map { it.id to if (it.archived) "${it.title} · Archived" else it.title }, { change("commitment", it) }, showLabel = false)
                             }
                             else -> DetailCard("Note", close) {
@@ -314,14 +311,14 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
                     ChipGroup("From the bill") {
                         fromChips.forEach { detail ->
                             val value = detail.value
-                            if (value == null) AddChip(detail.chip) { openDetail(detail.key) }
+                            if (value == null) AddChip(detail.label) { openDetail(detail.key) }
                             else ValueChip(detail.label, value) { openDetail(detail.key) }
                         }
                     }
                 }
                 val empty = details.filter { it.value == null && !isOpen(it.key) }
                 if (empty.isNotEmpty()) item(key = "chips") {
-                    ChipGroup("Add only if you need it") { empty.forEach { detail -> AddChip(detail.chip) { openDetail(detail.key) } } }
+                    ChipGroup("Add only if you need it") { empty.forEach { detail -> AddChip(detail.label) { openDetail(detail.key) } } }
                 }
                 if (hasLines) item(key = "line-nature") {
                     Text("Kind of cost is set on each line.", Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
@@ -346,9 +343,8 @@ internal fun BillEntry(vm: LedgerViewModel, actions: UiActions, saved: () -> Uni
     }
     if (switchTo.isNotEmpty()) SwitchAmount(draft, switchTo, { applyMode(switchTo); switchTo = "" }, { switchTo = "" })
     if (discard) DiscardConfirm(editing, { vm.resetDraft() }, { discard = false })
-    if (review) {
-        BillSlip(draft, money, row, duplicates, slipFacts(), paths, state.saving, state.actionError,
-            save = { vm.saveDraft { review = false; saved() } }, back = { review = false })
+    if (review) SlipDialog(state.saving, "Save entry", state.actionError, { review = false }, { vm.saveDraft { review = false; form.saved() } }) {
+        BillSlipBody(if (editing) "Review changes" else "Review entry", draft, money, row, duplicates, slipFacts(), paths)
     }
 }
 

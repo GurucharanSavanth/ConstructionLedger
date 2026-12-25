@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.VendorInfo
 import com.constructioncost.nativeapp.domain.ExpenseInput
@@ -20,7 +19,6 @@ import com.constructioncost.nativeapp.domain.CommitmentInput
 import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.PaymentInput
-import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -28,26 +26,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import java.time.LocalDate
 
 class VendorNavigationTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createAndroidComposeRule<ComponentActivity>()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     private fun openSettings() {
         compose.onNodeWithContentDescription("Project settings").performClick()
         // On a slow emulator the panel is not in the tree yet when the click returns.
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
     }
-    private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
     private fun part(tag: String, name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag(tag)))
     private fun openPlans() {
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Open plans"))
@@ -76,6 +67,8 @@ class VendorNavigationTest {
 
     /** The open add form can push every project card out of the lazy list, so it is scrolled to first. */
     private fun askToDeleteFirstProject() {
+        // "Project saved" lies over the foot of the list for a few seconds; on a shorter phone Delete is under it.
+        compose.awaitGone(hasText("Project saved"))
         // The manager may still be opening: there is no list to scroll until its projects are read.
         compose.waitUntil(30_000) { runCatching { compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete")) }.isSuccess }
         compose.onAllNodesWithText("Delete", substring = false).onFirst().performScrollTo().performClick()
@@ -83,10 +76,9 @@ class VendorNavigationTest {
 
     @Test fun projectManagerCreatesSwitchesAndCancelsDeletionInAnEmptyLedger() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         LedgerRecoveryStateStore(context).markLedgerValidated()
         val store = AttachmentStore(context, repository)
-        val projectActions = actions.copy(deleteProject = { projectId -> runBlocking { store.deleteProject(projectId) } })
+        val projectActions = noActions.copy(deleteProject = { projectId -> runBlocking { store.deleteProject(projectId) } })
         compose.setContent { BuildLedgerApp(repository, projectActions, preferences.preferences.store) }
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText(CREATE_PROJECT_MESSAGE, substring = false).fetchSemanticsNodes().isNotEmpty()
@@ -161,7 +153,6 @@ class VendorNavigationTest {
     }
 
     @Test fun vendorFilterDoesNotHideTheNextProjectsExpensesAfterNavigation() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveProject(ProjectInfo("other-house", "Other house"))
@@ -171,7 +162,7 @@ class VendorNavigationTest {
             repository.saveExpense(ExpenseInput(projectId = "other-house", description = "Other house bricks",
                 amountPaise = 20_000, date = "2026-01-02"))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSuppliers()
         compose.onNodeWithText("Original supplier", substring = false).performScrollTo().performClick()
@@ -200,13 +191,12 @@ class VendorNavigationTest {
     }
 
     @Test fun projectSettingsDraftDoesNotOverwriteAnotherProjectAfterNavigation() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveProject(ProjectInfo("other-house", "Other house", budgetPaise = 25_000))
         }
         val original = runBlocking { repository.projects.first().single { it.id == "default-project" } }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSettings()
         compose.onNodeWithText("Name and budget").performClick()
@@ -230,13 +220,12 @@ class VendorNavigationTest {
     }
 
     @Test fun vendorEditDoesNotFollowNavigationIntoAnotherProject() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveProject(ProjectInfo("other-house", "Other house"))
             repository.saveVendor(VendorInfo("original-vendor", "default-project", "Original supplier", "Original note"))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openSuppliers()
         fun addSupplier() {
@@ -267,15 +256,14 @@ class VendorNavigationTest {
     }
 
     @Test fun relatedPlansAndCommitmentsOpenTheirDetailsFromPlans() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveCommitment(CommitmentInput(id = "agreement", projectId = "default-project", title = "Foundation agreement", amountPaise = 10_000, date = "2026-01-01",
                 schedules = listOf(InstalmentInput(id = "schedule", projectId = "default-project", title = "Foundation milestone", amountPaise = 10_000, dueDate = "2026-02-01"))))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        tab("Ledger")
+        compose.tab("Ledger")
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
         part("books", "Plans").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Schedules").fetchSemanticsNodes().isNotEmpty() &&
@@ -301,7 +289,6 @@ class VendorNavigationTest {
     }
 
     @Test fun calendarMarksEventDaysAndLabelsFullyPaidInstalments() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         val now = LocalDate.now()
         val today = now.toString()
         // Another day of this month with money still to pay: yesterday, or tomorrow on the first.
@@ -313,7 +300,7 @@ class VendorNavigationTest {
             repository.savePayment(PaymentInput(id = "today-payment", projectId = "default-project", amountPaise = 1_000, date = today, instalmentId = "today-plan"))
             repository.saveInstalment(InstalmentInput(id = "open-plan", projectId = "default-project", title = "Open schedule", amountPaise = 7_500_000, dueDate = other.toString()))
         }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         openPlans()
         // The Plans switch arrives with the plans themselves.
@@ -332,63 +319,58 @@ class VendorNavigationTest {
     }
 
     @Test fun leavingForATabClearsEverySearchAndProjectsScreenLeftBehindOnIt() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking { repository.ensureDefaultProject() }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         val search = hasContentDescription("Search this project")
         val projects = hasText("Projects")
-        fun openSearch() { compose.onNodeWithContentDescription("Search everything").performClick(); await(search) }
+        fun openSearch() { compose.onNodeWithContentDescription("Search everything").performClick(); compose.await(search) }
 
         // Files, Search, Projects, Search, Ledger, Files: one pop removes only the nearest Search.
-        tab("Files")
-        await(hasTestTag("files"))
+        compose.tab("Files")
+        compose.await(hasTestTag("files"))
         openSearch()
         compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
-        await(hasText("Manage projects"))
+        compose.await(hasText("Manage projects"))
         compose.onNodeWithText("Manage projects").performClick()
-        await(projects)
+        compose.await(projects)
         openSearch()
-        tab("Ledger")
-        await(hasText("Group by"))
-        tab("Files")
+        compose.tab("Ledger")
+        compose.await(hasText("Group by"))
+        compose.tab("Files")
         // The earlier Search and Projects were saved with Files, so restoring it would have shown Projects instead.
-        await(hasTestTag("files"))
+        compose.await(hasTestTag("files"))
         compose.onAllNodes(search).assertCountEquals(0)
         compose.onAllNodes(projects).assertCountEquals(0)
     }
 
     @Test fun aTabsButtonClosesManageProjectsAndNoTabComesBackToIt() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking { repository.ensureDefaultProject() }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
-        fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
         val manager = hasText("Search projects")
         fun manageProjects() {
             compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
-            await(hasText("Manage projects"))
+            compose.await(hasText("Manage projects"))
             compose.onNodeWithText("Manage projects").performClick()
-            await(manager)
+            compose.await(manager)
         }
-        tab("Ledger")
-        await(hasText("Group by"))
+        compose.tab("Ledger")
+        compose.await(hasText("Group by"))
         manageProjects()
-        tab("Ledger")
-        await(hasText("Group by"))
+        compose.tab("Ledger")
+        compose.await(hasText("Group by"))
         compose.onAllNodes(manager).assertCountEquals(0)
 
         manageProjects()
-        tab("Files")
-        await(hasTestTag("files"))
-        tab("Ledger")
-        await(hasText("Group by"))
+        compose.tab("Files")
+        compose.await(hasTestTag("files"))
+        compose.tab("Ledger")
+        compose.await(hasText("Group by"))
         compose.onAllNodes(manager).assertCountEquals(0)
     }
 
     @Test fun planHeaderScrollsAndRemindersRemainReachableAtLargeFontInShortWindow() {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveInstalment(InstalmentInput(projectId = "default-project", title = "Roof milestone", amountPaise = 1_000, dueDate = LocalDate.now().plusDays(3).toString()))
@@ -398,7 +380,7 @@ class VendorNavigationTest {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
                 Box(Modifier.height(480.dp)) {
-                    BuildLedgerApp(repository, actions.copy(setReminders = { if (it) reminderRequests++ }), preferences.preferences.store)
+                    BuildLedgerApp(repository, noActions.copy(setReminders = { if (it) reminderRequests++ }), preferences.preferences.store)
                 }
             }
         }

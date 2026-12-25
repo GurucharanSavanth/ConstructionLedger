@@ -4,8 +4,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
@@ -13,33 +11,26 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 /** The Files grid and one file's page. No file is a photo, so no original has to exist on the device. */
 @RunWith(AndroidJUnit4::class)
 class FilesS7UiTest {
     private val project = "default-project"
-    private lateinit var repository: LedgerRepository
+    private val repository get() = ledger.repository
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
     private val photographed = mutableListOf<String>()
     private val opened = mutableListOf<String>()
     private val deletions = mutableListOf<String>()
-    private val actions = UiActions(importDocument = {}, viewDocument = { opened += it.id }, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = { deletions += it.id }, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {},
-        notifyMessage = {}, setReminders = {})
+    private val actions = noActions.copy(viewDocument = { opened += it.id }, deleteDocument = { deletions += it.id })
 
-    private fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     private fun list() = compose.onNode(hasScrollToNodeAction() and !hasAnyAncestor(isDialog()))
     private fun page() = compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog()))
     private val inPage = hasAnyAncestor(isDialog())
 
     private fun openFiles(withCamera: Boolean, actions: UiActions = this.actions) {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveVendor(VendorInfo("steel", project, "Sri Balaji Steel"))
@@ -55,9 +46,9 @@ class FilesS7UiTest {
         }
         val used = if (withCamera) actions.copy(capturePhoto = { photographed += it }) else actions
         compose.setContent { BuildLedgerApp(repository, used, preferences.preferences.store) }
-        await(hasTestTag("today"))
-        compose.onNode(hasText("Files") and hasAnyAncestor(hasTestTag("nav"))).performClick()
-        await(hasTestTag("files"))
+        compose.await(hasTestTag("today"))
+        compose.tab("Files")
+        compose.await(hasTestTag("files"))
     }
 
     private fun showsOnGrid(name: String) = list().performScrollToNode(hasText(name))
@@ -87,7 +78,7 @@ class FilesS7UiTest {
         openFiles(withCamera = false, actions.copy(deleteDocument = { file -> runBlocking { repository.deleteAttachmentMetadata(file.id) } }))
         showsOnGrid("Wall note.pdf")
         compose.onNodeWithText("Wall note.pdf").performClick()
-        await(hasContentDescription("More actions") and inPage)
+        compose.await(hasContentDescription("More actions") and inPage)
         compose.onNodeWithContentDescription("More actions").performClick()
         compose.onNodeWithText("Delete original").performClick()
         compose.waitUntil(15_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
@@ -103,14 +94,14 @@ class FilesS7UiTest {
         }
         compose.onNodeWithContentDescription("Add files").performClick()
         compose.onNodeWithContentDescription("Related invoice (optional): None").performScrollTo().performClick()
-        await(hasText("Sri Balaji Steel · Cement"))
+        compose.await(hasText("Sri Balaji Steel · Cement"))
         compose.onAllNodesWithText("Sri Balaji Steel · Cement").assertCountEquals(1)
         compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Cancel").performClick()
 
         showsOnGrid("Wall note.pdf")
         compose.onNodeWithText("Wall note.pdf").performClick()
-        await(hasScrollToNodeAction() and inPage)
+        compose.await(hasScrollToNodeAction() and inPage)
         page().performScrollToNode(hasText("Link to another entry"))
         compose.onNodeWithText("Link to another entry").performScrollTo().performClick()
         // The words typed must still narrow the list.
@@ -119,7 +110,7 @@ class FilesS7UiTest {
         val bill = hasText("Cement · 2026-12-24 · ${Money.format(500_000)}")
         // The search starts once typing has paused, so the other records leave the list a moment later.
         compose.waitUntil(15_000) { compose.onAllNodes(hasText("TMT steel", substring = true)).fetchSemanticsNodes().isEmpty() }
-        await(bill)
+        compose.await(bill)
         compose.onAllNodes(bill).assertCountEquals(1)
     }
 
@@ -128,11 +119,11 @@ class FilesS7UiTest {
         compose.onNodeWithContentDescription("Take a photo").assertDoesNotExist()
         showsOnGrid("Steel bill.pdf")
         compose.onNodeWithText("Steel bill.pdf").performClick()
-        await(hasText("Open") and inPage)
+        compose.await(hasText("Open") and inPage)
 
         // The bill's recorded amount, not what is still to pay.
         page().performScrollToNode(hasText("Proof for"))
-        await(hasText("TMT steel", substring = true) and inPage)
+        compose.await(hasText("TMT steel", substring = true) and inPage)
         compose.onNode(hasText(Money.format(42_780_050)) and inPage, useUnmergedTree = true).assertExists()
         compose.onNode(hasText("Open") and inPage).performClick()
         assertEquals(listOf("receipt"), opened)
@@ -146,7 +137,7 @@ class FilesS7UiTest {
         page().performScrollToNode(hasText("Unlink"))
         compose.onNode(hasText("Unlink") and inPage).performClick()
         compose.onNodeWithText("Unlink document").performClick()
-        await(hasText("Not linked to any entry yet.", substring = true))
+        compose.await(hasText("Not linked to any entry yet.", substring = true))
         assertEquals(emptyList<Pair<String, String>>(), runBlocking { repository.attachmentLinks("receipt") })
         assertEquals(4, runBlocking { repository.attachments(project).first().size })
     }

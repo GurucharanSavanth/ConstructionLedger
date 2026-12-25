@@ -35,15 +35,15 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 
 // The money and site forms (paid someone, plan, contract, work log) and the parts they share.
 
-/** Draft kinds drawn by [PayEntryScreen] instead of the bill form. */
+/** Draft kinds with a form of their own on [PayScaffold] instead of the bill form. */
 internal val payKinds = setOf("Payment", "Plan", "Contract", "Work log")
 
+/** What a form works with: the draft, and the project's records to choose from. */
 internal class PayContext(
     val vm: LedgerViewModel, val state: LedgerUiState, val actions: UiActions, val saved: () -> Unit,
     val project: String, val projects: List<ProjectInfo>, val classes: List<ClassificationInfo>, val vendors: List<VendorInfo>,
@@ -56,48 +56,34 @@ internal class PayContext(
     fun vendorName(id: String?) = vendors.firstOrNull { it.id == id }?.name.orEmpty()
 }
 
-@Composable
-internal fun PayEntryScreen(vm: LedgerViewModel, actions: UiActions, saved: () -> Unit) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val repo = vm.repository
-    val project = state.draft.projectId.ifBlank { state.projectId }
-    val projects = remember(repo) { repo.projects }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val classes = remember(project) { repo.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val vendors = remember(project) { repo.vendors(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val files = remember(project) { repo.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val commitments = remember(project) { repo.commitments(project, true) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val plans = remember(project) { repo.instalments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    // Kept between keystrokes: the form is rebuilt on each one.
-    val paths = remember(classes) { classificationPaths(classes) }
-    val form = PayContext(vm, state, actions, saved, project, projects, classes, vendors, files, commitments, plans, paths)
-    // A new entry starts with everything its own: nothing opened for the last one stays open.
-    key(state.draft.id) {
-        when (state.draft.kind) {
-            "Payment" -> PaymentForm(form)
-            "Plan" -> PlanForm(form)
-            "Contract" -> ContractForm(form)
-            else -> WorkLogForm(form)
-        }
-    }
-}
-
 /**
  * The form itself and a foot that says what will be saved above the one button that reviews it.
  * On a short or very large-text screen the figures move into the list, so the button never crowds the form out.
+ * Review runs the checks every form shares, then [check]; [refused] is told when one fails, otherwise [slip] is shown to save.
  */
 @Composable
-internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnabled: Boolean, review: () -> Unit,
-    live: PaySlip?, unready: String? = null, notice: String? = null, content: LazyListScope.() -> Unit) {
+internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, slip: PaySlip?, check: () -> Unit, refused: () -> Unit = {},
+    reviewEnabled: Boolean = true, live: PaySlip? = slip, unready: String? = null, notice: String? = null, content: LazyListScope.() -> Unit) {
     var discard by remember { mutableStateOf(false) }
+    var review by remember { mutableStateOf(false) }
     val large = largeText()
     val draft = form.draft
     val saving = form.state.saving
-    val slip: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live, "This will post") } }
+    fun startReview() {
+        try {
+            typedDate(draft.date)
+            // A work log has no supplier to pick.
+            require(draft.kind == "Work log" || draft.get("supplierName").isBlank() || draft.get("vendor").isNotBlank()) { SUPPLIER_CHECK }
+            check()
+            review = true
+        } catch (error: Exception) { refused(); form.vm.showError(error.message ?: "Check the amount and date.") }
+    }
+    val beside: (@Composable ColumnScope.() -> Unit)? = if (live == null) null else { { PaySlipBody(live, "This will post") } }
     val reviewBar: @Composable (List<SaveFigure>, Boolean) -> Unit = { shown, onInk ->
         ReviewBar(shown, if (saving) "Saving…" else if (form.editing) "Review changes" else "Review",
-            reviewEnabled && !saving && !form.stale, review, form.state.actionError, notice = notice, onInk = onInk)
+            reviewEnabled && !saving && !form.stale, ::startReview, form.state.actionError, notice = notice, onInk = onInk)
     }
-    WithSlip(slip, unready, foot = { reviewBar(emptyList(), true) }) { two ->
+    WithSlip(beside, unready, foot = { reviewBar(emptyList(), true) }) { two ->
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val figuresInList = large || maxHeight < 520.dp
             Column(Modifier.fillMaxSize()) {
@@ -114,6 +100,9 @@ internal fun PayScaffold(form: PayContext, figures: List<SaveFigure>, reviewEnab
         }
     }
     if (discard) DiscardConfirm(form.editing, { form.vm.resetDraft() }, { discard = false })
+    if (review && slip != null) PaySlipDialog(slip, saving, form.state.actionError, { review = false }) {
+        form.vm.saveDraft { review = false; form.saved() }
+    }
 }
 
 @Composable

@@ -27,12 +27,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.io.InputStream
-import java.io.OutputStream
 import java.util.UUID
-import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 @SeparateVerification
@@ -80,18 +76,10 @@ class LedgerPerformanceTest {
                 sql.setTransactionSuccessful()
             } finally { sql.endTransaction() }
             Log.i("BuildLedgerPerformance", "$count expenses | insert | ${SystemClock.elapsedRealtime() - started} ms")
-            suspend fun measure(label: String, action: suspend () -> Unit): Long {
-                val time = SystemClock.elapsedRealtime(); action()
-                val elapsed = SystemClock.elapsedRealtime() - time
-                Log.i("BuildLedgerPerformance", "$count expenses | $label | $elapsed ms")
-                return elapsed
-            }
             fun logMillis(label: String, millis: Long) { Log.i("BuildLedgerPerformance", "$count expenses | $label | $millis ms") }
-            // One output's own time: opening it, the writes and the close. Reading the source is not counted.
-            class Writes { var nanos = 0L; fun <T> timed(action: () -> T): T { val start = System.nanoTime(); return action().also { nanos += System.nanoTime() - start } } }
-            fun Writes.copy(source: InputStream, out: OutputStream) {
-                val buffer = ByteArray(8192)
-                while (true) { val read = source.read(buffer); if (read < 0) break; timed { out.write(buffer, 0, read) } }
+            suspend fun measure(label: String, action: suspend () -> Unit) {
+                val time = SystemClock.elapsedRealtime(); action()
+                logMillis(label, SystemClock.elapsedRealtime() - time)
             }
             // BackupReport.phaseMillis times each stage inside the service; a missing stage fails the run instead of dropping the evidence.
             fun phases(operation: String, report: BackupReport, vararg required: String) {
@@ -112,31 +100,8 @@ class LedgerPerformanceTest {
                 csvHash = DocumentPolicy.sha256(file)
             }
             val repeatedCsv = File(context.cacheDir, "ledger-repeat.csv")
-            // The export announces each phase as it starts, so the gaps between announcements are the phase times (this run is warm).
-            val csvMarks = mutableMapOf<String, Long>()
-            LedgerExports.csv(context.contentResolver, Uri.fromFile(repeatedCsv), repo, "stress") { message -> if (message !in csvMarks) csvMarks[message] = SystemClock.elapsedRealtime() }
-            val csvEnd = SystemClock.elapsedRealtime()
+            measure("streamed CSV again") { LedgerExports.csv(context.contentResolver, Uri.fromFile(repeatedCsv), repo, "stress") }
             assertEquals(csvHash, DocumentPolicy.sha256(repeatedCsv))
-            val csvFlushStart = csvMarks.getValue("Flushing CSV file")
-            val csvRowsMillis = csvFlushStart - csvMarks.getValue("Exporting CSV rows")
-            logMillis("CSV phase: rows (database walk + formatting + buffered writes)", csvRowsMillis)
-            logMillis("CSV phase: flush and close the destination", csvEnd - csvFlushStart)
-            // The same database walk on the same rows, straight after and as warm.
-            val rowsOnlyMillis = measure("export rows only") { repo.forEachExportRow("stress") { _, _ -> } }
-            // The same bytes written to a destination alone, opened and filled as the export does.
-            val csvCopy = File(context.cacheDir, "ledger-copy.csv")
-            val csvWrites = Writes()
-            csvWrites.run {
-                val out = timed { context.contentResolver.openOutputStream(Uri.fromFile(csvCopy), "wt")!! }
-                repeatedCsv.inputStream().use { copy(it, out) }
-                timed { out.close() }
-            }
-            val csvWriteMillis = csvWrites.nanos / 1_000_000
-            logMillis("CSV bytes to the destination alone", csvWriteMillis)
-            assertEquals(repeatedCsv.length(), csvCopy.length())
-            assertTrue(csvCopy.delete())
-            // What is left of the CSV rows phase after the database walk and the destination write are taken out.
-            logMillis("CSV formatting (derived: rows phase - export rows only - destination write)", csvRowsMillis - rowsOnlyMillis - csvWriteMillis)
             if (backup) {
                 val store = AttachmentStore(context, repo)
                 val originals = mutableMapOf<String, String>()
@@ -147,45 +112,8 @@ class LedgerPerformanceTest {
                         arrayOf<Any?>("document-$index", "Receipt $index", file.length(), originals.getValue(file.name), file.name))
                 }
                 measure("verified project XLSX export with 1000 originals") {
-                    // This export only announces each step, so the stages are the gaps between announcements.
-                    val steps = mutableListOf<Pair<String, Long>>()
-                    val begin = SystemClock.elapsedRealtime()
-                    val projectArchive = ProjectWorkbookExport.create(context.cacheDir, repo, store, "stress") { steps += it to SystemClock.elapsedRealtime() }
-                    val end = SystemClock.elapsedRealtime()
-                    val workbook = File(context.cacheDir, "workbook-only.xlsx")
-                    try {
-                        val workbookDone = steps.first { it.first.startsWith("Verifying original ") }.second
-                        val originalsDone = steps.first { it.first == "Verifying completed project package" }.second
-                        logMillis("project XLSX stage: workbook (database walk + formatting, then the workbook zipped and hashed)", workbookDone - begin)
-                        logMillis("project XLSX stage: originals (ZIP + hashing)", originalsDone - workbookDone)
-                        logMillis("project XLSX stage: package verification (read-back + hashing)", end - originalsDone)
-                        val entries = ZipFile(projectArchive).use { zip -> zip.entries().asSequence().count() }
-                        assertEquals(1005, entries)
-                        // The workbook stage again, one part at a time, on the rows and the workbook it has just produced.
-                        ZipFile(projectArchive).use { zip -> zip.getInputStream(zip.getEntry("workbook.xlsx")).use { input -> workbook.outputStream().use { input.copyTo(it) } } }
-                        val walk = measure("workbook part: database walk") { repo.forEachExportRow("stress") { _, _ -> } }
-                        fun deflated(label: String, sources: List<Pair<String, () -> InputStream>>): Long {
-                            val target = File(context.cacheDir, "part.zip")
-                            val writes = Writes()
-                            val out = writes.timed { ZipOutputStream(target.outputStream().buffered(64 * 1024)) }
-                            sources.forEach { (name, open) ->
-                                writes.timed { out.putNextEntry(ZipEntry(name)) }
-                                open().use { writes.copy(it, out) }
-                                writes.timed { out.closeEntry() }
-                            }
-                            writes.timed { out.close() }
-                            assertTrue(target.delete())
-                            return (writes.nanos / 1_000_000).also { logMillis(label, it) }
-                        }
-                        val compression = ZipFile(workbook).use { sheets ->
-                            deflated("workbook part: compressing its sheets", sheets.entries().asSequence().toList().map { entry -> entry.name to { sheets.getInputStream(entry) } })
-                        }
-                        val packaging = deflated("workbook part: zipping it into the package", listOf("workbook.xlsx" to { workbook.inputStream() }))
-                        val hashing = measure("workbook part: hashing it") { DocumentPolicy.sha256(workbook) }
-                        logMillis("workbook part: formatting (derived: workbook stage - walk - compression - zipping - hashing)",
-                            workbookDone - begin - walk - compression - packaging - hashing)
-                        Log.i("BuildLedgerPerformance", "$count expenses | project XLSX package | ${projectArchive.length()} bytes | $entries entries")
-                    } finally { workbook.delete(); assertTrue(projectArchive.delete()) }
+                    val projectArchive = ProjectWorkbookExport.create(context.cacheDir, repo, store, "stress") {}
+                    try { assertEquals(1005, ZipFile(projectArchive).use { it.size() }) } finally { assertTrue(projectArchive.delete()) }
                 }
                 fun expenseAuditCount(): Long = sql.query("SELECT COUNT(*) FROM audit_records a JOIN expenses e ON e.id=a.recordId WHERE a.recordType='expenses' AND e.projectId='stress'").use { cursor ->
                     assertTrue(cursor.moveToFirst()); cursor.getLong(0)
@@ -210,16 +138,7 @@ class LedgerPerformanceTest {
                 assertEquals(count.toLong(), expenseAuditCount())
                 originals.forEach { (name, hash) -> assertEquals(name, hash, DocumentPolicy.sha256(File(store.root, name))) }
                 measure("save one expense") { repo.saveExpense(ExpenseInput(id = "extra", projectId = "stress", description = "Extra", amountPaise = 100, date = "2026-01-01")) }
-                // Diagnostics, last so they cannot skew the phases above: the originals on their own,
-                // and how long a save waits while a slow destination holds the export's transaction open.
-                measure("hashing the 1000 originals alone") { originals.keys.forEach { DocumentPolicy.sha256(File(store.root, it)) } }
-                measure("ZIP of the 1000 originals alone") {
-                    val zipFile = File(context.cacheDir, "originals-only.zip")
-                    ZipOutputStream(zipFile.outputStream().buffered(64 * 1024)).use { zip ->
-                        originals.keys.forEach { name -> zip.putNextEntry(ZipEntry(name)); File(store.root, name).inputStream().use { it.copyTo(zip) }; zip.closeEntry() }
-                    }
-                    assertTrue(zipFile.delete())
-                }
+                // Last, so it cannot skew the phases above: how long a save waits while a slow destination holds the export's transaction open.
                 if (count == 10000) {
                     val reading = CompletableDeferred<Unit>()
                     var first = true

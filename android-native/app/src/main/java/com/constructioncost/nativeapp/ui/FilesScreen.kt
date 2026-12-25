@@ -237,22 +237,14 @@ internal fun FileDetail(vm: LedgerViewModel, id: String, actions: UiActions, det
     val files = remember(project) { vm.repository.attachments(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val classifications = remember(project) { vm.repository.classifications(project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
     val audits = remember(id, project) { vm.repository.audits(id, "attachments", project) }.readLedger(vm) ?: return StartupScreen("Loading saved records")
-    val file = files.firstOrNull { it.id == id && it.projectId == project }
-    if (file == null) {
+    val row = files.firstOrNull { it.id == id && it.projectId == project }
+    if (row == null) {
         // Deleted while its page was open. On resume, because the same file can also be open on a page under this one.
         if (shown) LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { onDeleted() }
         else Text("This file is not in the selected project.", Modifier.padding(16.dp))
         return
     }
     SideEffect { shown = true }
-    FileDetailBody(vm, file, files, classifications, audits, actions, detail)
-}
-
-@Composable
-private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List<AttachmentInfo>, classifications: List<ClassificationInfo>,
-    audits: List<AuditInfo>, actions: UiActions, detail: (String, String) -> Unit) {
-    val state by vm.state.collectAsStateWithLifecycle()
-    val project = row.projectId
     val context = LocalContext.current
     val store = remember(context, vm.repository) { AttachmentStore(context, vm.repository) }
     // Drafts survive opening the viewer, which replaces this whole screen, and recreation.
@@ -418,7 +410,7 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
                             .distinctBy { it.name }
                         ClassificationChoice(vm, project, "Suggested work stage", stages.firstOrNull { it.name == documentWork }?.id ?: documentWork,
                             stages.map { it.id to it.name }, classifications, "STAGE", nested = false,
-                            choose = { id -> documentWork = stages.firstOrNull { it.id == id }?.name.orEmpty() }, onCreated = { documentWork = it.name })
+                            choose = { stage -> documentWork = stages.firstOrNull { it.id == stage }?.name.orEmpty() }, onCreated = { documentWork = it.name })
                         Text("Choose a stage or keep your custom Work text.", style = MaterialTheme.typography.bodySmall)
                         Field("Place", documentPlace, { documentPlace = it })
                         Field("Notes", documentNotes, { documentNotes = it }, multiline = true)

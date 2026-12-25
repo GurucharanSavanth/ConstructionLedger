@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.SeparateVerification
@@ -12,6 +11,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 
+@Suppress("DEPRECATION") // the long version code came with Android 9, and the app runs from Android 8
 @SeparateVerification
 @RunWith(AndroidJUnit4::class)
 class UpdatePackageTest {
@@ -30,9 +30,9 @@ class UpdatePackageTest {
         val release = cached()
         val (file, candidate) = verifiedUpdateDownload(context, release)
         assertEquals("f.005", candidate.versionName)
-        assertEquals(6L, candidate.longVersionCode)
+        assertEquals(6, candidate.versionCode)
         assertEquals(fixture.length(), file.length())
-        val installed = info().apply { longVersionCode = 5; versionName = "f.004" }
+        val installed = info().apply { versionCode = 5; versionName = "f.004" }
         assertTrue(newerUpdatePackage(candidate, installed))
         val (_, sameApkUnderAnotherTag) = verifiedUpdateDownload(context, release.copy(tag = "any-release-name"))
         assertTrue(newerUpdatePackage(sameApkUnderAnotherTag, installed))
@@ -41,16 +41,16 @@ class UpdatePackageTest {
     @Test fun sameAndOlderVersionCodesAreNotUpdates() {
         val candidate = info()
         assertFalse(newerUpdatePackage(candidate, info()))
-        assertFalse(newerUpdatePackage(candidate, info().apply { longVersionCode = 7 }))
+        assertFalse(newerUpdatePackage(candidate, info().apply { versionCode = 7 }))
     }
 
     @Test fun differentApplicationOrSigningKeyIsRejected() {
         val candidate = info()
         assertThrows(IllegalStateException::class.java) {
-            newerUpdatePackage(candidate, info().apply { packageName = "another.application"; longVersionCode = 5 })
+            newerUpdatePackage(candidate, info().apply { packageName = "another.application"; versionCode = 5 })
         }
-        val differentKey = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            .apply { packageName = candidate.packageName; longVersionCode = 5 }
+        val differentKey = context.packageManager.getPackageInfo(context.packageName, packageFlags())
+            .apply { packageName = candidate.packageName; versionCode = 5 }
         assertThrows(IllegalStateException::class.java) { newerUpdatePackage(candidate, differentKey) }
     }
 

@@ -8,10 +8,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -21,7 +18,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,18 +25,13 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class SuppliersUiTest {
     private val project = "default-project"
-    private lateinit var repository: LedgerRepository
+    private val repository get() = ledger.repository
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { if (::repository.isInitialized) repository.close() }
-    }
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {}, renameDocument = { _, _ -> },
-        newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {}, importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     /** The bills and cash drawn on the Suppliers and Statement boards. [widthScale] below 1 makes the window wide enough for the rail. */
     private fun start(fontScale: Float? = null, widthScale: Float = 1f, restoring: StateRestorationTester? = null) {
-        repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveVendor(VendorInfo("ramesh", project, "Ramesh Cement Traders"))
@@ -55,28 +46,27 @@ class SuppliersUiTest {
         val app: @Composable () -> Unit = {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density * widthScale, fontScale ?: density.fontScale)) {
-                BuildLedgerApp(repository, actions, preferences.preferences.store)
+                BuildLedgerApp(repository, noActions, preferences.preferences.store)
             }
         }
         if (restoring == null) compose.setContent(app) else restoring.setContent(app)
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun await(matcher: SemanticsMatcher) = compose.waitUntil(15_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     private fun list() = compose.onNode(hasScrollToNodeAction())
     private fun scrollTo(matcher: SemanticsMatcher) = list().performScrollToNode(matcher)
     private val edit = hasContentDescription("Edit supplier")
     private fun money(label: String, paise: Long) = hasText(label) and hasText(Money.format(paise))
     private fun row(name: String) = hasText(name) and hasClickAction()
     private fun openSuppliers() {
-        compose.onNode(hasText("Suppliers") and hasAnyAncestor(hasTestTag("nav"))).performClick()
-        await(hasTestTag("suppliers"))
-        await(row("Sri Balaji Steel"))
+        compose.tab("Suppliers")
+        compose.await(hasTestTag("suppliers"))
+        compose.await(row("Sri Balaji Steel"))
     }
     private fun openStatement(name: String) {
         scrollTo(row(name))
         compose.onNode(row(name)).performClick()
-        await(hasText("Billed") and hasClickAction())
+        compose.await(hasText("Billed") and hasClickAction())
     }
     private fun addSupplier() {
         // The "Supplier saved" message sits over the foot of the list.
@@ -86,7 +76,7 @@ class SuppliersUiTest {
     }
     private fun back() {
         compose.onNodeWithContentDescription("Back").performClick()
-        await(hasTestTag("suppliers"))
+        compose.await(hasTestTag("suppliers"))
     }
     private fun top(matcher: SemanticsMatcher) = compose.onNode(matcher).getUnclippedBoundsInRoot().top
 
@@ -140,7 +130,7 @@ class SuppliersUiTest {
 
         scrollTo(hasText("Payment") and hasText(Money.format(30_000_000)))
         compose.onNode(hasText("Payment") and hasText(Money.format(30_000_000))).performClick()
-        await(hasText("Payment details"))
+        compose.await(hasText("Payment details"))
         // The bars stay away behind the record too.
         compose.onAllNodesWithTag("nav").assertCountEquals(0)
         compose.onNodeWithContentDescription("Close").performClick()
@@ -156,10 +146,10 @@ class SuppliersUiTest {
         openSuppliers()
         openStatement("Sri Balaji Steel")
         compose.onNode(money("Billed", 42_780_050) and hasClickAction()).performClick()
-        await(hasText("1 bill"))
+        compose.await(hasText("1 bill"))
         compose.onNodeWithContentDescription("Remove filter: Sri Balaji Steel").assertExists()
-        compose.onNode(hasText("Suppliers") and hasAnyAncestor(hasTestTag("nav"))).performClick()
-        await(edit)
+        compose.tab("Suppliers")
+        compose.await(edit)
     }
 
     @Test fun payABillListsWhatMakesUpUnpaidAndOpensThePayment() {
@@ -169,18 +159,18 @@ class SuppliersUiTest {
         scrollTo(hasText("Pay a bill"))
         compose.onNodeWithText("Pay a bill").performClick()
         val figures = hasAnyAncestor(hasTestTag("figures"))
-        await(hasText("Choose a bill to pay") and hasText(Money.format(12_780_050)) and figures)
+        compose.await(hasText("Choose a bill to pay") and hasText(Money.format(12_780_050)) and figures)
         compose.onNode(hasText("TMT steel, 6.2 tonnes") and figures).performClick()
-        await(hasText("Paid someone"))
-        await(hasSetTextAction() and hasText("127800.50"))
+        compose.await(hasText("Paid someone"))
+        compose.await(hasSetTextAction() and hasText("127800.50"))
         compose.onNodeWithContentDescription("Back").performClick()
-        await(edit)
+        compose.await(edit)
 
         scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
         compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
-        await(hasText("You already paid this money. No new cash leaves."))
+        compose.await(hasText("You already paid this money. No new cash leaves."))
         compose.onNodeWithContentDescription("Back").performClick()
-        await(edit)
+        compose.await(edit)
     }
 
     @Test fun applyOpensTheFormForThatSuppliersAdvanceAndPostsExactlyWhatItShowed() {
@@ -192,16 +182,16 @@ class SuppliersUiTest {
         scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
         compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
         // Its only advance is already chosen, and the amount is the one on the button.
-        await(hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-15")}"))
+        compose.await(hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-15")}"))
         compose.onAllNodesWithTag("advance-source").assertCountEquals(1)
         compose.onAllNodes(hasTestTag("advance-source") and hasText("Ramesh Cement Traders")).assertCountEquals(0)
         compose.onNodeWithTag("apply-advance").performScrollToNode(hasSetTextAction())
-        await(hasSetTextAction() and hasText(filledAmount(5_000_000)))
+        compose.await(hasSetTextAction() and hasText(filledAmount(5_000_000)))
 
-        await(hasText("Find an unpaid bill"))
+        compose.await(hasText("Find an unpaid bill"))
         compose.onNodeWithTag("apply-advance").performScrollToNode(hasText("Find an unpaid bill"))
         compose.onNodeWithText("Find an unpaid bill").performClick()
-        await(hasText("TMT steel, 6.2 tonnes") and hasAnyAncestor(isDialog()))
+        compose.await(hasText("TMT steel, 6.2 tonnes") and hasAnyAncestor(isDialog()))
         compose.onNode(hasText("TMT steel, 6.2 tonnes") and hasAnyAncestor(isDialog())).performClick()
         compose.onNodeWithTag("apply").performClick()
         compose.waitUntil(15_000) { runBlocking { repository.payments(project).first().single { it.id == "advance" }.allocatedPaise } == 5_000_000L }
@@ -219,16 +209,16 @@ class SuppliersUiTest {
         scrollTo(hasText("Apply ${Money.format(8_000_000)}"))
         compose.onNodeWithText("Apply ${Money.format(8_000_000)}").performClick()
         // Neither advance can cover the total on its own, so none is chosen yet and the button's amount waits.
-        await(hasTestTag("advance-source"))
+        compose.await(hasTestTag("advance-source"))
         compose.onAllNodesWithTag("advance-source").assertCountEquals(2)
         compose.onAllNodes(hasTestTag("advance-source") and hasText("Ramesh Cement Traders")).assertCountEquals(0)
         compose.onNodeWithTag("apply-advance").performScrollToNode(hasSetTextAction())
-        await(hasSetTextAction() and hasText(filledAmount(8_000_000)))
+        compose.await(hasSetTextAction() and hasText(filledAmount(8_000_000)))
         val second = hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-16")}")
         compose.onNodeWithTag("apply-advance").performScrollToNode(second)
         compose.onNode(second).performClick()
         compose.onNodeWithTag("apply-advance").performScrollToNode(hasSetTextAction())
-        await(hasSetTextAction() and hasText(filledAmount(3_000_000)))
+        compose.await(hasSetTextAction() and hasText(filledAmount(3_000_000)))
     }
 
     @Test fun anApplyOpenedInOneProjectCarriesNothingIntoAnother() {
@@ -241,22 +231,24 @@ class SuppliersUiTest {
         openStatement("Sri Balaji Steel")
         scrollTo(hasText("Apply ${Money.format(5_000_000)}"))
         compose.onNodeWithText("Apply ${Money.format(5_000_000)}").performClick()
-        await(hasSetTextAction() and hasText(filledAmount(5_000_000)))
+        // On a shorter phone the amount is below the fold.
+        compose.waitUntil(15_000) { runCatching { compose.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasSetTextAction() and hasText(filledAmount(5_000_000))) }.isSuccess }
         // The form has no project bar: leave it and the statement, then change project.
         compose.onNodeWithContentDescription("Back").performClick()
-        await(edit)
+        compose.await(edit)
         compose.onNodeWithContentDescription("Back").performClick()
-        await(hasTestTag("suppliers"))
+        compose.await(hasTestTag("suppliers"))
         compose.onNodeWithContentDescription("Select project. Current project:", substring = true).performClick()
-        await(hasText("Second site"))
+        compose.await(hasText("Second site"))
         compose.onNodeWithText("Second site").performClick()
-        await(hasContentDescription("Current project: Second site", substring = true))
+        compose.await(hasContentDescription("Current project: Second site", substring = true))
         compose.onNodeWithContentDescription("Add Entry").performClick()
-        await(hasText("What happened?"))
+        compose.await(hasText("What happened?"))
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Use an advance on a bill"))
         compose.onNodeWithText("Use an advance on a bill").performClick()
         // Second site's own unnamed advance is offered, and no amount comes over from the first project.
-        await(hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-17")}"))
+        compose.await(hasTestTag("advance-source") and hasText("Paid ${longDateWords("2026-12-17")}"))
         compose.onAllNodes(hasSetTextAction() and hasText(filledAmount(5_000_000))).assertCountEquals(0)
     }
 
@@ -270,7 +262,7 @@ class SuppliersUiTest {
         scrollTo(hasText("Pay a bill"))
         compose.onAllNodesWithText("Apply", substring = true).assertCountEquals(0)
         compose.onNodeWithText("Pay a bill").performClick()
-        await(hasText("Choose a bill to pay") and hasText(Money.format(9_600_000)) and hasAnyAncestor(hasTestTag("figures")))
+        compose.await(hasText("Choose a bill to pay") and hasText(Money.format(9_600_000)) and hasAnyAncestor(hasTestTag("figures")))
     }
 
     @Test fun suppliersAreAddedAndEditedWithoutLosingWhatWasTyped() {
@@ -280,7 +272,7 @@ class SuppliersUiTest {
         compose.onNodeWithText("Notes").performTextInput("Tiles and grout")
         compose.onNodeWithText("Save supplier").performClick()
         // A refused save keeps the dialog and what was typed.
-        await(hasText("Action failed"))
+        compose.await(hasText("Action failed"))
         compose.onNodeWithText("OK").performClick()
         compose.onNodeWithText("Notes").assertTextContains("Tiles and grout")
         compose.onNodeWithText("Cancel").performClick()
@@ -304,7 +296,7 @@ class SuppliersUiTest {
         compose.onNodeWithText("Save supplier").performClick()
         compose.waitUntil(15_000) { runBlocking { repository.vendors(project).first().any { it.name == "Balaji Steels" } } }
         compose.waitUntil(15_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
-        await(hasText("Balaji Steels"))
+        compose.await(hasText("Balaji Steels"))
         val saved = runBlocking { repository.vendors(project).first().single { it.id == "steel" } }
         assertEquals("Balaji Steels" to "Delivers on Mondays", saved.name to saved.note)
     }
@@ -328,7 +320,7 @@ class SuppliersUiTest {
         openStatement("Sri Balaji Steel")
         // A wide window keeps the rail beside the statement.
         compose.onNode(hasText("Suppliers") and hasAnyAncestor(hasTestTag("nav"))).assertIsSelected().performClick()
-        await(hasTestTag("suppliers"))
+        compose.await(hasTestTag("suppliers"))
     }
 
     /**
@@ -350,7 +342,7 @@ class SuppliersUiTest {
             restoration.emulateSavedInstanceStateRestore()
         } finally { release.countDown() }
         runBlocking { export.join() }
-        await(loaded)
+        compose.await(loaded)
         compose.waitUntil(15_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
     }
 

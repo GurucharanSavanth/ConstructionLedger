@@ -3,6 +3,8 @@ package com.constructioncost.nativeapp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
+import com.constructioncost.nativeapp.data.repository.validateRecords
 import com.constructioncost.nativeapp.platform.LegacyImportMapper
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.domain.InstalmentInput
@@ -42,12 +44,12 @@ class LegacyImportMapperTest {
 
     @Test fun mappedExpenseAndPaymentReconcileInRoom() = runBlocking {
         val mapped = LegacyImportMapper(context).map(fixture())
-        assertEquals(11120L, mapped.recordedPaise)
-        assertEquals(4000L, mapped.paidPaise)
-        val lines = mapped.records.getJSONArray("expense_lines")
-        assertEquals(11120L, (0 until lines.length()).sumOf { lines.getJSONObject(it).getLong("amountPaise") })
+        fun total(table: String) = mapped.getJSONArray(table).let { rows -> (0 until rows.length()).sumOf { rows.getJSONObject(it).getLong("amountPaise") } }
+        assertEquals(11120L, total("expenses"))
+        assertEquals(4000L, total("payments"))
+        assertEquals(11120L, total("expense_lines"))
         val repository = LedgerRepository.inMemory(context)
-        try { repository.validateRecords(mapped.records) } finally { repository.close() }
+        try { repository.validateRecords(mapped) } finally { repository.close() }
     }
 
     @Test fun omittedQuantityUnitUsesRateUnitAndRemainsCalculableAfterImport() = runBlocking<Unit> {
@@ -63,7 +65,7 @@ class LegacyImportMapperTest {
                 .put("extras", 0).put("tax", 0).put("discount", 0).put("lines", JSONArray().put(line))
             val repository = LedgerRepository.inMemory(context)
             try {
-                repository.replaceRecords(LegacyImportMapper(context).map(source).records)
+                repository.replaceRecords(LegacyImportMapper(context).map(source))
                 val expense = repository.expense("legacy:bill:bill-1")!!
                 val imported = expense.lines.single()
                 assertEquals("kg", imported.quantityUnit)
@@ -81,7 +83,7 @@ class LegacyImportMapperTest {
             getJSONArray("bills").getJSONObject(0).getJSONArray("lines").getJSONObject(0)
                 .put("qty", JSONObject.NULL).put("rate", JSONObject.NULL).put("multiplier", JSONObject.NULL)
         }.toString())
-        val line = LegacyImportMapper(context).map(source).records.getJSONArray("expense_lines").getJSONObject(0)
+        val line = LegacyImportMapper(context).map(source).getJSONArray("expense_lines").getJSONObject(0)
         assertEquals(listOf(true, true, "1"), listOf(line.isNull("quantity"), line.isNull("rate"), line.getString("multiplier")))
     }
 
@@ -89,7 +91,7 @@ class LegacyImportMapperTest {
         val source = fixture().put("audit", JSONArray().put(JSONObject().put("id", "change-1").put("targetId", "").put("type", JSONObject.NULL)))
         source.getJSONArray("bills").getJSONObject(0).put("vendor", JSONObject.NULL).put("notes", JSONObject.NULL).put("invoice", JSONObject.NULL)
         source.getJSONArray("payments").getJSONObject(0).put("vendor", JSONObject.NULL).put("notes", JSONObject.NULL).put("reference", JSONObject.NULL)
-        val records = LegacyImportMapper(context).map(source).records
+        val records = LegacyImportMapper(context).map(source)
         val bill = records.getJSONArray("expenses").getJSONObject(0)
         assertEquals("", bill.getString("note"))
         assertEquals("", bill.getString("invoiceNumber"))
@@ -108,7 +110,7 @@ class LegacyImportMapperTest {
             .put("targetId", "removed-item").put("type", "delete").put("at", "2026-01-03T10:00:00Z").put("detail", "Original deleted value")))
         val repository = LedgerRepository.inMemory(context)
         try {
-            repository.replaceRecords(LegacyImportMapper(context).map(source).records)
+            repository.replaceRecords(LegacyImportMapper(context).map(source))
             val rows = mutableListOf<JSONObject>()
             repository.forEachExportRow("legacy-project") { table, row -> if (table == "audit_records" && row.getString("recordType") == "legacy") rows += row }
             assertEquals(1, rows.size)
@@ -123,7 +125,7 @@ class LegacyImportMapperTest {
             .put("sha256", "a".repeat(64)).put("importedAt", "2026-01-02T10:00:00Z")
             .put("category", "Drawing").put("status", "Approved for construction").put("revision", "R2")
             .put("work", "Foundation").put("place", "Ground floor").put("notes", "Engineer approval")))
-        val document = LegacyImportMapper(context).map(source).records.getJSONArray("attachments").getJSONObject(0)
+        val document = LegacyImportMapper(context).map(source).getJSONArray("attachments").getJSONObject(0)
         assertEquals("Drawing", document.getString("category"))
         assertEquals("Approved for construction", document.getString("status"))
         assertEquals("R2", document.getString("revisionLabel"))
@@ -139,7 +141,7 @@ class LegacyImportMapperTest {
             val files = ids.zip(listOf("", "image/jpeg", "image/webp")).map { (id, type) -> JSONObject().put("id", id).put("name", "$id.jpg")
                 .put("type", type).put("size", webp.length()).put("sha256", DocumentPolicy.sha256(webp)) }
             fun types(originals: Map<String, File>) = LegacyImportMapper(context).map(fixture().put("files", JSONArray(files)), originals)
-                .records.getJSONArray("attachments").let { rows -> List(rows.length()) { rows.getJSONObject(it).getString("mimeType") } }
+                .getJSONArray("attachments").let { rows -> List(rows.length()) { rows.getJSONObject(it).getString("mimeType") } }
             assertEquals(listOf("application/octet-stream", "application/octet-stream", "image/webp"), types(ids.associateWith { webp }))
             assertEquals("application/octet-stream", types(emptyMap()).first())
         } finally { webp.delete() }
@@ -156,7 +158,7 @@ class LegacyImportMapperTest {
             "The plans of contract Masonry add up to ${Money.format(24000L)}, more than its ${Money.format(20000L)}.\n" +
             "Correct this in the web app and export again.", refused.message)
         source.getJSONArray("plans").getJSONObject(0).put("cancelled", true).put("vendor", "")
-        assertEquals(2, LegacyImportMapper(context).map(source).records.getJSONArray("instalments").length())
+        assertEquals(2, LegacyImportMapper(context).map(source).getJSONArray("instalments").length())
     }
 
     @Test fun contractCalculationsTheWebAcceptsCanBeReadHere() = runBlocking<Unit> {
@@ -165,7 +167,7 @@ class LegacyImportMapperTest {
         for ((calculation, rate) in listOf(grouped to "100", direct to null)) {
             val source = fixture().put("contracts", JSONArray().put(JSONObject().put("id", "contract-1").put("title", "Masonry")
                 .put("amount", 2_000_000L).put("date", "2026-01-02").put("calculation", calculation)))
-            val records = LegacyImportMapper(context).map(source).records
+            val records = LegacyImportMapper(context).map(source)
             val stored = records.getJSONArray("commitments").getJSONObject(0).getString("calculationJson")
             assertEquals(rate, stored.takeIf { it.isNotEmpty() }?.let { JSONObject(it).getString("rate") })
             val repository = LedgerRepository.inMemory(context)
@@ -178,7 +180,7 @@ class LegacyImportMapperTest {
         source.getJSONArray("bills").getJSONObject(0).put("invoice", "INV-204")
         source.put("plans", JSONArray().put(JSONObject().put("id", "plan").put("title", "Engineer instalment")
             .put("amount", 2500000L).put("due", "2026-02-01").put("remind", 0)))
-        val mapped = LegacyImportMapper(context).map(source).records
+        val mapped = LegacyImportMapper(context).map(source)
         assertEquals("INV-204", mapped.getJSONArray("expenses").getJSONObject(0).getString("invoiceNumber"))
         assertEquals(true, mapped.getJSONArray("instalments").getJSONObject(0).getBoolean("remind"))
         assertEquals(0, mapped.getJSONArray("reminders").getJSONObject(0).getInt("leadDays"))
@@ -190,7 +192,7 @@ class LegacyImportMapperTest {
             .put("amount", 2500000L).put("due", "2026-02-01").put("remind", 2)))
         val repository = LedgerRepository.inMemory(context)
         try {
-            repository.replaceRecords(LegacyImportMapper(context).map(source).records)
+            repository.replaceRecords(LegacyImportMapper(context).map(source))
             val plan = repository.instalments("legacy-project").first().single()
             repository.saveInstalment(InstalmentInput(plan.id, "legacy-project", "Engineer instalment", 2400000L, "2026-02-01",
                 remind = true, revision = plan.revision, reminderDays = 5))

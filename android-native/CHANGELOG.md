@@ -37,11 +37,15 @@ Entries and money
 - A budget of 0 is shown as not set in the workbook and PDF too.
 - A kept entry in an archived project says to unarchive the project.
 - A line with no amount no longer changes which category the other lines are read as having.
+- Before an advance is applied to a bill that has a planned payment, the app says the plan stays due and to cancel it if the advance covers it.
+- Editing a contract says that a changed category is changed on every instalment, also on one set by itself.
+- A deleted bill keeps its row in the workbook's Bills sheet with the amount left blank, so adding up the column is right.
 
 Backup, restore and import
 - A restore that fails leaves the ledger and its originals as they were, also from the Recovery screen. A phone left on that screen by the earlier fault gets its ledger back with Retry.
 - A full phone at start no longer locks a healthy ledger.
 - A failed or abandoned backup leaves no broken file under the backup's name, and half-finished copies from a stopped import or restore are cleared at the next start.
+- On Android 8, checking a backup left a copy of its ledger in the app's private storage each time. It no longer does, and copies already left are removed at the next start.
 - "Back up everything" says that kept camera photos are not in it; unreadable settings no longer block a backup.
 - Deleting a project permanently also removes what was imported for it.
 - Web backups with a file of no type, a plan under another supplier than its contract, or plans above the contract import or name the record that stops them.
@@ -49,13 +53,19 @@ Backup, restore and import
 - Bringing in a web backup keeps the phone's reminder and archive settings, and reads an empty value there as empty, not as the word "null".
 - A restore from the Recovery screen that is stopped just after saving keeps what it restored, and edits kept from before it cannot overwrite it.
 - Web backup pickers also accept files a provider labels as x-zip-compressed.
+- On Android 8 to 10, a power cut during the very first restore could leave an empty note behind that stopped every later restore. No ledger was lost by it, and it can no longer happen.
 
 Phone and screens
+- "Save entry" on the review page stays where it is while the keyboard closes, so a quick tap no longer misses it.
+- Sections open at once instead of growing. On a slow phone the growing could restart on every frame and keep the screen redrawing.
 - In-app updates work on Android 9 and 10. Those phones need this release installed over the app by hand once.
 - System buttons stay visible on Android 8 to 14, dialogs scroll, long messages open in a box, and large text, right-to-left languages and screen readers are corrected.
 - A slow outside file can be cancelled. Files keep their own names when opened in or saved for another app.
 - The reminder status in Settings is true, a restore keeps reminders on, and the work timer no longer follows changes to the phone's clock.
 - The update check repeats after 12 hours or a failed attempt.
+- On older phones: CSV files open in the app and keep their ending in an Excel package (Android 8 to 10), a second CSV export on one day keeps its ending (8 and 9), very long receipts and PDF pages are drawn (8), and amounts have no gap after the rupee sign (8). Android 8 itself shows no more PDFs after one that is locked or damaged; the app now says so, and what to do, instead of calling a good file damaged.
+- Before Android 15 a filled-in PDF form is drawn empty by the system. The viewer now says so and offers Open with.
+- Turning reminders on says so when Android has the app's notifications turned off, also on Android 8 to 12.
 
 Large projects
 - Bills, suppliers, Today, searches, exports, category merges and material grouping read only what they show. The whole ledger is checked once per start of the app, not on every screen.

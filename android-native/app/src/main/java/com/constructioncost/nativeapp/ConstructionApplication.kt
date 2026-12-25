@@ -48,7 +48,8 @@ class ConstructionApplication : Application() {
         super.onCreate()
         val cutoff = System.currentTimeMillis()
         CoroutineScope(Dispatchers.IO).launch {
-            try { DocumentPolicy.cleanupArchiveStaging(cacheDir, cutoff) }
+            // On Android 8 earlier versions left the copies they checked among the databases.
+            try { listOf(cacheDir, getDatabasePath(LedgerRecoveryStateStore.DATABASE_NAME).parentFile!!).forEach { DocumentPolicy.cleanupArchiveStaging(it, cutoff) } }
             catch (failure: Exception) { Log.w("BuildLedger", "Interrupted archive cleanup failed: ${failure.javaClass.simpleName}") }
         }
     }

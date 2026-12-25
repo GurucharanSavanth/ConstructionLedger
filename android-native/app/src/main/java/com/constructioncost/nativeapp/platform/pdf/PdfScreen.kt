@@ -3,6 +3,8 @@ package com.constructioncost.nativeapp.platform.pdf
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -11,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onSizeChanged
@@ -26,17 +29,28 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.withContext
-import kotlin.math.min
+import java.io.IOException
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+@Volatile private var oneDidNotOpen = false
+
+/** After one PDF that is locked or damaged, Android 8 gives the same error for every other one until the app is started again. */
+internal fun openPdfRenderer(descriptor: ParcelFileDescriptor): PdfRenderer = try { PdfRenderer(descriptor) } catch (failure: Exception) {
+    if (oneDidNotOpen) throw IOException("Android 8 shows no PDF after one that was locked or damaged. " +
+        "Your file is kept as it was. Use Open with, or close the app fully and start it again.", failure)
+    oneDidNotOpen = Build.VERSION.SDK_INT < 28
+    throw failure
+}
 
 internal suspend fun renderPdfPage(renderer: PdfRenderer, page: Int, width: Int, zoom: Float): Bitmap {
     currentCoroutineContext().ensureActive()
     require(page in 0 until renderer.pageCount) { "Page no longer exists." }
     return renderer.openPage(page).use { sheet ->
         val wanted = (width * 2.5f * zoom).roundToInt().coerceAtLeast(1)
-        val scale = min(wanted.toFloat() / sheet.width,
-            sqrt(8_000_000f / (sheet.width.toFloat() * sheet.height)))
+        // The last is the longest side a small graphics chip draws on Android 8; past it the page is blank.
+        val scale = minOf(wanted.toFloat() / sheet.width,
+            sqrt(8_000_000f / (sheet.width.toFloat() * sheet.height)), 4096f / maxOf(sheet.width, sheet.height))
         val pixels = createBitmap((sheet.width * scale).roundToInt().coerceAtLeast(1),
             (sheet.height * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         try {
@@ -50,7 +64,7 @@ internal suspend fun renderPdfPage(renderer: PdfRenderer, page: Int, width: Int,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PdfScreen(info: AttachmentInfo, store: AttachmentStore, onBack: () -> Unit) {
+fun PdfScreen(info: AttachmentInfo, store: AttachmentStore, external: () -> Unit, onBack: () -> Unit) {
     var page by rememberSaveable(info.id) { mutableIntStateOf(0) }
     var zoom by rememberSaveable(info.id) { mutableFloatStateOf(1f) }
     var pageCount by remember(info.id) { mutableIntStateOf(0) }
@@ -67,7 +81,7 @@ fun PdfScreen(info: AttachmentInfo, store: AttachmentStore, onBack: () -> Unit) 
             withContext(Dispatchers.IO) {
                 // Immutable originals are verified once; this session owns the descriptor and renderer until exit.
                 store.openPdf(info).use { descriptor ->
-                    PdfRenderer(descriptor).use { renderer ->
+                    openPdfRenderer(descriptor).use { renderer ->
                         require(renderer.pageCount > 0) { "PDF has no pages." }
                         withContext(Dispatchers.Main) { pageCount = renderer.pageCount }
                         snapshotFlow { Triple(page, zoom, currentWidth) }.filter { it.third > 0 }
@@ -104,6 +118,11 @@ fun PdfScreen(info: AttachmentInfo, store: AttachmentStore, onBack: () -> Unit) 
                 TextButton(onClick = { zoom = (zoom - 0.25f).coerceAtLeast(1f) }, enabled = zoom > 1f) { Text("Zoom out") }
                 Text("${(zoom * 100).roundToInt()}%")
                 TextButton(onClick = { zoom = (zoom + 0.25f).coerceAtMost(3f) }, enabled = zoom < 3f) { Text("Zoom in") }
+            }
+            // Before Android 15 the system draws a filled-in form as an empty one.
+            if (Build.VERSION.SDK_INT < 35) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Filled-in form fields may not show here.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(external) { Text("Open with") }
             }
             error?.let { Text(it, Modifier.padding(20.dp), color = MaterialTheme.colorScheme.error) }
             if (bitmap == null && error == null) LinearProgressIndicator(Modifier.fillMaxWidth())

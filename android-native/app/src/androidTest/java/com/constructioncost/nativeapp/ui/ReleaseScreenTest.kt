@@ -4,13 +4,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -19,33 +15,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ReleaseScreenTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     private fun model(): LedgerViewModel {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         runBlocking { repository.ensureDefaultProject() }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("test", vm)
-        }
-        compose.waitUntil(5_000) { vm.state.value.ready }
-        return vm
+        return ledger.model()
     }
 
     /** The name and budget form opens from its row in Settings. */
@@ -58,7 +39,7 @@ class ReleaseScreenTest {
     @Test fun reminderToggleWaitsForPlatformPermissionResult() {
         val vm = model()
         val requests = mutableListOf<Boolean>()
-        compose.setContent { MaterialTheme { SettingsScreen(vm, actions.copy(setReminders = { requests += it })) } }
+        compose.setContent { MaterialTheme { SettingsScreen(vm, noActions.copy(setReminders = { requests += it })) } }
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Remind me before a payment is due"))
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Remind me before a payment is due").fetchSemanticsNodes().isNotEmpty() }
@@ -74,7 +55,7 @@ class ReleaseScreenTest {
         val original = runBlocking { repository.projects.first().single() }
         runBlocking { repository.saveProject(ProjectInfo("other", "Other project", budgetPaise = 25_000)) }
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { MaterialTheme { SettingsScreen(vm, actions) } }
+        restoration.setContent { MaterialTheme { SettingsScreen(vm, noActions) } }
         openNameAndBudget()
         compose.onNodeWithText("Project name").performTextReplacement("Unsaved house name")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
@@ -112,7 +93,7 @@ class ReleaseScreenTest {
                 amountPaise = 50_025, date = "2026-10-26", allocations = listOf(PaymentAllocationInput("restored-cost", 50_025))))
         }
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { MaterialTheme { SettingsScreen(vm, actions) } }
+        restoration.setContent { MaterialTheme { SettingsScreen(vm, noActions) } }
         openNameAndBudget()
         compose.onNodeWithText("Project name").performTextReplacement("Stale house edit")
         compose.onNodeWithText("Project budget (₹)").performTextReplacement("1234.56")
@@ -145,7 +126,7 @@ class ReleaseScreenTest {
         val vm = model()
         val project = runBlocking { repository.projects.first().single() }
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { MaterialTheme { ProjectsScreen(vm, actions) } }
+        restoration.setContent { MaterialTheme { ProjectsScreen(vm, noActions) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit", substring = false).performScrollTo().performClick()
         // Edit itself opens the form and brings it into view.
@@ -170,7 +151,7 @@ class ReleaseScreenTest {
     @Test fun zeroBudgetShowsUnsetStateWithoutNullPercentage() {
         model()
         runBlocking { repository.saveProject(repository.projects.first().single().copy(budgetPaise = 0)) }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction()).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Set a budget"))
         compose.onNodeWithText("Set a budget").assertExists()
@@ -185,7 +166,7 @@ class ReleaseScreenTest {
                 allocations = listOf(PaymentAllocationInput("bill", 4_000))))
         }
         var replacement = ""
-        compose.setContent { MaterialTheme { DetailScreen(vm, "cash", "PAYMENT", actions, {}, { id, _ -> replacement = id }) } }
+        compose.setContent { MaterialTheme { DetailScreen(vm, "cash", "PAYMENT", noActions, {}, { id, _ -> replacement = id }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit payment").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit payment").performClick()
         compose.waitUntil(10_000) { compose.onAllNodes(hasText("What it should be") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
@@ -212,7 +193,7 @@ class ReleaseScreenTest {
         runBlocking { repository.savePayment(PaymentInput("correction", projectId = "default-project",
             amountPaise = 10_000, date = "2026-01-01")) }
         val restoration = StateRestorationTester(compose)
-        restoration.setContent { MaterialTheme { DetailScreen(vm, "correction", "PAYMENT", actions, {}, { _, _ -> }) } }
+        restoration.setContent { MaterialTheme { DetailScreen(vm, "correction", "PAYMENT", noActions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Edit payment").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Edit payment").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("What it should be").fetchSemanticsNodes().isNotEmpty() }
@@ -237,7 +218,7 @@ class ReleaseScreenTest {
         model()
         runBlocking { repository.savePayment(PaymentInput("payment/%?#", projectId = "default-project",
             amountPaise = 10_000, date = "2026-01-01", reference = "Reserved payment route")) }
-        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        compose.setContent { BuildLedgerApp(repository, noActions, preferences.preferences.store) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Ledger").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Ledger").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Group by").fetchSemanticsNodes().isNotEmpty() }
@@ -305,6 +286,25 @@ class ReleaseScreenTest {
         assertEquals(60_100L, runBlocking { repository.summary("default-project").first().paidPaise })
     }
 
+    @Test fun anAdvanceOnABillWithAPlanSaysThePlanStaysDue() {
+        val vm = model()
+        runBlocking {
+            repository.saveInstalment(InstalmentInput(id = "plan", projectId = "default-project", title = "Second slab", amountPaise = 10_000, dueDate = "2026-02-01"))
+            repository.saveExpense(ExpenseInput(id = "planned", projectId = "default-project", description = "Slab work", amountPaise = 10_000, date = "2026-01-01", instalmentId = "plan"))
+            repository.saveExpense(ExpenseInput(id = "plain", projectId = "default-project", description = "Loose sand", amountPaise = 10_000, date = "2026-01-01"))
+            repository.savePayment(PaymentInput(id = "advance", projectId = "default-project", amountPaise = 20_000, date = "2026-01-02"))
+        }
+        compose.setContent { MaterialTheme { ApplyAdvance(vm) } }
+        val warning = hasText("\"Second slab\" stays due", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Slab work").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Slab work").performClick()
+        compose.waitUntil(10_000) { runCatching { compose.onNodeWithTag("apply-advance").performScrollToNode(warning) }.isSuccess }
+        compose.onNodeWithTag("apply").performClick()
+        compose.waitUntil(10_000) { runBlocking { repository.summary("default-project").first().outstandingPaise } == 10_000L }
+        // The warning is true: the bill is settled and its plan is not.
+        assertEquals(10_000L, runBlocking { repository.instalments("default-project").first().single().outstandingPaise })
+    }
+
     @Test fun advanceCostSelectionSurvivesSearchAndPagination() {
         val vm = model()
         runBlocking {
@@ -361,7 +361,7 @@ class ReleaseScreenTest {
                     projectId = "default-project", title = "Foundation instalment", amountPaise = 10_000, dueDate = "2026-02-01"))))
             repository.archiveCommitment("contract", 0)
         }
-        compose.setContent { MaterialTheme { DetailScreen(vm, "contract", "COMMITMENT", actions, {}, { _, _ -> }) } }
+        compose.setContent { MaterialTheme { DetailScreen(vm, "contract", "COMMITMENT", noActions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Foundation contract").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Foundation contract").assertExists()
         compose.onNodeWithText("1 January 2026 · Archived").assertExists()
@@ -376,7 +376,7 @@ class ReleaseScreenTest {
         val vm = model()
         runBlocking { repository.saveExpense(ExpenseInput(id = "cost", projectId = "default-project", description = "Cost to void",
             amountPaise = 10_000, date = "2026-01-01")) }
-        compose.setContent { MaterialTheme { DetailScreen(vm, "cost", "EXPENSE", actions, {}, { _, _ -> }) } }
+        compose.setContent { MaterialTheme { DetailScreen(vm, "cost", "EXPENSE", noActions, {}, { _, _ -> }) } }
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Cost to void").fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Delete bill"))
         compose.onNodeWithText("Delete bill").performClick()

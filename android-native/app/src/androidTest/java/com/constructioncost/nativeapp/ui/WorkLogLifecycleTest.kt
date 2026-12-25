@@ -4,55 +4,37 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import com.constructioncost.nativeapp.data.repository.replaceRecords
 import com.constructioncost.nativeapp.domain.ActivityNote
 import com.constructioncost.nativeapp.domain.AttachmentInfo
 import com.constructioncost.nativeapp.domain.ProjectInfo
-import com.constructioncost.nativeapp.platform.UiActions
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WorkLogLifecycleTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
     @Test fun deletedSourceKeepsEditedInputsThroughRestorationAndRejectedUiSave() = exercise(false)
     @Test fun restoredAwaySourceKeepsPersistedDraftThroughViewModelRestartAndRejectedUiSave() = exercise(true)
 
     @Test fun aSavedLogGoesOnFromItsTimeAndResetTakesTheTimeOutOfTheNote() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         val log = ActivityNote("work-log", "project", "Slab", "2026-11-11", "Cured\nWork duration: 9600 seconds\nTwo masons left early")
         runBlocking { repository.saveProject(ProjectInfo("project", "Build")); repository.saveNote(log) }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("work-log", vm)
-        }
-        compose.waitUntil(10_000) { vm.state.value.ready }
+        val vm = ledger.model()
         compose.runOnUiThread { vm.editNote(log) {} }
         compose.waitUntil(10_000) { vm.state.value.draft.get("timerSeconds") == "9600" }
         val running = vm.state.value.draft.with("timerStarted", "10000")
         assertEquals("Cured\nTwo masons left early\nWork duration: 9605 seconds", LedgerViewModel.finishTimer(running, TimerClock(15_000)).get("note"))
-        compose.setContent { MaterialTheme { EntryScreen(vm, actions, {}) } }
+        compose.setContent { MaterialTheme { EntryScreen(vm, noActions, {}) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Reset").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Reset").performClick()
         compose.waitUntil(10_000) { vm.state.value.draft.get("timerSeconds") == "0" }
@@ -65,8 +47,6 @@ class WorkLogLifecycleTest {
     }
 
     private fun exercise(restore: Boolean) {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         val original = ActivityNote("work-log", "project", "Site visit", "2026-11-11", "Original notes")
         val beforeNote = runBlocking {
             repository.saveProject(ProjectInfo("project", "Build"))
@@ -76,16 +56,11 @@ class WorkLogLifecycleTest {
             repository.linkAttachment("file", noteId = original.id)
             snapshot
         }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("work-log", vm)
-        }
-        compose.waitUntil(10_000) { vm.state.value.ready }
+        var vm = ledger.model()
         compose.runOnUiThread { vm.editNote(original) {} }
         val restoration = StateRestorationTester(compose)
         var successfulSaves = 0
-        restoration.setContent { MaterialTheme { EntryScreen(vm, actions, { successfulSaves++ }) } }
+        restoration.setContent { MaterialTheme { EntryScreen(vm, noActions, { successfulSaves++ }) } }
         showWhatWasDone()
         compose.onNodeWithText("What was done?").performTextReplacement("Retained site edit")
         val retained = vm.state.value.draft
@@ -95,14 +70,7 @@ class WorkLogLifecycleTest {
         runBlocking {
             if (restore) repository.replaceRecords(beforeNote) else repository.deleteNote(original.id, 0)
         }
-        if (restore) {
-            compose.runOnUiThread {
-                models.clear()
-                vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-                models.put("restarted-work-log", vm)
-            }
-            compose.waitUntil(10_000) { vm.state.value.ready }
-        }
+        if (restore) vm = ledger.model()
         restoration.emulateSavedInstanceStateRestore()
         showWhatWasDone()
         compose.onNodeWithText("What was done?").assertTextContains("Retained site edit")

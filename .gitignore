@@ -42,7 +42,7 @@ keystore.properties
 *.log
 __pycache__/
 *.backup.zip
-# Backups and exports under the names the app gives them; the converter fixtures are synthetic.
+# Backups and exports under the names the app gives them; the converter/ test fixtures are synthetic.
 *.blbackup
 !/android-native/app/src/androidTest/assets/converter/*.blbackup
 BuildLedger-*.zip

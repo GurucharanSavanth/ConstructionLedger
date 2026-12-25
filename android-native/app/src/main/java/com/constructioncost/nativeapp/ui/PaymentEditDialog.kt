@@ -111,10 +111,7 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
                             Modifier.padding(horizontal = 10.dp), color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                         if (noteOpen || note.isNotBlank()) BillCard { Field("Note", note, { noteOpen = true; note = it }, multiline = true, enabled = !state.saving) }
                         else PayAddChips(listOf("Note" to { noteOpen = true }))
-                        TextButton(dismiss, Modifier.heightIn(min = 48.dp), enabled = !state.saving,
-                            colors = ButtonDefaults.textButtonColors(contentColor = WebColors.alertText)) {
-                            Text("Cancel", style = MaterialTheme.typography.titleMedium)
-                        }
+                        QuietDanger("Cancel", enabled = !state.saving, onClick = dismiss)
                     }
                     SaveBar {
                         // Announced when it appears: a refused review changes nothing else on screen.

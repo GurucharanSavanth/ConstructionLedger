@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.constructioncost.nativeapp.domain.*
+import kotlinx.coroutines.flow.first
 
 /**
  * Puts money already paid onto an unpaid bill. It posts no new cash. A set [amountPaise] means a supplier's Apply opened it:
@@ -36,6 +37,12 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
     var picker by rememberSaveable(project) { mutableStateOf("") }
     val selected = payments.firstOrNull { it.id == source }
     val bill = if (target.isBlank()) null else ledgerLookup(vm, target) { vm.repository.expenseRow(target) }?.value
+    // Applying an advance pays the bill only; the payment planned for it stays due.
+    val plan = if (target.isBlank()) null else ledgerLookup(vm, target, project) {
+        vm.repository.expense(target)?.instalmentId?.let { id ->
+            vm.repository.instalments(project).first().firstOrNull { it.id == id && !it.cancelled && it.outstandingPaise > 0 }
+        }
+    }?.value
     // Before a source is chosen, a supplier's Apply already limits the bills to that supplier's and unnamed ones.
     val owner = if (selected != null) selected.vendorId else if (amountPaise != null) supplier else null
     val loaded = remember(project, owner) { vm.repository.expenses(project, ExpenseFilter(status = "OUTSTANDING", payableTo = owner), 3, 0) }.readLedger(vm)
@@ -134,6 +141,12 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
                 }
                 if (bill != null && value != null && !overBill) item(key = "after") {
                     PayBillAfter("This bill, after applying", billAfter(bill.amountPaise, bill.settledPaise, bill.outstandingPaise, value))
+                }
+                if (plan != null) item(key = "plan") {
+                    PayNotice(WebColors.alert) {
+                        Text("The planned payment \"${plan.title}\" stays due after this. If the advance covers it, cancel the plan so it is not paid twice.",
+                            color = WebColors.alertInk)
+                    }
                 }
                 if (!two && figuresInList && figures.isNotEmpty()) item(key = "figures") { BillCard { SaveColumns(figures) } }
             }

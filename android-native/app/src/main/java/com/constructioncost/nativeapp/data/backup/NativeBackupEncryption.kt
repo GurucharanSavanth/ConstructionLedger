@@ -1,6 +1,7 @@
 package com.constructioncost.nativeapp.data.backup
 
 import java.io.DataInputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -41,16 +42,8 @@ internal object NativeBackupEncryption {
     }
 
     /** Reads only the first bytes, so a picked archive is told apart before any of it is copied. A shorter stream is not encrypted. */
-    fun isEncrypted(input: InputStream): Boolean {
-        val head = ByteArray(magic.size)
-        var read = 0
-        while (read < head.size) {
-            val count = input.read(head, read, head.size - read)
-            if (count < 0) return false
-            read += count
-        }
-        return head.contentEquals(magic)
-    }
+    fun isEncrypted(input: InputStream): Boolean =
+        try { ByteArray(magic.size).also { DataInputStream(input).readFully(it) }.contentEquals(magic) } catch (_: EOFException) { false }
 
     fun encrypt(source: File, destination: File, password: String) {
         checkFiles(source, destination, password)

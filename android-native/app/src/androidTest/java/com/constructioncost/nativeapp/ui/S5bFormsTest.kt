@@ -1,8 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -12,13 +10,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
-import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
-import com.constructioncost.nativeapp.platform.UiActions
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlin.math.abs
@@ -28,54 +21,37 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 
 /** The redrawn payment and contract forms: what they link, what they show before saving and the exact paise they post. */
 @RunWith(AndroidJUnit4::class)
 class S5bFormsTest {
     @get:Rule(order = 0) val preferences = TestPreferencesRule()
-    private lateinit var repository: LedgerRepository
-    private val models = ViewModelStore()
-    @get:Rule(order = 1) val cleanup = object : ExternalResource() {
-        override fun after() { models.clear(); if (::repository.isInitialized) repository.close() }
-    }
+    private val repository get() = ledger.repository
+    @get:Rule(order = 1) val ledger = LedgerRule(preferences)
     @get:Rule(order = 2) val compose = createComposeRule()
-    private val actions = UiActions(importDocument = {}, viewDocument = {}, shareDocument = {}, exportDocument = {},
-        renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
-        importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
     private var saved = 0
     private var onScreen by mutableStateOf(true)
 
     private fun open(kind: String, fontScale: Float = 1f, shrink: Float = 1f, appFont: Boolean = false): LedgerViewModel {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
         runBlocking {
             repository.ensureDefaultProject()
             repository.saveExpense(ExpenseInput(id = "bill", projectId = "default-project", description = "Cement, 40 bags",
                 amountPaise = 1_680_000, date = "2026-01-05"))
         }
-        lateinit var vm: LedgerViewModel
-        compose.runOnUiThread {
-            vm = LedgerViewModel(context, repository, SavedStateHandle(), preferences.preferences.store)
-            models.put("forms", vm)
-        }
-        compose.waitUntil(10_000) { vm.state.value.ready }
+        val vm = ledger.model()
         compose.runOnUiThread { vm.openNewEntry(kind) {} }
         compose.waitUntil(10_000) { vm.state.value.draft.kind == kind }
         compose.setContent {
             // Below 1 the same screen holds more dp, as a tablet does.
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density * shrink, fontScale)) {
-                val form = @Composable { if (onScreen) EntryScreen(vm, actions, { saved++ }) }
+                val form = @Composable { if (onScreen) EntryScreen(vm, noActions, { saved++ }) }
                 if (appFont) WebTheme(form) else MaterialTheme { form() }
             }
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithTag("pay-form").fetchSemanticsNodes().isNotEmpty() }
         return vm
     }
-
-    private fun await(matcher: SemanticsMatcher) =
-        compose.waitUntil(10_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
 
     private fun show(matcher: SemanticsMatcher) = compose.onNodeWithTag("pay-form").performScrollToNode(matcher)
 
@@ -88,7 +64,7 @@ class S5bFormsTest {
     @Test fun payingPartOfABillShowsWhatRemainsAndPostsExactlyThat() {
         val vm = open("Payment")
         tab("A bill")
-        await(hasText("Cement, 40 bags"))
+        compose.await(hasText("Cement, 40 bags"))
         show(hasText("Cement, 40 bags"))
         compose.onNodeWithText("Cement, 40 bags").performClick()
         compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
@@ -119,7 +95,7 @@ class S5bFormsTest {
     @Test fun payingInAdvanceDropsTheChosenBill() {
         val vm = open("Payment")
         tab("A bill")
-        await(hasText("Cement, 40 bags"))
+        compose.await(hasText("Cement, 40 bags"))
         show(hasText("Cement, 40 bags"))
         compose.onNodeWithText("Cement, 40 bags").performClick()
         compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
@@ -145,7 +121,7 @@ class S5bFormsTest {
                 amountPaise = 100_000, date = "2026-01-06", vendorId = "tiler"))
         }
         fun pick(name: String, id: String) {
-            await(hasText(name))
+            compose.await(hasText(name))
             show(hasText(name))
             compose.onNodeWithText(name).performClick()
             compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == id }
@@ -187,14 +163,14 @@ class S5bFormsTest {
         tab("A plan")
         show(hasText("Is there a bill for this work?"))
         compose.onNodeWithText("Is there a bill for this work?").performClick()
-        await(hasText("Cement, 40 bags"))
+        compose.await(hasText("Cement, 40 bags"))
         compose.onNodeWithText("Floor tiles").assertDoesNotExist()
         compose.onNodeWithText("Close").performClick()
         // Leaving the form and coming back to the kept draft stays on the same tab.
         compose.runOnUiThread { onScreen = false }
         compose.waitForIdle()
         compose.runOnUiThread { onScreen = true }
-        await(hasTestTag("pay-form"))
+        compose.await(hasTestTag("pay-form"))
         show(hasText("Is there a bill for this work?"))
     }
 
@@ -238,7 +214,7 @@ class S5bFormsTest {
         }
         compose.runOnUiThread { vm.editInstalment(plan) {} }
         compose.waitUntil(10_000) { vm.state.value.draft.id == "slab" && !vm.state.value.saving }
-        await(hasText("₹4,000 is already paid on this plan."))
+        compose.await(hasText("₹4,000 is already paid on this plan."))
         show(hasText("Cannot be changed after a payment."))
         compose.runOnUiThread { vm.field("amount", "3000") }
         compose.onNodeWithText("Review changes").performClick()
@@ -266,7 +242,9 @@ class S5bFormsTest {
         val last = bounds(hasText("${due.format(day)}, due"))
         val startDot = line.left + width * .66f
         val dueDot = line.left + width * .82f
-        assertTrue("$last is not centred on its dot at $dueDot", abs(((last.left + last.right) / 2 - dueDot).value) < 2)
+        // On a narrow screen large words stop at the edge of the line instead of running off it.
+        val centred = minOf(dueDot, line.right - (last.right - last.left) / 2)
+        assertTrue("$last is not centred on its dot at $dueDot", abs(((last.left + last.right) / 2 - centred).value) < 2)
         assertTrue("$start is not under its dot at $startDot", start.left <= startDot && start.right >= startDot)
         assertTrue("$start covers $last", start.right <= last.left || start.top >= last.bottom)
     }
@@ -277,7 +255,7 @@ class S5bFormsTest {
     @Test fun atLargerTextTheBillsAmountGoesUnderItsName() {
         open("Payment", 2f)
         tab("A bill")
-        await(hasText("Cement, 40 bags"))
+        compose.await(hasText("Cement, 40 bags"))
         show(hasText("Cement, 40 bags"))
         val name = compose.onNodeWithText("Cement, 40 bags", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val amount = compose.onNodeWithText(Money.format(1_680_000), useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -287,18 +265,18 @@ class S5bFormsTest {
     @Test fun besideAFilledFormTheEmptySlipSaysWhy() {
         val vm = open("Payment", shrink = .3f)
         tab("A bill")
-        await(hasText("Cement, 40 bags"))
+        compose.await(hasText("Cement, 40 bags"))
         show(hasText("Cement, 40 bags"))
         compose.onNodeWithText("Cement, 40 bags").performClick()
         compose.waitUntil(10_000) { vm.state.value.draft.get("expense") == "bill" }
         show(hasText("How much did you pay?"))
         compose.onNodeWithText("How much did you pay?").performTextReplacement("900000")
-        await(hasText("That is more than", substring = true) and hasAnyAncestor(hasTestTag("live-slip")))
+        compose.await(hasText("That is more than", substring = true) and hasAnyAncestor(hasTestTag("live-slip")))
     }
 
     @Test fun onAWideScreenANewEntryIsKeptOnThisDevice() {
         open("Payment", shrink = .3f)
-        await(hasText("Kept on this device as you type"))
+        compose.await(hasText("Kept on this device as you type"))
     }
 
     @Test fun aContractShowsItsInstalmentsAndRefusesRowsThatDoNotAddUp() {
@@ -327,6 +305,24 @@ class S5bFormsTest {
         val instalments = runBlocking { repository.instalments("default-project").first() }
         assertEquals(listOf(100_000L, 100_000L, 100_000L), instalments.map { it.amountPaise })
         assertEquals(0L, runBlocking { repository.summary("default-project").first().paidPaise })
+    }
+
+    @Test fun editingAContractSaysItsCategoryReachesEveryInstalment() {
+        val vm = open("Contract")
+        val warning = hasText("changed on every instalment", substring = true)
+        compose.runOnUiThread { vm.field("COST", "head") }
+        compose.waitForIdle()
+        compose.onNode(warning).assertDoesNotExist()
+        val contract = runBlocking {
+            repository.saveClassification(ClassificationInfo("head", "default-project", "Wiring", "COST_HEAD"))
+            repository.saveCommitment(CommitmentInput("roof", "default-project", "Roof work", 100_000, "2026-01-01", classificationIds = listOf("head"),
+                schedules = listOf(InstalmentInput("one", "default-project", "First", 100_000, "2030-01-01", classificationIds = listOf("head")))))
+            repository.commitments("default-project").first().single()
+        }
+        val plans = runBlocking { repository.instalments("default-project").first() }
+        compose.runOnUiThread { vm.editCommitment(contract, plans) {}; vm.confirmDraftReplacement() }
+        compose.waitUntil(10_000) { vm.state.value.draft.id == "roof" && !vm.state.value.saving }
+        compose.waitUntil(10_000) { runCatching { show(warning) }.isSuccess }
     }
 
     @Test fun aContractOffersUnitsByTheirNames() {

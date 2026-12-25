@@ -165,7 +165,7 @@ class MainActivity : ComponentActivity() {
         if (uri != null && password.isBlank()) { message("Re-enter the legacy recovery password after rotation or restart"); return@registerForActivityResult }
         if (uri != null) operations.inspectLegacy(uri, password)
     }
-    private val exportCsv = registerForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+    private val exportCsv = registerForActivityResult(SaveCopy()) { uri ->
         if (uri != null) operations.exportCsv(uri, exportProject)
     }
     private val exportPdf = registerForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -182,7 +182,7 @@ class MainActivity : ComponentActivity() {
         val name = pendingPhotoName.also { pendingPhotoName = null }
         val project = pendingPhotoProject.also { pendingPhotoProject = null }
         if (name == null) return@registerForActivityResult
-        val temporary = try { captureFile(name) } catch (failure: Exception) {
+        val temporary = try { CameraCaptures(this).resolveExisting(name) } catch (failure: Exception) {
             message(failure.message ?: "Camera photo could not be recovered")
             return@registerForActivityResult
         }
@@ -271,7 +271,7 @@ class MainActivity : ComponentActivity() {
                 }
                 else if (pdf.mimeType == "application/pdf") {
                     BackHandler { viewedPdf = null }
-                    PdfScreen(pdf, documents) { viewedPdf = null }
+                    PdfScreen(pdf, documents, { lifecycleScope.launch { launchSafe { viewExternal(pdf) } } }) { viewedPdf = null }
                 } else DocumentPreviewScreen(pdf, documents, { viewedPdf = null }, {
                     lifecycleScope.launch { launchSafe { viewExternal(pdf) } }
                 })
@@ -497,7 +497,11 @@ class MainActivity : ComponentActivity() {
                 reminderChangePending = false
                 message("Notification permission could not be requested. Try again in Settings.")
             }
-        } else applyReminderState(enabled)
+        } else {
+            applyReminderState(enabled)
+            if (enabled && !ReminderScheduler.allowedByAndroid(this))
+                message("Reminders are on, but Android has this app's notifications turned off. Allow them in Android's settings.")
+        }
     }
 
     internal fun handleReminderPermissionResult(granted: Boolean) {
@@ -534,9 +538,6 @@ class MainActivity : ComponentActivity() {
             "Net cash paid: ${Money.format(report.financials.paidPaise)}\n" +
             "Outstanding cost: ${Money.format(report.financials.outstandingPaise)}\n\n" +
             "This replaces the current local ledger."
-    }
-    private fun captureFile(name: String): File {
-        return CameraCaptures(this).resolveExisting(name)
     }
     private fun capturePhoto(project: String) {
         if (pendingPhotoName != null) { message("Finish the current photo capture first"); return }
@@ -614,7 +615,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     private fun paleSystemBars() {
         if (Build.VERSION.SDK_INT >= 35) return
-        window.statusBarColor = WebColors.header.toArgb()
+        window.statusBarColor = WebColors.background.toArgb()
         window.navigationBarColor = Color.White.toArgb()
         WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
     }

@@ -1,7 +1,6 @@
 package com.constructioncost.nativeapp.data.repository
 
 import android.content.Context
-import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
@@ -108,12 +107,7 @@ class ProjectDeletionTest {
     @Test fun restartFinishesPreparedAndRowsDeletedQuarantineWithoutTouchingOtherProjects() = runBlocking<Unit> {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val sandbox = File(base.cacheDir, "project-delete-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        val context = object : ContextWrapper(base) {
-            override fun getApplicationContext(): Context = this
-            override fun getFilesDir() = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
-            override fun getCacheDir() = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
-            override fun getDatabasePath(name: String) = File(sandbox, "database/$name").apply { parentFile?.mkdirs() }
-        }
+        val context = Sandbox(base, sandbox)
         var repository: LedgerRepository? = null
         try {
             repository = LedgerRepository(context)

@@ -26,9 +26,6 @@ class MoneyTest {
         assertEquals(11_800L, Money.calculate("1", "100", taxAmount = "0.00", taxPercent = "18").totalPaise)
     }
     @Test fun settlementReferenceFixtures() {
-        assertEquals(600000L, Settlement.outstanding(1000000, listOf(400000)))
-        assertEquals(0L, Settlement.outstanding(1000000, listOf(400000, 600000)))
-        assertEquals(1000000L, Settlement.outstanding(1000000, listOf(400000, -400000)))
         assertEquals(0L, Money.sum(emptyList()))
         assertEquals(600000L, Settlement.available(1000000, listOf(400000)))
     }
@@ -63,7 +60,6 @@ class MoneyTest {
             assertThrows(RuntimeException::class.java) { Money.parse(text) }
         }
         assertThrows(ArithmeticException::class.java) { Money.sum(listOf(Long.MAX_VALUE, 1)) }
-        assertThrows(IllegalArgumentException::class.java) { Settlement.outstanding(100, listOf(101)) }
         assertThrows(IllegalArgumentException::class.java) { Settlement.available(100, listOf(101)) }
         assertThrows(IllegalArgumentException::class.java) { Money.calculate("1", "100", discountPercent = "101") }
         assertThrows(IllegalArgumentException::class.java) { Money.calculate("1", "100", discountAmount = "5", discountPercent = "5") }

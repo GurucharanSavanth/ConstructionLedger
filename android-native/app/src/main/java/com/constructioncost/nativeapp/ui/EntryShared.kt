@@ -128,7 +128,8 @@ internal fun SlipDialog(saving: Boolean, saveLabel: String, error: String?, back
         DialogBars(darkNavigationIcons = false)
         // A dialog is its own window: carry the text size across to it.
         CompositionLocalProvider(LocalDensity provides density) {
-            Column(Modifier.fillMaxSize().background(WebColors.ink).safeDrawingPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+            // No room is kept for the keyboard: it is just closing, and the buttons would slide from under a quick tap.
+            Column(Modifier.fillMaxSize().background(WebColors.ink).systemBarsPadding().displayCutoutPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.weight(1f).widthIn(max = 600.dp), contentAlignment = Alignment.BottomCenter) {
                     TornSlip(Modifier.verticalScroll(rememberScrollState()).testTag("slip")) {

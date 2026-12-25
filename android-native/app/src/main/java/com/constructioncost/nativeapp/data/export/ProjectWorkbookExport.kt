@@ -1,7 +1,5 @@
 package com.constructioncost.nativeapp.data.export
 
-import android.os.Trace
-import android.os.Build
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.data.backup.ArchiveIO
 import com.constructioncost.nativeapp.domain.AttachmentInfo
@@ -34,8 +32,6 @@ internal object ProjectWorkbookExport {
             val tag = UUID.randomUUID().toString()
             val workbook = File(cache, "project-$tag.xlsx")
             val output = File(cache, "project-$tag.zip")
-            val traceCookie = tag.hashCode()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Trace.beginAsyncSection("BuildLedgerProjectXlsxExport", traceCookie)
             try {
                 onProgress("Writing project workbook")
                 ProjectWorkbookWriter.write(workbook, project, attachments) { consume ->
@@ -90,7 +86,6 @@ internal object ProjectWorkbookExport {
                 output.delete(); throw failure
             } finally {
                 workbook.delete()
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Trace.endAsyncSection("BuildLedgerProjectXlsxExport", traceCookie)
             }
         }
     }
@@ -398,7 +393,7 @@ internal object ProjectWorkbookWriter {
                         val billed = row.optLong("amountPaise")
                         val paid = settled ?: 0L
                         billSheet.row(Cell.Date(text(row, "date")), Cell.Text(text(row, "invoiceNumber")), Cell.Text(text(row, "description")),
-                            Cell.Text(text(row, "_vendorName")), Cell.Money(billed), Cell.Money(paid),
+                            Cell.Text(text(row, "_vendorName")), Cell.Money(if (voided) null else billed), Cell.Money(paid),
                             Cell.Money(if (voided) null else Math.subtractExact(billed, paid)),
                             Cell.Text(when { voided -> "Voided"; paid >= billed -> "Paid"; paid > 0 -> "Partly paid"; else -> "Unpaid" }),
                             Cell.Text(text(row, "note")), Cell.Text(text(row, "id")))
