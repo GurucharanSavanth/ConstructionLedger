@@ -46,7 +46,7 @@ import java.time.LocalDate
 internal fun Field(label: String, value: String, change: (String) -> Unit, modifier: Modifier = Modifier,
     numeric: Boolean = false, multiline: Boolean = false, password: Boolean = false, enabled: Boolean = true, showLabel: Boolean = true,
     error: String? = null, imeAction: ImeAction = if (multiline) ImeAction.Default else ImeAction.Next, onDone: (() -> Unit)? = null,
-    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start) {
+    transformation: VisualTransformation = VisualTransformation.None, align: TextAlign = TextAlign.Start, placeholder: String = label) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val keep: (String) -> Unit = if (transformation === groupRupees) { next -> change(keptAmount(value, next)) } else change
@@ -66,7 +66,7 @@ internal fun Field(label: String, value: String, change: (String) -> Unit, modif
                 .padding(horizontal = 16.dp, vertical = 14.dp), contentAlignment = Alignment.TopStart) {
                 // The input fills the box, so [align] has the whole width to work in.
                 Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
-                    if(!showLabel && value.isEmpty()) Text(label,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
+                    if(!showLabel && value.isEmpty()) Text(placeholder,color=WebColors.muted,style=MaterialTheme.typography.bodyLarge)
                     input()
                 }
             }
@@ -80,7 +80,7 @@ internal fun DateField(label: String, value: String, change: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label,fontSize=13.sp,color=WebColors.muted)
         Box {
-            Field("yyyy-MM-dd",value,change,showLabel=false)
+            Field("$label, year-month-day",value,change,showLabel=false,placeholder="yyyy-MM-dd")
             IconButton(onClick = { pickDate(context, value, change) },modifier=Modifier.align(Alignment.CenterEnd).size(42.dp)) { WebIcon("calendar",Modifier.size(18.dp).semantics { contentDescription="Choose $label" }) }
         }
     }

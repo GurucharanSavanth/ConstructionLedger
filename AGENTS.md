@@ -2,7 +2,7 @@
 
 ## Initialization and project memory
 
-Read [MEMORY.md](MEMORY.md) when starting, resuming or handing off a project task. It maps current owners, completed changes, evidence and open work. Before editing a subsystem, read its scoped guidance: [Android](android-native/AGENTS.md) or [web](BuildLedger_Web/AGENTS.md).
+Read [MEMORY.md](MEMORY.md) when starting, resuming or handing off a project task. It maps current owners, completed changes, evidence and open work. Before editing a subsystem, read its scoped guidance: [Android](android-native/AGENTS.md) or, for the web app, `BuildLedger_Web/AGENTS.md` in the [web repository](https://github.com/GurucharanSavanth/BuildLedger).
 
 When asked to run or refresh `/init`, update this file and the relevant memory/agent maps from the actual source and configuration. Preserve user decisions, distinguish implementation from verification, and keep the maps concise. `MEMORY.md` is linked context, not a separate automatically discovered instruction file.
 
@@ -11,7 +11,7 @@ The user deliberately deleted `docs/`. Keep it deleted; maintain project context
 ## Workspace and ownership
 
 - Working native app: `android-native/app/`, Kotlin/Compose, Room over SQLite. Root `settings.gradle.kts` maps `:app` here.
-- `app/` is an unused scaffold. Do not implement native features there.
+- The root `app/` scaffold is retired and ignored by Git; a clone does not have it. Do not implement native features there or bring it back.
 - `BuildLedger_Web/` is a separate Git repository and is ignored by the parent repository. Check Git status/diffs in both repositories for cross-project changes; stage and commit in the repository that owns each file.
 - Root and `android-native/` both have Gradle entry points. Prefer root commands for the project users open. Native dependencies live in `android-native/gradle/libs.versions.toml`.
 - `.tools/` holds ignored, local evidence. `output/` holds reports and copied APKs/assets; a copied APK is not proof of the current source build.

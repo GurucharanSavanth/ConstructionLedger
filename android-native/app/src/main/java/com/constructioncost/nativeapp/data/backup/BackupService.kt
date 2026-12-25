@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.data.backup
 
 import android.content.Context
 import android.net.Uri
+import com.constructioncost.nativeapp.LedgerExports
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.data.repository.SnapshotFinancials
@@ -55,7 +56,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                 val rows = snapshot.attachments
                 require(counts.values.sumOf { it.toLong() } <= ArchiveIO.MAX_RECORDS) { "Ledger contains too many records" }
                 require(rows.size <= MAX_DOCUMENTS) { "Too many documents for one archive" }
-                require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Ledger exceeds the 256 MiB JSON backup limit" }
+                require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Ledger records exceed the 512 MiB backup limit" }
                 val inventory = JSONArray()
                 var bytes = 0L
                 progress.phase("Verifying original documents")
@@ -65,7 +66,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                     require(file.isFile && file.length() == info.size && DocumentPolicy.sha256(file) == info.sha256) { "Missing or damaged original document: ${info.name}" }
                     DocumentPolicy.validate(file, info.mimeType)
                     bytes += file.length()
-                    require(bytes + recordsFile.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive exceeds 850 MiB" }
+                    require(bytes + recordsFile.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive exceeds 1,106 MiB" }
                     inventory.put(JSONObject().put("id", info.id).put("path", "files/${info.id}").put("size", info.size).put("sha256", info.sha256))
                     progress.count(index + 1, rows.size)
                 }
@@ -74,7 +75,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                     .put("counts", JSONObject(counts)).put("files", inventory).put("recordsSha256", DocumentPolicy.sha256(recordsFile)).put("settings", savedSettings)
                 val manifestBytes = manifest.toString().toByteArray(Charsets.UTF_8)
                 require(manifestBytes.size <= ArchiveIO.MAX_MANIFEST_BYTES) { "Backup manifest exceeds 1 MiB" }
-                require(bytes + recordsFile.length() + manifestBytes.size <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive expanded size exceeds 850 MiB" }
+                require(bytes + recordsFile.length() + manifestBytes.size <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive expanded size exceeds 1,106 MiB" }
                 val archive = File(directory, "backup.zip")
                 progress.phase("Writing backup archive")
                 ZipOutputStream(archive.outputStream()).use { zip ->
@@ -89,7 +90,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                     entry("records.json", recordsFile)
                     for ((index, info) in rows.withIndex()) { entry("files/${info.id}", store.fileFor(info), info.sha256); progress.count(index + 1, rows.size) }
                 }
-                require(archive.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive exceeds 850 MiB" }
+                require(archive.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Archive exceeds 1,106 MiB" }
                 if (password != null) progress.phase("Encrypting backup")
                 val exported = if (password == null) archive else File(directory, "backup.blbackup").also { NativeBackupEncryption.encrypt(archive, it, password) }
                 progress.phase("Saving backup file")
@@ -97,31 +98,43 @@ class BackupService(private val context: Context, private val repository: Ledger
                     val empty = context.contentResolver.openInputStream(destination)?.use { it.read() == -1 } ?: false
                     require(empty) { "Choose a new, empty backup destination. Existing files are preserved" }
                 }
-                context.contentResolver.openOutputStream(destination, "wt")?.use { output -> exported.inputStream().use { DocumentPolicy.copy(it, output, ArchiveIO.MAX_ARCHIVE_BYTES) } }
-                    ?: error("Cannot write backup destination")
-                progress.phase("Verifying saved backup")
-                val digest = MessageDigest.getInstance("SHA-256")
-                val savedSize = context.contentResolver.openInputStream(destination)?.use { input ->
-                    val buffer = ByteArray(8192)
-                    var size = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        require(read > 0) { "Saved backup provider stopped returning data" }
-                        size = Math.addExact(size, read.toLong())
-                        require(size <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Saved backup exceeds the supported size" }
-                        digest.update(buffer, 0, read)
-                    }
-                    size
-                } ?: error("Backup written but the saved file could not be verified. Choose local device storage and retry")
-                val savedHash = digest.digest().joinToString("") { "%02x".format(it) }
-                require(savedSize == exported.length() && savedHash == DocumentPolicy.sha256(exported)) { "Saved backup differs from the verified archive. Retry to a local destination" }
+                val savedHash = try { saveAndVerify(exported, destination, progress) } catch (failure: Throwable) {
+                    // Cut off or different, it would still look like a backup under this name.
+                    LedgerExports.discard(context.contentResolver, destination)
+                    throw failure
+                }
                 val warnings = try { store.markRecoveryBackupVerifiedLocked(savedHash, rows); emptyList() }
                     catch (_: Exception) { listOf("Backup verified; retained-original cleanup could not be enabled. Keep those originals and create another backup before cleanup.") }
                 BackupReport(counts, rows.size, bytes, time, settings = savedSettings,
                     financials = requireNotNull(snapshot.financials) { "Backup financial summary is unavailable" }, warnings = warnings, phaseMillis = progress.finish())
+            } catch (failure: Throwable) {
+                LedgerExports.discardEmpty(context.contentResolver, destination)
+                throw failure
             } finally { directory.deleteRecursively() }
         }
+    }
+    /** Returns the checksum of the saved file, read back from where it was saved. */
+    private fun saveAndVerify(exported: File, destination: Uri, progress: OperationProgress): String {
+        context.contentResolver.openOutputStream(destination, "wt")?.use { output -> exported.inputStream().use { DocumentPolicy.copy(it, output, ArchiveIO.MAX_ARCHIVE_BYTES) } }
+            ?: error("Cannot write backup destination")
+        progress.phase("Verifying saved backup")
+        val digest = MessageDigest.getInstance("SHA-256")
+        val savedSize = context.contentResolver.openInputStream(destination)?.use { input ->
+            val buffer = ByteArray(8192)
+            var size = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                require(read > 0) { "Saved backup provider stopped returning data" }
+                size = Math.addExact(size, read.toLong())
+                require(size <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Saved backup exceeds the supported size" }
+                digest.update(buffer, 0, read)
+            }
+            size
+        } ?: error("Backup written but the saved file could not be verified. Choose local device storage and retry")
+        val savedHash = digest.digest().joinToString("") { "%02x".format(it) }
+        require(savedSize == exported.length() && savedHash == DocumentPolicy.sha256(exported)) { "Saved backup differs from the verified archive. Retry to a local destination" }
+        return savedHash
     }
     suspend fun inspect(source: Uri, password: String? = null, onProgress: (String) -> Unit = {}): BackupReport = withContext(Dispatchers.IO) {
         val directory = staging()
@@ -133,7 +146,7 @@ class BackupService(private val context: Context, private val repository: Ledger
         val directory = staging()
         try {
             val recordsFile = File(directory, "records.json").apply { writeText(records.toString()) }
-            require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Mapped ledger exceeds the 256 MiB JSON limit" }
+            require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Mapped ledger exceeds the 512 MiB JSON limit" }
             val snapshot = repository.inspectRecordsFile(recordsFile, LedgerRepository.SNAPSHOT_VERSION)
             BackupReport(snapshot.counts, snapshot.attachments.size,
                 snapshot.attachments.fold(0L) { total, file -> Math.addExact(total, file.size) },
@@ -141,7 +154,12 @@ class BackupService(private val context: Context, private val repository: Ledger
                 financials = requireNotNull(snapshot.financials) { "Mapped ledger financial summary is unavailable" })
         } finally { directory.deleteRecursively() }
     }
-    suspend fun restore(source: Uri, password: String? = null, expectedArchiveSha256: String? = null, onProgress: (String) -> Unit = {}): BackupReport {
+    /**
+     * [beforeInstall] runs once the backup has been read, checked and found to fit, so a backup that cannot be restored
+     * leaves everything as it was. It returns the service to install with.
+     */
+    suspend fun restore(source: Uri, password: String? = null, expectedArchiveSha256: String? = null,
+                        beforeInstall: suspend () -> BackupService = { this }, onProgress: (String) -> Unit = {}): BackupReport {
         var committedReport: BackupReport? = null
         return try { withContext(Dispatchers.IO) {
             AttachmentStore.operationMutex.withLock {
@@ -151,7 +169,10 @@ class BackupService(private val context: Context, private val repository: Ledger
                     restoreCheckpoint("before-validation")
                     val candidate = read(source, directory, password, restoring = true, progress = progress)
                     require(expectedArchiveSha256 == null || candidate.report.archiveSha256 == expectedArchiveSha256) { "Selected backup changed during confirmation. Choose the file again and review it before restoring" }
-                    install(candidate.recordsFile, candidate.schema, candidate.attachments, candidate.entries.filterKeys { it.startsWith("files/") }
+                    // From the Recovery screen the ledger files are copied once before anything moves, so they must fit too.
+                    val recovery = LedgerRecoveryStateStore(context)
+                    requireSpace(candidate.report, if (recovery.isRecoveryRequired()) recovery.setAsideBytes() else 0)
+                    beforeInstall().install(candidate.recordsFile, candidate.schema, candidate.attachments, candidate.entries.filterKeys { it.startsWith("files/") }
                         .mapKeys { (path, _) -> path.removePrefix("files/") }, candidate.report, progress) { committedReport = it }
                 } finally { directory.deleteRecursively() }
             }
@@ -168,7 +189,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                     progress.phase("Validating mapped ledger")
                     restoreCheckpoint("before-validation")
                     val recordsFile = File(directory, "records.json").apply { writeText(records.toString()) }
-                    require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Mapped ledger exceeds the 256 MiB JSON limit" }
+                    require(recordsFile.length() <= ArchiveIO.MAX_JSON_BYTES) { "Mapped ledger exceeds the 512 MiB JSON limit" }
                     val snapshot = repository.inspectRecordsFile(recordsFile, LedgerRepository.SNAPSHOT_VERSION) { progress.count(it) }
                     require(snapshot.counts.values.sumOf { it.toLong() } <= ArchiveIO.MAX_RECORDS) { "Mapped ledger contains too many records" }
                     require(snapshot.attachments.size == files.size && snapshot.attachments.size <= ArchiveIO.MAX_FILES) { "Document inventory does not match mapped records" }
@@ -179,7 +200,7 @@ class BackupService(private val context: Context, private val repository: Ledger
                         require(file.isFile && file.length() == info.size && DocumentPolicy.sha256(file) == info.sha256) { "Mapped document checksum or size mismatch: ${info.name}" }
                         DocumentPolicy.validate(file, info.mimeType)
                         bytes += info.size
-                        require(bytes + recordsFile.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Mapped archive exceeds 850 MiB" }
+                        require(bytes + recordsFile.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Mapped archive exceeds 1,106 MiB" }
                         progress.count(index + 1, snapshot.attachments.size)
                     }
                     install(recordsFile, LedgerRepository.SNAPSHOT_VERSION, snapshot.attachments, files,
@@ -189,13 +210,16 @@ class BackupService(private val context: Context, private val repository: Ledger
             }
         } } catch (failure: Exception) { committedReport ?: throw failure }
     }
+    private fun requireSpace(report: BackupReport, extraBytes: Long = 0) =
+        require(availablePrivateBytes(context, store.root) > report.totalBytes + extraBytes + 1024 * 1024) { "Not enough private storage to restore while retaining current documents" }
     private suspend fun install(recordsFile: File, schema: Int, attachments: List<AttachmentInfo>, files: Map<String, File>, report: BackupReport,
                                 progress: OperationProgress, committedOutcome: (BackupReport) -> Unit): BackupReport {
         restoreCheckpoint("before-install")
         val mayReconcile = LedgerRecoveryStateStore(context).isLedgerValidated()
         require(attachments.size == files.size) { "Document inventory does not match records" }
-        require(availablePrivateBytes(context, store.root) > report.totalBytes + 1024 * 1024) { "Not enough private storage to restore while retaining current documents" }
+        requireSpace(report)
         val installed = mutableListOf<File>()
+        val copies = mutableListOf<Pair<File, File>>()
         val storageNames = mutableMapOf<String, String>()
         var committed = false
         progress.phase("Retaining previous originals")
@@ -206,17 +230,30 @@ class BackupService(private val context: Context, private val repository: Ledger
                 for ((index, info) in attachments.withIndex()) {
                     val sourceFile = files[info.id] ?: error("Original document is missing")
                     val destination = DocumentPolicy.safeFile(store.root, "${UUID.randomUUID()}.bin")
-                    installed.add(destination)
-                    FileOutputStream(destination).use { output -> sourceFile.inputStream().use { DocumentPolicy.copy(it, output) }; output.fd.sync() }
-                    require(destination.length() == info.size && DocumentPolicy.sha256(destination) == info.sha256) { "Original document changed during restore" }
+                    // Named as an unfinished copy until all are there, so the next start can clear what a stopped restore leaves.
+                    val copy = File.createTempFile("copy-", ".tmp", store.root)
+                    installed.add(copy)
+                    FileOutputStream(copy).use { output -> sourceFile.inputStream().use { DocumentPolicy.copy(it, output) }; output.fd.sync() }
+                    require(copy.length() == info.size && DocumentPolicy.sha256(copy) == info.sha256) { "Original document changed during restore" }
+                    copies.add(copy to destination)
                     storageNames[info.id] = destination.name
                     restoreCheckpoint("after-copy:${info.id}")
                     progress.count(index + 1, attachments.size)
                 }
                 progress.phase("Replacing ledger records")
                 restoreCheckpoint("before-database-replace")
-                repository.replaceInspectedRecordsFile(recordsFile, schema, storageNames) { progress.count(it, report.counts.values.sum()) }
+                // The ledger set aside took its revision numbers with it. The clock is past any of them.
+                if (LedgerRecoveryStateStore(context).hasSetAside()) repository.requireRevisionsFrom(System.currentTimeMillis() / 1000)
+                // The files take their names last, so a restore stopped before this leaves only copies the next start clears.
+                repository.replaceInspectedRecordsFile(recordsFile, schema, storageNames, beforeCommit = {
+                    for ((copy, destination) in copies) {
+                        installed.add(destination)
+                        check(copy.renameTo(destination)) { "Cannot keep a restored document in private storage" }
+                    }
+                    if (copies.isNotEmpty()) DocumentPolicy.syncDirectory(store.root)
+                }) { progress.count(it, report.counts.values.sum()) }
                 committed = true
+                LedgerRecoveryStateStore(context).keepRestored()
                 var result = report
                 try {
                     restoreCheckpoint("after-commit")
@@ -234,7 +271,7 @@ class BackupService(private val context: Context, private val repository: Ledger
     private data class Candidate(val recordsFile: File, val schema: Int, val attachments: List<AttachmentInfo>, val entries: Map<String, File>, val report: BackupReport)
     private suspend fun read(source: Uri, directory: File, password: String?, restoring: Boolean = false, progress: OperationProgress): Candidate {
         progress.phase("Reading backup file")
-        val staged = context.contentResolver.openInputStream(source)?.use { ArchiveIO.stage(it, directory) } ?: error("Cannot open selected backup")
+        val staged = DocumentPolicy.readOutside(context, source) { ArchiveIO.stage(it, directory) } ?: error("Cannot open selected backup")
         val archive = if (NativeBackupEncryption.isEncrypted(staged)) {
             progress.phase("Decrypting backup")
             require(password != null) { "Enter the encrypted backup password before choosing its file" }

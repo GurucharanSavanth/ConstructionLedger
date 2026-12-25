@@ -80,10 +80,15 @@ object LedgerExports {
     /** Opens the destination and runs [write]; a failure after opening removes the partial file so it can't pass for a complete export. */
     internal inline fun <T> writing(resolver: ContentResolver, target: Uri, write: (java.io.OutputStream) -> T): T {
         val output = resolver.openOutputStream(target, "wt") ?: error("Cannot create export destination")
-        return try { output.use(write) } catch (failure: Throwable) {
-            runCatching { if (target.scheme == "file") java.io.File(target.path!!).delete() else DocumentsContract.deleteDocument(resolver, target) }
-            throw failure
-        }
+        return try { output.use(write) } catch (failure: Throwable) { discard(resolver, target); throw failure }
+    }
+    /** Removes a file this app has just written and cannot stand by. */
+    internal fun discard(resolver: ContentResolver, target: Uri) {
+        runCatching { if (target.scheme == "file") java.io.File(target.path!!).delete() else DocumentsContract.deleteDocument(resolver, target) }
+    }
+    /** Removes the file the save screen made when nothing will be written to it. One that holds anything is somebody's own and stays. */
+    internal fun discardEmpty(resolver: ContentResolver, target: Uri) {
+        if (runCatching { resolver.openInputStream(target)?.use { it.read() == -1 } }.getOrNull() == true) discard(resolver, target)
     }
     internal val csvHeader = listOf("Record Type", "Source ID", "Date", "Description", "Supplier", "Recorded Cost INR",
         "Cash Outflow INR", "Outstanding INR", "Settled INR", "Planned Amount INR", "Commitment INR",
@@ -130,7 +135,8 @@ object LedgerExports {
                 "Outstanding incurred cost: ${Money.input(summary.outstandingPaise)} INR",
                 "Available advances: ${Money.input(summary.advancePaise)} INR",
                 "Upcoming instalments: ${Money.input(summary.upcomingPaise)} INR",
-                "Budget: ${summary.budgetPaise?.let { Money.input(it) + " INR" } ?: "Not set"}",
+                // As on screen, a budget of 0 is none.
+                "Budget: ${summary.budgetPaise?.takeIf { it > 0 }?.let { Money.input(it) + " INR" } ?: "Not set"}",
                 "Agreed commitments: ${Money.input(summary.commitmentPaise)} INR")
             pdfLines(heading, figures, body).groupBy { it.page }.forEach { (number, lines) ->
                 val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, number).create())

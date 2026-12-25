@@ -13,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -292,6 +293,52 @@ class MoneyPathsTest {
 
         assertEquals(listOf("500000", "null", "x", ""),
             added(before, rows(), "payments").single().pick("amountPaise", "instalmentId", "vendorId", "note"))
+    }
+
+    @Test fun theSavedPlanOfABillComesWithItFromThePickersAndGoesWithIt() {
+        val vm = model {
+            saveVendor(VendorInfo("x", project, "Supplier X"))
+            listOf("p1" to "Plan One", "p2" to "Plan Two").forEach { (id, title) ->
+                saveInstalment(InstalmentInput(id = id, projectId = project, title = title, amountPaise = 200_000, dueDate = "2030-01-01", vendorId = "x"))
+            }
+            saveExpense(ExpenseInput(id = "slab", projectId = project, description = "Slab labour", amountPaise = 200_000, date = "2026-01-05",
+                vendorId = "x", instalmentId = "p1"))
+            bill("cement", "Cement", 500_000, "x")
+        }
+        compose.runOnUiThread { vm.openNewEntry("Payment") {} }
+        compose.waitUntil(10_000) { vm.state.value.draft.kind == "Payment" }
+        compose.setContent { MaterialTheme { EntryScreen(vm, actions) { saved++ } } }
+        reach(hasText("A plan")).performClick()
+        reach(hasText("Plan One")).performClick()
+        vm.linked("slab", "p1")
+        reach(hasText("Plan Two")).performClick()
+        vm.linked("", "p2")
+        reach(hasText("In advance")).performClick()
+        vm.linked("", "")
+        reach(hasText("A bill")).performClick()
+        reach(hasText("Slab labour")).performClick()
+        vm.linked("slab", "p1")
+        reach(hasText("Choose another unpaid bill")).performClick()
+        inDialog("Cement").performClick()
+        vm.linked("cement", "")
+    }
+
+    @Test fun aContractEditKeptWithoutItsCancelledCashStillCountsIt() {
+        val vm = model {
+            saveCommitment(CommitmentInput(id = "c", projectId = project, title = "Wiring", amountPaise = 300_000, date = "2026-01-01",
+                schedules = (1..3).map { InstalmentInput(id = "i$it", projectId = project, title = "Wiring $it", amountPaise = 100_000,
+                    dueDate = "2030-0$it-01", commitmentId = "c") }))
+            savePayment(PaymentInput(id = "pay", projectId = project, amountPaise = 10_000, date = "2026-01-10", instalmentId = "i3"))
+            cancelInstalment("i3", 0)
+        }
+        val contract = runBlocking { repository.commitments(project).first().single() }
+        val plans = runBlocking { repository.instalments(project).first() }
+        compose.runOnUiThread { vm.editCommitment(contract, plans) {} }
+        compose.waitUntil(10_000) { vm.state.value.draft.get("cancelledPaid") == "10000" }
+        // As a draft kept by the earlier version has it.
+        compose.runOnUiThread { vm.field("cancelledPaid", "") }
+        compose.setContent { MaterialTheme { EntryScreen(vm, actions) { saved++ } } }
+        compose.waitUntil(10_000) { vm.state.value.draft.get("cancelledPaid") == "10000" }
     }
 
     // --- A saved contract

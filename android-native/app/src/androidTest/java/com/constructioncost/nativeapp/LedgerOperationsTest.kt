@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.os.Build
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -9,8 +10,11 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import android.net.Uri
+import android.system.Os
+import android.system.OsConstants
 import com.constructioncost.nativeapp.data.backup.BackupReport
 import com.constructioncost.nativeapp.data.backup.BackupService
+import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.repository.SnapshotFinancials
 import com.constructioncost.nativeapp.domain.ProjectInfo
 import com.constructioncost.nativeapp.domain.ClassificationInfo
@@ -30,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
 import java.io.File
+import java.io.RandomAccessFile
 import java.math.BigInteger
 import java.time.LocalDate
 import java.util.UUID
@@ -107,6 +112,43 @@ class LedgerOperationsTest {
                 AttachmentStore(app, repository).deleteProject(project)
                 operations.acknowledge()
             }
+        }
+    }
+
+    /** A pipe nobody writes to stands for a provider that has stopped sending the file. */
+    @Test fun addingAFileThatNeverArrivesCanBeCancelledAndLeavesNothingBehind() = runBlocking<Unit> {
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val project = "stalled-${UUID.randomUUID()}"
+        val pipe = File(app.cacheDir, "stalled-${UUID.randomUUID()}")
+        Os.mkfifo(pipe.path, OsConstants.S_IRUSR or OsConstants.S_IWUSR)
+        val store = AttachmentStore(app, app.repository)
+        val operations = LedgerOperations(app)
+        app.repository.saveProject(ProjectInfo(project, "Stalled fixture"))
+        val before = store.root.list().orEmpty().toSet()
+        suspend fun ended() = withTimeout(30_000) { operations.state.first { !it.busy && it.message != null } }
+        try {
+            instrumentation.runOnMainSync { operations.importDocuments(listOf(Uri.fromFile(pipe)), project, null) }
+            withTimeout(10_000) { while (store.root.list().orEmpty().none { it.startsWith("copy-") && it !in before }) kotlinx.coroutines.delay(20) }
+            assertTrue("Cancel must be offered while the file is read", operations.state.value.cancellable)
+            instrumentation.runOnMainSync { operations.cancel() }
+            assertEquals("Cancelled before anything was added or replaced.", ended().message)
+            assertEquals(emptySet<String>(), store.root.list().orEmpty().toSet() - before)
+            assertEquals(0, app.repository.attachments(project).first().size)
+
+            // The ledger is free again, and an import that has finished is past cancelling.
+            instrumentation.runOnMainSync {
+                operations.acknowledge()
+                operations.importDocuments(listOf(Uri.parse("content://${instrumentation.context.packageName}.fault/unicode.txt")), project, null)
+            }
+            assertEquals("1 document imported", ended().message)
+            assertFalse(operations.state.value.cancellable)
+        } finally {
+            // Lets the abandoned reader go.
+            RandomAccessFile(pipe, "rw").close()
+            pipe.delete()
+            store.deleteProject(project)
+            operations.acknowledge()
         }
     }
 
@@ -210,6 +252,10 @@ class LedgerOperationsTest {
         assertFalse(complete.message.orEmpty().contains("Restore did not complete"))
         val reopened = LedgerOperations(app)
         assertEquals(complete.message, reopened.state.value.message)
+        // The screen that is built again after the restore is the one that says it.
+        operations.reopening()
+        assertFalse(operations.state.value.refreshLedger)
+        assertEquals(complete.message, operations.state.value.message)
         operations.acknowledge()
     }
 
@@ -237,6 +283,79 @@ class LedgerOperationsTest {
             assertTrue(operations.state.value.message.orEmpty().contains("Review the ledger"))
             assertFalse(operations.state.value.refreshLedger)
         } finally { journal.edit().clear().commit() }
+    }
+
+    @Test fun aRecoveryRestoreThatCannotBeReadLeavesTheLedgerInPlaceForRetry() = runBlocking<Unit> {
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val repository = app.repository
+        val archive = File(app.cacheDir, "recovery-outcome-${UUID.randomUUID()}.zip")
+        val operations = LedgerOperations(app)
+        val preserved = File(app.filesDir, "recovery-preserved")
+        val kept = preserved.list().orEmpty().toSet()
+        val before = repository.exportRecords().toString()
+        try {
+            BackupService(app, repository, AttachmentStore(app, repository)).create(Uri.fromFile(archive))
+            app.recoveryState.markRecoveryRequired(LedgerRecoveryState.DATABASE_OPEN_FAILURE, "Synthetic passing fault")
+            instrumentation.runOnMainSync { operations.inspectRestore(Uri.fromFile(archive), null) }
+            withTimeout(30_000) { operations.state.first { !it.busy && it.confirmation != null } }
+            archive.writeBytes(byteArrayOf(1, 2, 3))
+            instrumentation.runOnMainSync { operations.confirmRestore() }
+            withTimeout(30_000) { operations.state.first { !it.busy && it.message != null } }
+            assertEquals(LedgerRecoveryState.DATABASE_OPEN_FAILURE, app.recoveryState.state())
+            assertEquals(kept, preserved.list().orEmpty().toSet())
+            assertTrue(app.recoveryState.clearForSafeOpenRetry())
+            assertSame(repository, app.repository)
+            assertEquals(before, repository.exportRecords().toString())
+        } finally {
+            app.recoveryState.clearForSafeOpenRetry()
+            app.repository.validateStorage()
+            app.recoveryState.markLedgerValidated()
+            operations.acknowledge()
+            archive.delete()
+        }
+    }
+
+    @Test fun aBackupIsMadeWithUnreadableSettingsAndSaysWhatItLeavesOut() = runBlocking<Unit> {
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val preferences = app.ledgerPreferences
+        val previous = preferences.data.first()
+        val photo = CameraCaptures(app).create("photo-${UUID.randomUUID()}.jpg").apply { writeBytes(byteArrayOf(1)) }
+        val archive = File(app.cacheDir, "unreadable-settings-${UUID.randomUUID()}.zip")
+        val operations = LedgerOperations(app)
+        try {
+            preferences.edit { it[stringPreferencesKey("settings")] = "{" }
+            instrumentation.runOnMainSync { operations.createBackup(Uri.fromFile(archive), null) }
+            val done = withTimeout(30_000) { operations.state.first { !it.busy && it.message != null } }.message.orEmpty()
+            assertTrue(done, done.startsWith("Backup saved"))
+            assertTrue(done, done.contains("The app settings could not be read"))
+            assertTrue(done, done.contains("not in the backup") && done.contains("Files, Kept camera photos"))
+            assertFalse(BackupService(app, app.repository, AttachmentStore(app, app.repository)).inspect(Uri.fromFile(archive))
+                .settings.getBoolean("reminders"))
+        } finally {
+            photo.delete()
+            preferences.edit { it.clear(); it.plusAssign(previous) }
+            operations.acknowledge()
+            archive.delete()
+        }
+    }
+
+    @Test fun restoredRemindersStayOnWhileNotificationsAreNotAllowedSoTheOwnerIsTold() = runBlocking<Unit> {
+        app.repository.validateStorage()
+        app.recoveryState.markLedgerValidated()
+        val key = stringPreferencesKey("settings")
+        val preferences = app.ledgerPreferences
+        val previous = preferences.data.first()
+        try {
+            // The restart after a restore reads this value, finds the permission missing and says so.
+            LedgerOperations(app).applyBackupSettings(JSONObject().put("reminders", true), permitted = false)
+            assertTrue(JSONObject(preferences.data.first()[key]!!).getBoolean("reminders"))
+            assertNull(app.getSystemService(JobScheduler::class.java).getPendingJob(451021))
+        } finally {
+            preferences.edit { it.clear(); it.plusAssign(previous) }
+            ReminderScheduler.configure(app, runCatching { JSONObject(previous[key] ?: "{}").optBoolean("reminders") }.getOrDefault(false))
+        }
     }
 
     @Test fun changedArchiveKeepsHealthyLedgerAndOriginalsInPlaceAfterConfirmation() = runBlocking<Unit> {

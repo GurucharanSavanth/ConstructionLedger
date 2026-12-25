@@ -186,8 +186,10 @@ class ReminderDeliveryTest {
         val viewModels = ViewModelStore()
         lateinit var vm: LedgerViewModel
         suspend fun command(action: suspend () -> Unit) {
-            withContext(Dispatchers.Main) { vm.command("Reminder mutation saved", action = action) }
-            withTimeout(5_000) { while (vm.state.value.saving) delay(50) }
+            // The reminders are brought up to date after the save is reported, so wait for the whole command.
+            val running = withContext(Dispatchers.Main) { vm.command("Reminder mutation saved", action = action) }
+            withTimeout(5_000) { running!!.join() }
+            assertFalse(vm.state.value.saving)
             assertNull(vm.state.value.error)
             assertEquals("Reminder mutation saved", vm.state.value.message)
         }
@@ -394,6 +396,31 @@ class ReminderDeliveryTest {
         assertFalse("A returning slot brought a dismissed reminder back", "due-19" in posted())
     }
 
+    @Test fun aSaveIsReportedBeforeTheRemindersItChangesAreSentAgain() = dueSchedules(6) { context, repository, posted ->
+        val viewModels = ViewModelStore()
+        lateinit var vm: LedgerViewModel
+        withContext(Dispatchers.Main) {
+            vm = LedgerViewModel(context, repository, SavedStateHandle(), context.ledgerPreferences)
+            viewModels.put("ledger", vm)
+        }
+        try {
+            withTimeout(5_000) { while (!vm.state.value.ready) delay(50) }
+            ReminderScheduler.notifyDue(context, repository)
+            withTimeout(10_000) { while (posted().size != 6) delay(50) }
+            // The project's name is in all six, and they are paced 300 ms apart.
+            val renaming = withContext(Dispatchers.Main) { vm.command("Renamed") { repository.saveProject(ProjectInfo("due-project", "Renamed fixture")) } }!!
+            withTimeout(5_000) { vm.state.first { !it.saving } }
+            assertTrue("The app waited for the reminders", renaming.isActive)
+            assertEquals("Renamed", vm.state.value.message)
+            withTimeout(10_000) { renaming.join() }
+            fun texts() = context.getSystemService(NotificationManager::class.java).activeNotifications.filter { it.tag?.startsWith("due-") == true }
+                .map { it.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString() }
+            withTimeout(5_000) { while (!texts().all { it.startsWith("Renamed fixture") }) delay(50) }
+        } finally {
+            withContext(Dispatchers.Main) { viewModels.clear() }
+        }
+    }
+
     @Test fun turningRemindersOffDuringABurstLeavesNothingPosted() = dueSchedules(51) { context, repository, posted ->
         val viewModels = ViewModelStore()
         lateinit var vm: LedgerViewModel
@@ -438,6 +465,38 @@ class ReminderDeliveryTest {
         } finally {
             withContext(Dispatchers.Main) { viewModels.clear(); recreated.clear() }
         }
+    }
+
+    @Test fun switchingRemindersOffAndOnTheSameDaySendsAgainWhatTheAppTookAway() = dueSchedules(2) { context, repository, posted ->
+        val settings = stringPreferencesKey("settings")
+        suspend fun switchTo(on: Boolean) = context.ledgerPreferences.edit { it[settings] = JSONObject().put("reminders", on).toString() }
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while (posted().size != 2) delay(50) }
+        context.getSystemService(NotificationManager::class.java).cancel("due-01", 0)
+        withTimeout(5_000) { while ("due-01" in posted()) delay(50) }
+        switchTo(false)
+        ReminderScheduler.setEnabled(context, false)
+        withTimeout(5_000) { while (posted().isNotEmpty()) delay(50) }
+        switchTo(true)
+        ReminderScheduler.notifyDue(context, repository)
+        withTimeout(10_000) { while ("due-00" !in posted()) delay(50) }
+        delay(1_000)
+        assertEquals("One the owner dismissed stays away for the day", setOf("due-00"), posted())
+    }
+
+    @Test fun remindersAreNotCalledAllowedWhenOnlyTheirKindIsSwitchedOff() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        // An app cannot switch its own channel back on, so a throwaway one stands for the reminders'.
+        val channel = "switched-off-${UUID.randomUUID()}"
+        try {
+            assertTrue(ReminderScheduler.allowedByAndroid(context, channel))
+            manager.createNotificationChannel(android.app.NotificationChannel(channel, "Switched off", NotificationManager.IMPORTANCE_NONE))
+            assertTrue(manager.areNotificationsEnabled())
+            assertFalse(ReminderScheduler.allowedByAndroid(context, channel))
+        } finally { manager.deleteNotificationChannel(channel) }
     }
 
     @Test fun aNewEarlierScheduleLeavesTheTwentiethAlertShowing() = dueSchedules(20) { context, repository, posted ->

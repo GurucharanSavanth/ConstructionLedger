@@ -505,10 +505,16 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
             SoftButton("Choose file", icon = "documents") { actions.importDocument(project) }
         }
         files.filter { it.id in selected }.forEach { file ->
-            FileRow(file, "On this bill") {
+            FileRow(file.name, "On this bill") {
                 // Short words on the buttons; TalkBack still hears which file.
                 TextButton({ actions.viewDocument(file) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "View ${file.name}" }) { Text("View") }
                 TextButton({ attach(selected - file.id) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Unlink ${file.name}" }) { Text("Unlink") }
+            }
+        }
+        // Deleted in Files, or not in a restored backup: it cannot be saved with the bill, so it has to come off here.
+        (selected - files.map { it.id }.toSet()).forEach { id ->
+            FileRow("File no longer available", "Unlink it to save this bill") {
+                TextButton({ attach(selected - id) }, Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Unlink the missing file" }) { Text("Unlink") }
             }
         }
         val others = files.filter { it.id !in selected }.sortedByDescending { it.createdAt }
@@ -516,7 +522,7 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
             SmallHeading("In Files, not on this bill yet")
             others.take(3).forEach { file ->
                 val added = Instant.ofEpochMilli(file.createdAt).atZone(ZoneId.systemDefault()).toLocalDate()
-                FileRow(file, if (added == LocalDate.now()) "Added today" else "Added ${longDateWords(added.toString())}") {
+                FileRow(file.name, if (added == LocalDate.now()) "Added today" else "Added ${longDateWords(added.toString())}") {
                     Button({ attach(selected + file.id) }) { Text("Attach") }
                 }
             }
@@ -527,13 +533,13 @@ private fun ReceiptCard(actions: UiActions, project: String, files: List<Attachm
 }
 
 @Composable
-private fun FileRow(file: AttachmentInfo, note: String, buttons: @Composable FlowRowScope.() -> Unit) {
+private fun FileRow(name: String, note: String, buttons: @Composable FlowRowScope.() -> Unit) {
     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
         itemVerticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).widthIn(min = 160.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             WebIcon("documents", tint = WebColors.ink)
             Column {
-                Text(file.name, style = MaterialTheme.typography.titleMedium)
+                Text(name, style = MaterialTheme.typography.titleMedium)
                 Text(note, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
             }
         }

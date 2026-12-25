@@ -290,11 +290,12 @@ private fun FileDetailBody(vm: LedgerViewModel, row: AttachmentInfo, files: List
     if (payments != null && notes != null && bills != null) heldLines[0] = proofLines(links, bills.value, payments, notes)
     val lines = heldLines[0]
 
-    val loadedLinkCandidates = remember(project, linkOpen, linkType, linkQuery, linkPage) {
+    val linkAsked = pausedText(linkQuery)
+    val loadedLinkCandidates = remember(project, linkOpen, linkType, linkAsked, linkPage) {
         // Deleted bills are left out: one reads the same as the bill entered again in its place.
         // The words go into the filter too, because activity() matches bills by the filter alone when there is one.
-        if (linkOpen && linkQuery.length <= 200) vm.repository.activity(project, 76, linkPage * 75, includeExpenses = true, query = linkQuery, recordType = linkType,
-            expenseFilter = ExpenseFilter(query = linkQuery, postedOnly = true))
+        if (linkOpen && linkAsked.length <= 200) vm.repository.activity(project, 76, linkPage * 75, includeExpenses = true, query = linkAsked, recordType = linkType,
+            expenseFilter = ExpenseFilter(query = linkAsked, postedOnly = true))
         else flowOf(emptyList())
     }.readLedger(vm)
     val linkCandidates = loadedLinkCandidates.orEmpty()

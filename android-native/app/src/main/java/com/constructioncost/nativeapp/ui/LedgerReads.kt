@@ -34,6 +34,17 @@ internal data class LedgerLookup<T>(val value: T)
 internal fun <T> ledgerLookup(vm: LedgerViewModel, vararg keys: Any?, read: suspend () -> T): LedgerLookup<T>? =
     remember(*keys) { flow { emit(LedgerLookup(read())) } }.readLedger(vm)
 
+/** [text] once typing has paused, so that a search does not read the whole project again for every letter. Clearing it counts at once. */
+@Composable
+internal fun pausedText(text: String): String {
+    var paused by remember { mutableStateOf(text) }
+    LaunchedEffect(text) {
+        if (text.isNotBlank()) delay(250)
+        paused = text
+    }
+    return if (text.isBlank()) text else paused
+}
+
 internal data class LedgerDate(val today: LocalDate, val zone: ZoneId)
 
 @Composable

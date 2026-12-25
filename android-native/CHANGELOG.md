@@ -25,7 +25,42 @@ Updating keeps your data: Room stays at schema 6, and the redesign does not chan
 - A bad bill number is refused without opening recovery.
 - Forms put away on one tab no longer come back after an entry is saved.
 
-## Visual refresh (unreleased, branch `release/ledger-patch`)
+### Fixes from the release review
+
+Entries and money
+- Editing keeps a lone invoice line, the chosen supplier, receipts linked meanwhile and each instalment's own categories. New entries open on today and in the project shown.
+- Totals, search, exports and the calendar leave out what was deleted, cancelled or corrected.
+- Changing one line of a bill brought in from the web app changes only that line's category. A category picked for a whole bill stays picked when its lines are edited.
+- A bill and the planned payment saved with it are paid together, from either record or from the pickers.
+- Cash already paid on a cancelled instalment counts towards the contract's agreed amount. This is stricter than before: a set of instalments that would pass the agreed amount is refused.
+- A kept unfinished entry can still be saved after its receipt was deleted, its category merged, its project changed, or its bill, plan or contract edited elsewhere.
+- A budget of 0 is shown as not set in the workbook and PDF too.
+- A kept entry in an archived project says to unarchive the project.
+- A line with no amount no longer changes which category the other lines are read as having.
+
+Backup, restore and import
+- A restore that fails leaves the ledger and its originals as they were, also from the Recovery screen. A phone left on that screen by the earlier fault gets its ledger back with Retry.
+- A full phone at start no longer locks a healthy ledger.
+- A failed or abandoned backup leaves no broken file under the backup's name, and half-finished copies from a stopped import or restore are cleared at the next start.
+- "Back up everything" says that kept camera photos are not in it; unreadable settings no longer block a backup.
+- Deleting a project permanently also removes what was imported for it.
+- Web backups with a file of no type, a plan under another supplier than its contract, or plans above the contract import or name the record that stops them.
+- Large projects can still be backed up: the records limit is raised.
+- Bringing in a web backup keeps the phone's reminder and archive settings, and reads an empty value there as empty, not as the word "null".
+- A restore from the Recovery screen that is stopped just after saving keeps what it restored, and edits kept from before it cannot overwrite it.
+- Web backup pickers also accept files a provider labels as x-zip-compressed.
+
+Phone and screens
+- In-app updates work on Android 9 and 10. Those phones need this release installed over the app by hand once.
+- System buttons stay visible on Android 8 to 14, dialogs scroll, long messages open in a box, and large text, right-to-left languages and screen readers are corrected.
+- A slow outside file can be cancelled. Files keep their own names when opened in or saved for another app.
+- The reminder status in Settings is true, a restore keeps reminders on, and the work timer no longer follows changes to the phone's clock.
+- The update check repeats after 12 hours or a failed attempt.
+
+Large projects
+- Bills, suppliers, Today, searches, exports, category merges and material grouping read only what they show. The whole ledger is checked once per start of the app, not on every screen.
+
+## Visual refresh (2026-12-15, unreleased)
 
 The ledger redesign above replaced parts of this: Activity and Explore are now Ledger, the cost donut is gone, and the charts moved from Home into the Ledger's cost views.
 
@@ -51,8 +86,8 @@ The ledger redesign above replaced parts of this: Activity and Explore are now L
 - Room schema stays at version 6. Proposed indexes were measured on 10,000 synthetic bills and saved about 3 to 11 ms on background reads while slowing the change-log query, so no migration was added.
 
 ### CI
-- The hosted Android emulator now gets 4 GB of RAM. A reduced-memory local emulator caused "System UI isn't responding" failures in unrelated tests. This setting has not yet run on a hosted runner.
+- The hosted Android emulator now gets 4 GB of RAM. A reduced-memory local emulator caused "System UI isn't responding" failures in unrelated tests. Both hosted runs with it (the later one is [49485432992](https://github.com/GurucharanSavanth/ConstructionLedger/actions/runs/49485432992)) built and passed lint, unit and script checks, then failed 16 of 282 device tests. The two full runs before the change failed 16 of 269. See the emulator screen fix above.
 
 ### Verification
 - Full on-device suite: 282 of 282 passed, no skips (`.tools/device-runs/20261215-115939-ordinary-0a27b530`). Unit tests: 47 run, 1 skipped (Windows symlink case). Lint and debug builds pass.
-- Not verified: the real `MainActivity` status-bar icon appearance, large-font layouts beyond the existing accessibility tests, and a hosted CI run.
+- Not verified: the real `MainActivity` status-bar icon appearance and large-font layouts beyond the existing accessibility tests.

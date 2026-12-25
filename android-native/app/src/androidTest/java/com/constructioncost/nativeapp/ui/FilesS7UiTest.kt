@@ -117,9 +117,10 @@ class FilesS7UiTest {
         compose.onNode(hasText("Search records") and hasSetTextAction()).performScrollTo().performTextInput("Cement")
         compose.onNodeWithContentDescription("Ledger entry: None").performScrollTo().performClick()
         val bill = hasText("Cement · 2026-12-24 · ${Money.format(500_000)}")
+        // The search starts once typing has paused, so the other records leave the list a moment later.
+        compose.waitUntil(15_000) { compose.onAllNodes(hasText("TMT steel", substring = true)).fetchSemanticsNodes().isEmpty() }
         await(bill)
         compose.onAllNodes(bill).assertCountEquals(1)
-        compose.onAllNodes(hasText("TMT steel", substring = true)).assertCountEquals(0)
     }
 
     @Test fun aFilesPageShowsItsProofAndKeepsEveryActionReachable() {

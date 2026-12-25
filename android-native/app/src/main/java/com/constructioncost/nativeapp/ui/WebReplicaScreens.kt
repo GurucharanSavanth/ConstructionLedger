@@ -135,14 +135,18 @@ private fun EventRow(row:ActivityRow,modifier:Modifier=Modifier,highlight:String
         }
         return
     }
+    // At large text the amount goes under the name: beside it, a narrow screen leaves the name a letter or two a line.
+    val large=largeText()
+    val amount:@Composable ()->Unit={ row.amountPaise?.let { Text(Money.format(it),style=MaterialTheme.typography.titleMedium) } }
     Row(modifier.fillMaxWidth().clickable(onClick=click).padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
         if(row.type in setOf("ATTACHMENT","NOTE")) Box(Modifier.size(52.dp).background(WebColors.blueSoft,RoundedCornerShape(18.dp)),contentAlignment=Alignment.Center) { WebIcon(if(row.type=="NOTE") "labour" else "documents",Modifier.size(24.dp)) }
         else DateTile(row.date)
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
             Text(highlighted(if(row.title==row.type) eventLabel(row.type) else row.title,highlight),style=MaterialTheme.typography.titleMedium)
             Text(highlighted(listOf(eventLabel(row.type),row.party).filter { it.isNotBlank() }.joinToString(" · "),highlight),color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
+            if(large) amount()
         }
-        row.amountPaise?.let { Text(Money.format(it),style=MaterialTheme.typography.titleMedium) }
+        if(!large) amount()
     }
 }
 
@@ -468,8 +472,10 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
             Text("Recorded bills only. Cash and plans are not in this total.",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
             if(narrowsBills(nav.filter)) Text("The filters set on Bills are not used here. These figures cover all bills in the project.",style=MaterialTheme.typography.bodyMedium)
         } }
-        item(key="groups") { WebCard(cardPad) {
-            val count=if(byNature) visibleNature.size else visibleRows.size
+        // One card, but drawn row by row: a project can have thousands of item names, and only the ones on screen are built.
+        val count=if(byNature) visibleNature.size else visibleRows.size
+        val offerEmpty=!byNature && !everyHead && unbilled.isNotEmpty()
+        item(key="groups") { Column(Modifier.padding(top=12.dp).cardRow(true,count==0 && !offerEmpty).padding(top=14.dp,bottom=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,itemVerticalAlignment=Alignment.CenterVertically) {
                 Text(if(!byNature && rows==null) "Loading…" else "$count ${if(count==1) "group" else "groups"}",color=WebColors.muted,style=MaterialTheme.typography.bodyMedium)
                 val current=exploreSorts.first { it.first==sort }.second
@@ -478,27 +484,27 @@ internal fun LedgerGroups(vm:LedgerViewModel,nav:LedgerNav,change:(LedgerNav)->U
                         border=AssistChipDefaults.assistChipBorder(enabled=true,borderColor=WebColors.line))
                 }
             }
-            Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             when {
-                byNature -> {
-                    if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
-                    visibleNature.forEach { row -> CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,natureTotal) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) } }
-                }
+                byNature -> if(nature.isEmpty()) EmptyPanel("Nothing recorded yet","Add a purchase or bill to see the cost breakdown.")
                 rows == null -> Text("Loading this level…")
-                else -> {
-                    if(rows.none {it.amountPaise>0}) EmptyPanel("No recorded costs","Add a bill or classify an existing bill.")
-                    visibleRows.forEach { row ->
-                        CostBar(if(row.id==null && dimension=="COST") "No category yet" else row.name,row.amountPaise,comparison.totalPaise) {
-                            if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) level(row.id)
-                            else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
-                        }
-                    }
-                    if(!everyHead && unbilled.isNotEmpty()) OutlinedButton({ everyHead=true },Modifier.fillMaxWidth()) {
-                        Text("Show ${unbilled.size} cost ${if(unbilled.size==1) "head" else "heads"} with no bills")
-                    }
+                rows.none {it.amountPaise>0} -> EmptyPanel("No recorded costs","Add a bill or classify an existing bill.")
+            }
+        } }
+        fun bar(last:Boolean)=Modifier.cardRow(false,last).padding(bottom=if(last) 14.dp else 8.dp)
+        if(byNature) itemsIndexed(visibleNature) { index,row -> Box(bar(index==visibleNature.lastIndex)) {
+            CostBar(row.nature.ifBlank { "Unclassified / Legacy" },row.amountPaise,natureTotal) { activity(ExpenseFilter(costNature=row.nature.ifBlank {"Unclassified / Legacy"},postedOnly=true)) }
+        } }
+        else {
+            itemsIndexed(visibleRows) { index,row -> Box(bar(index==visibleRows.lastIndex && !offerEmpty)) {
+                CostBar(if(row.id==null && dimension=="COST") "No category yet" else row.name,row.amountPaise,comparison.totalPaise) {
+                    if(row.id!=null && row.kind!="DIRECT_ALLOCATION" && dimension !in listOf("SUPPLIER","MATERIAL") && classes.any { it.parentId==row.id }) level(row.id)
+                    else activity(when(dimension){"SUPPLIER"->ExpenseFilter(vendorId=row.id,missingVendor=row.id==null,postedOnly=true);"MATERIAL"->ExpenseFilter(materialName=row.name,postedOnly=true);else->if(row.id==null) ExpenseFilter(status=when(dimension){"WORK"->"UNCLASSIFIED_WORK";"PLACE"->"UNCLASSIFIED_PLACE";else->"UNCLASSIFIED"}) else ExpenseFilter(classificationId=row.id,directClassification=row.kind=="DIRECT_ALLOCATION")})
                 }
             } }
-        } }
+            if(offerEmpty) item(key="empty-heads") { Box(bar(true)) { OutlinedButton({ everyHead=true },Modifier.fillMaxWidth()) {
+                Text("Show ${unbilled.size} cost ${if(unbilled.size==1) "head" else "heads"} with no bills")
+            } } }
+        }
         if(tab in listOf("cost","hierarchy")) item(key="edit") { OutlinedButton({ navigate("categories") },cardPad.padding(horizontal=12.dp).fillMaxWidth()) { Text("Edit categories") } }
         if(!byNature && rows!=null) {
             if(tab !in listOf("cost","hierarchy")) item(key="chart") { WebCard(cardPad) { MonthlyCashChart(monthly) } }

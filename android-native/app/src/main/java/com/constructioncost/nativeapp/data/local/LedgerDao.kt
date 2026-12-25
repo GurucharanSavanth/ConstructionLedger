@@ -13,6 +13,7 @@ internal interface LedgerDao {
     @RawQuery(observedEntities = [ClassificationEntity::class, ClassificationAllocationEntity::class, ExpenseEntity::class]) fun recentClassifications(query: SupportSQLiteQuery): Flow<List<ClassificationInfo>>
     @RawQuery(observedEntities = [VendorEntity::class, ExpenseEntity::class, PaymentAllocationEntity::class, PaymentEntity::class]) fun vendors(query: SupportSQLiteQuery): Flow<List<VendorInfo>>
     @RawQuery(observedEntities = [ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class]) fun supplierLines(query: SupportSQLiteQuery): Flow<List<SupplierLine>>
+    @RawQuery(observedEntities = [ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class]) fun supplierTotals(query: SupportSQLiteQuery): Flow<List<SupplierTotal>>
     @RawQuery(observedEntities = [CommitmentEntity::class]) fun commitments(query: SupportSQLiteQuery): Flow<List<CommitmentInfo>>
     @RawQuery(observedEntities = [ProjectEntity::class, BudgetEntity::class, ExpenseEntity::class, PaymentEntity::class, PaymentAllocationEntity::class, InstalmentEntity::class, CommitmentEntity::class]) fun summary(query: SupportSQLiteQuery): Flow<LedgerSummary>
     @RawQuery(observedEntities = [ExpenseEntity::class]) fun datesOutsideRange(query: SupportSQLiteQuery): Flow<Long>
@@ -22,6 +23,7 @@ internal interface LedgerDao {
     @RawQuery(observedEntities = [InstalmentEntity::class, PaymentEntity::class, ReminderEntity::class]) fun instalments(query: SupportSQLiteQuery): Flow<List<InstalmentRow>>
     @RawQuery(observedEntities = [AttachmentEntity::class, AttachmentLinkEntity::class]) fun attachments(query: SupportSQLiteQuery): Flow<List<AttachmentInfo>>
     @RawQuery(observedEntities = [ActivityEntity::class, ExpenseEntity::class, PaymentEntity::class, InstalmentEntity::class, CommitmentEntity::class, AttachmentEntity::class, VendorEntity::class, AuditEntity::class]) fun activity(query: SupportSQLiteQuery): Flow<List<ActivityRow>>
+    @RawQuery(observedEntities = [ActivityEntity::class, ExpenseEntity::class, PaymentEntity::class, InstalmentEntity::class, CommitmentEntity::class, VendorEntity::class, AuditEntity::class]) fun recentEntryIds(query: SupportSQLiteQuery): Flow<List<String>>
     @RawQuery(observedEntities = [ActivityEntity::class, ExpenseEntity::class, PaymentEntity::class, InstalmentEntity::class, CommitmentEntity::class, AttachmentEntity::class]) fun calendarDayCounts(query: SupportSQLiteQuery): Flow<List<CalendarDayCount>>
     @RawQuery(observedEntities = [ClassificationEntity::class, ClassificationAllocationEntity::class, ExpenseEntity::class, VendorEntity::class, ExpenseLineEntity::class]) fun insights(query: SupportSQLiteQuery): Flow<List<InsightRow>>
     @RawQuery(observedEntities = [ExpenseLineEntity::class, ExpenseEntity::class]) fun costNature(query: SupportSQLiteQuery): Flow<List<CostNatureRow>>

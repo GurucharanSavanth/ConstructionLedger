@@ -1,7 +1,10 @@
 package com.constructioncost.nativeapp.data.repository
 
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.ui.EntryDraft
 import com.constructioncost.nativeapp.ui.LedgerViewModel
@@ -15,6 +18,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.Executor
 
 @RunWith(AndroidJUnit4::class)
 class ClassificationRemapTest {
@@ -140,6 +144,31 @@ class ClassificationRemapTest {
         } finally { repository.close() }
     }
 
+    @Test fun anArchivedOrMergedCategoryTakesNothingNewButStaysWhereItIs() = runBlocking<Unit> {
+        val repository = repository()
+        try {
+            seed(repository)
+            val old = ClassificationInfo("old", "project", "Old roofing", "COST_HEAD")
+            repository.saveClassification(old)
+            fun bill(id: String, category: String) = ExpenseInput(id = id, projectId = "project", description = "Bricks", amountPaise = 500000,
+                date = "2026-01-01", classifications = listOf(ClassificationPart(category, "COST", 500000)))
+            repository.saveExpense(bill("roof", "old"))
+            repository.saveClassification(old.copy(archived = true), old)
+            repository.mergeClassification("A", "B")
+            // Entries begun before the merge still hold the old id.
+            fun refusal(run: suspend () -> Unit) = assertThrows(IllegalArgumentException::class.java) { runBlocking { run() } }.message
+            val merged = "“Materials” was archived or merged into another category. Choose one that is in use."
+            assertEquals(merged, refusal { repository.saveExpense(bill("bricks", "A")) })
+            assertEquals(merged, refusal { repository.saveInstalment(InstalmentInput(id = "plan", projectId = "project", title = "Bricks",
+                amountPaise = 500000, dueDate = "2026-02-01", classificationIds = listOf("A"))) })
+            repository.saveExpense(bill("bricks", "B"))
+            assertEquals(500000L, repository.insights("project", dimension = "COST").first().single { it.id == "B" }.amountPaise)
+            // A saved bill keeps the archived category it has when something else on it changes.
+            repository.saveExpense(repository.expense("roof")!!.copy(note = "Checked"))
+            assertEquals(listOf(ClassificationPart("old", "COST", 500000)), repository.expense("roof")!!.classifications)
+        } finally { repository.close() }
+    }
+
     @Test fun parentMergeAndArchivedTargetRejectWithoutAnyPartialWritesButParentReassignWorks() = runBlocking<Unit> {
         val repository = repository()
         try {
@@ -163,6 +192,31 @@ class ClassificationRemapTest {
             assertEquals(listOf(ClassificationPart("B", "COST", 1850000)), repository.expense("direct")!!.classifications)
             assertEquals("A", repository.classifications("project").first().single { it.id == "child" }.parentId)
             assertFalse(repository.classifications("project").first().single { it.id == "A" }.archived)
+        } finally { repository.close() }
+    }
+
+    @Test fun aMergeLooksThroughTheProjectsLinesOnceHoweverManyThereAre() = runBlocking<Unit> {
+        val scans = java.util.concurrent.atomic.AtomicInteger()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = LedgerRepository(Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java)
+            .setQueryCallback(RoomDatabase.QueryCallback { sql, _ -> if ("FROM expense_lines l JOIN expenses e ON e.id=l.expenseId WHERE e.projectId=?" in sql) scans.incrementAndGet() },
+                Executor { it.run() }).build(), context)
+        try {
+            seed(repository)
+            repeat(30) { index ->
+                val head = if (index == 17) "A" else "B"
+                repository.saveExpense(ExpenseInput(id = "bill-$index", projectId = "project", description = "Bill $index", amountPaise = 100, date = "2026-01-01",
+                    lines = listOf(LedgerViewModel.withLineClasses(ExpenseLineInput("line-$index", "Line", 100), mapOf("COST" to head))),
+                    classifications = listOf(ClassificationPart(head, "COST", 100))))
+            }
+            scans.set(0)
+            repository.mergeClassification("A", "B")
+            assertEquals(1, scans.get())
+            repeat(30) { index ->
+                val expense = repository.expense("bill-$index")!!
+                assertEquals("bill-$index", if (index == 17) 1L else 0L, expense.revision)
+                assertEquals("B", LedgerViewModel.lineClasses(expense.lines.single())["COST"])
+            }
         } finally { repository.close() }
     }
 

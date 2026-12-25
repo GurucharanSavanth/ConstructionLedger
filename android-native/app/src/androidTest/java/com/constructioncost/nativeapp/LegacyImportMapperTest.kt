@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.platform.LegacyImportMapper
+import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.domain.InstalmentInput
 import com.constructioncost.nativeapp.domain.Money
 import kotlinx.coroutines.flow.first
@@ -14,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class LegacyImportMapperTest {
@@ -73,6 +75,34 @@ class LegacyImportMapperTest {
             } finally { repository.close() }
         }
     }
+    @Test fun anEmptyQuantityRateOrMultiplierIsNotReadAsText() {
+        // The web app writes null for each of these on a line with a direct amount.
+        val source = JSONObject(fixture().apply {
+            getJSONArray("bills").getJSONObject(0).getJSONArray("lines").getJSONObject(0)
+                .put("qty", JSONObject.NULL).put("rate", JSONObject.NULL).put("multiplier", JSONObject.NULL)
+        }.toString())
+        val line = LegacyImportMapper(context).map(source).records.getJSONArray("expense_lines").getJSONObject(0)
+        assertEquals(listOf(true, true, "1"), listOf(line.isNull("quantity"), line.isNull("rate"), line.getString("multiplier")))
+    }
+
+    @Test fun aJsonNullIsReadAsAbsentAndABlankAuditTargetAsTheEntry() = runBlocking<Unit> {
+        val source = fixture().put("audit", JSONArray().put(JSONObject().put("id", "change-1").put("targetId", "").put("type", JSONObject.NULL)))
+        source.getJSONArray("bills").getJSONObject(0).put("vendor", JSONObject.NULL).put("notes", JSONObject.NULL).put("invoice", JSONObject.NULL)
+        source.getJSONArray("payments").getJSONObject(0).put("vendor", JSONObject.NULL).put("notes", JSONObject.NULL).put("reference", JSONObject.NULL)
+        val records = LegacyImportMapper(context).map(source).records
+        val bill = records.getJSONArray("expenses").getJSONObject(0)
+        assertEquals("", bill.getString("note"))
+        assertEquals("", bill.getString("invoiceNumber"))
+        assertEquals("", records.getJSONArray("payments").getJSONObject(0).getString("reference"))
+        assertEquals("", records.getJSONArray("payments").getJSONObject(0).getString("note"))
+        assertEquals(0, records.getJSONArray("vendors").length())
+        val audit = records.getJSONArray("audit_records").getJSONObject(0)
+        assertEquals("change-1", audit.getString("recordId"))
+        assertEquals("LOG", audit.getString("action"))
+        val repository = LedgerRepository.inMemory(context)
+        try { repository.validateRecords(records) } finally { repository.close() }
+    }
+
     @Test fun legacyAuditExportsWithItsKnownProjectWithoutGuessingTargetNamespace() = runBlocking<Unit> {
         val source = fixture().put("audit", JSONArray().put(JSONObject().put("id", "legacy-change")
             .put("targetId", "removed-item").put("type", "delete").put("at", "2026-01-03T10:00:00Z").put("detail", "Original deleted value")))
@@ -100,6 +130,47 @@ class LegacyImportMapperTest {
         assertEquals("Foundation", document.getString("work"))
         assertEquals("Ground floor", document.getString("place"))
         assertEquals("Engineer approval", document.getString("notes"))
+    }
+
+    @Test fun blankOrWrongFileTypesBecomeOpaqueOriginals() {
+        val webp = File.createTempFile("tile", ".jpg", context.cacheDir).apply { writeText("RIFF0000WEBPsynthetic") }
+        try {
+            val ids = listOf("blank", "mislabelled", "right")
+            val files = ids.zip(listOf("", "image/jpeg", "image/webp")).map { (id, type) -> JSONObject().put("id", id).put("name", "$id.jpg")
+                .put("type", type).put("size", webp.length()).put("sha256", DocumentPolicy.sha256(webp)) }
+            fun types(originals: Map<String, File>) = LegacyImportMapper(context).map(fixture().put("files", JSONArray(files)), originals)
+                .records.getJSONArray("attachments").let { rows -> List(rows.length()) { rows.getJSONObject(it).getString("mimeType") } }
+            assertEquals(listOf("application/octet-stream", "application/octet-stream", "image/webp"), types(ids.associateWith { webp }))
+            assertEquals("application/octet-stream", types(emptyMap()).first())
+        } finally { webp.delete() }
+    }
+
+    @Test fun plansThatDoNotFitTheirContractAreRefusedByName() {
+        fun plan(id: String, title: String, amount: Long, vendor: String) = JSONObject().put("id", id).put("title", title)
+            .put("amount", amount).put("due", "2026-02-01").put("contractId", "contract-1").put("vendor", vendor)
+        val source = fixture().put("contracts", JSONArray().put(JSONObject().put("id", "contract-1").put("title", "Masonry")
+            .put("amount", 20000L).put("date", "2026-01-02").put("vendor", "Ravi")))
+            .put("plans", JSONArray().put(plan("plan-1", "First", 9000L, "Suresh")).put(plan("plan-2", "Second", 15000L, " ravi ")))
+        val refused = assertThrows(IllegalArgumentException::class.java) { LegacyImportMapper(context).map(source) }
+        assertEquals("Plan First is for Suresh but its contract Masonry is for Ravi.\n" +
+            "The plans of contract Masonry add up to ${Money.format(24000L)}, more than its ${Money.format(20000L)}.\n" +
+            "Correct this in the web app and export again.", refused.message)
+        source.getJSONArray("plans").getJSONObject(0).put("cancelled", true).put("vendor", "")
+        assertEquals(2, LegacyImportMapper(context).map(source).records.getJSONArray("instalments").length())
+    }
+
+    @Test fun contractCalculationsTheWebAcceptsCanBeReadHere() = runBlocking<Unit> {
+        val grouped = JSONObject().put("mode", "calculated").put("qty", "200").put("rate", "1,00").put("unitId", "piece").put("multiplier", "1")
+        val direct = JSONObject().put("mode", "amount").put("directAmountPaise", 2_000_000L)
+        for ((calculation, rate) in listOf(grouped to "100", direct to null)) {
+            val source = fixture().put("contracts", JSONArray().put(JSONObject().put("id", "contract-1").put("title", "Masonry")
+                .put("amount", 2_000_000L).put("date", "2026-01-02").put("calculation", calculation)))
+            val records = LegacyImportMapper(context).map(source).records
+            val stored = records.getJSONArray("commitments").getJSONObject(0).getString("calculationJson")
+            assertEquals(rate, stored.takeIf { it.isNotEmpty() }?.let { JSONObject(it).getString("rate") })
+            val repository = LedgerRepository.inMemory(context)
+            try { repository.validateRecords(records) } finally { repository.close() }
+        }
     }
 
     @Test fun dueDayReminderAndInvoiceReferenceSurviveLegacyMapping() {

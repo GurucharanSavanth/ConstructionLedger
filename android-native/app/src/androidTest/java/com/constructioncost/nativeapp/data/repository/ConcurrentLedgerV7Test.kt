@@ -99,7 +99,7 @@ class ConcurrentLedgerV7Test {
                 editAttempts.incrementAndGet()
                 try { repository.saveExpense(updates[writer]); writer }
                 catch (failure: IllegalArgumentException) {
-                    assertEquals("Revision conflict; reload this record", failure.message)
+                    assertEquals("This entry was changed after you began editing it. Open the saved entry and tap its Edit button to start again from it.", failure.message)
                     null
                 }
             }.filterNotNull()

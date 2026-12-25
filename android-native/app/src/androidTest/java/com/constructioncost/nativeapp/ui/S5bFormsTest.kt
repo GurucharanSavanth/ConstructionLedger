@@ -104,6 +104,18 @@ class S5bFormsTest {
         assertEquals(1_000_000L, runBlocking { repository.summary("default-project").first().outstandingPaise })
     }
 
+    @Test fun aReceiptDeletedInFilesCanBeTakenOffThePayment() {
+        val vm = open("Payment")
+        compose.runOnUiThread { vm.field("amount", "500"); vm.field("attachments", "gone") }
+        show(hasText("Unlink the missing file"))
+        compose.onNodeWithText("Unlink the missing file").performClick()
+        compose.waitUntil(10_000) { vm.state.value.draft.get("attachments").isBlank() }
+        compose.onNodeWithText("Review").performClick()
+        compose.onNodeWithText("Save entry").performClick()
+        compose.waitUntil(10_000) { saved == 1 }
+        assertEquals(50_000L, runBlocking { repository.payments("default-project").first().single().amountPaise })
+    }
+
     @Test fun payingInAdvanceDropsTheChosenBill() {
         val vm = open("Payment")
         tab("A bill")

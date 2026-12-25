@@ -53,7 +53,9 @@ internal fun LazyListScope.draftNotices(vm: LedgerViewModel, state: LedgerUiStat
     }
     if (draft.projectId != state.projectId) item(key = "project") {
         PayNotice(WebColors.alert) {
-            if (projects.any { it.id == draft.projectId }) {
+            if (projects.any { it.id == draft.projectId && it.archived }) {
+                Text("This draft belongs to an archived project. Unarchive that project in Manage projects, then come back to save.", color = WebColors.alertInk)
+            } else if (projects.any { it.id == draft.projectId }) {
                 Text("This retained draft belongs to a different project. Saving keeps it in its original project.", color = WebColors.alertInk)
                 TextButton({ vm.selectProject(draft.projectId) }) { Text("Switch to draft project") }
             } else {

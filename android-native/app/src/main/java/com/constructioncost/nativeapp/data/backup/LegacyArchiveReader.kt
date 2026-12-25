@@ -5,6 +5,8 @@ import android.net.Uri
 import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import com.constructioncost.nativeapp.platform.files.privateSpaceGauge
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.Closeable
@@ -24,11 +26,12 @@ class LegacyArchive internal constructor(val state: JSONObject, val files: Map<S
 
 /** Reads the preserved web archive format; native data reconciliation belongs to the importer. */
 class LegacyArchiveReader(private val context: Context) {
-    suspend fun read(source: Uri, password: String): LegacyArchive = withContext(Dispatchers.IO) {
+    suspend fun read(source: Uri, password: String): LegacyArchive {
         require(password.length >= 10) { "Legacy recovery password must contain at least 10 characters" }
-        val directory = File(context.cacheDir, "legacy-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        try {
-            val archive = context.contentResolver.openInputStream(source)?.use { ArchiveIO.stage(it, directory) } ?: error("Cannot open legacy backup")
+        val directory = File(context.cacheDir, "legacy-${UUID.randomUUID()}")
+        return try { withContext(Dispatchers.IO) {
+            check(directory.mkdirs())
+            val archive = DocumentPolicy.readOutside(context, source) { ArchiveIO.stage(it, directory) } ?: error("Cannot open legacy backup")
             val freeBytes = privateSpaceGauge(context, directory)
             val entries = ArchiveIO.extract(archive, directory, legacy = true, availableBytes = freeBytes)
             val header = ArchiveIO.jsonObject(entries["header.json"]?.readText() ?: error("Legacy backup header is missing"))
@@ -54,13 +57,14 @@ class LegacyArchiveReader(private val context: Context) {
             }
             val files = linkedMapOf<String, File>()
             for (index in 0 until stateFiles.length()) {
+                ensureActive()
                 val meta = stateFiles.getJSONObject(index)
                 val id = meta.getString("id")
                 require(!files.containsKey(id)) { "Duplicate legacy document metadata" }
                 val item = inventory[id] ?: error("Legacy document is missing: $id")
                 val expectedSize = item.get("size")
                 val metaSize = meta.get("size")
-                require((expectedSize is Long || expectedSize is Int) && (metaSize is Long || metaSize is Int) && item.getLong("size") == meta.getLong("size") && item.getLong("size") in 1..DocumentPolicy.MAX_FILE_BYTES) { "Invalid legacy document size" }
+                require((expectedSize is Long || expectedSize is Int) && (metaSize is Long || metaSize is Int) && item.getLong("size") == meta.getLong("size") && item.getLong("size") in 1..DocumentPolicy.MAX_FILE_BYTES) { "Legacy document is empty, too large or has a wrong size: ${meta.optString("name")}" }
                 require(item.getString("sha256") == meta.getString("sha256") && (item.getString("type") == meta.getString("type") || item.getString("type") == "application/octet-stream")) { "Legacy document metadata mismatch" }
                 require(freeBytes() > item.getLong("size") + 1024 * 1024) { "Not enough storage to decrypt legacy document" }
                 val plain = File(directory, "document-$index")
@@ -70,7 +74,11 @@ class LegacyArchiveReader(private val context: Context) {
             }
             require(entries.keys == inventory.keys.map { "objects/$it.enc" }.toSet() + setOf("header.json", "state.enc")) { "Legacy archive contains unexpected entries" }
             LegacyArchive(state, files, header, directory)
-        } catch (failure: Throwable) { directory.deleteRecursively(); throw failure }
+        } } catch (failure: Throwable) {
+            // Also when Cancel arrives after the last file: the finished archive is then dropped, never closed.
+            withContext(NonCancellable + Dispatchers.IO) { directory.deleteRecursively() }
+            throw failure
+        }
     }
     private fun decode(encoded: String, length: Int): ByteArray = Base64.getDecoder().decode(encoded).also {
         require(it.size == length) { "Invalid legacy encryption salt or IV" }

@@ -6,6 +6,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import androidx.core.net.toUri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.compose.material3.*
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
+import androidx.lifecycle.compose.LifecycleStartEffect
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
@@ -25,6 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.io.IOException
 import java.net.URL
 import java.net.HttpURLConnection
 import java.security.MessageDigest
@@ -33,6 +36,9 @@ private const val RELEASES = "https://api.github.com/repos/GurucharanSavanth/Con
 private const val MAX_APK = 250L * 1024 * 1024
 internal data class AppRelease(val tag: String, val url: String, val size: Long, val digest: String, val versionName: String = "")
 private val updateDownloadMutex = Mutex()
+private const val CHECK_AGAIN_AFTER = 12 * 60 * 60 * 1000L
+/** When a check last had its answer, known to this process only. Saved with the screen, it came back after Android had ended the app, and no launch checked again. */
+internal var updateCheckedAt: Long? = null
 
 private fun connection(address: String): HttpURLConnection {
     val url = URL(address)
@@ -76,8 +82,9 @@ private suspend fun download(address: String, maximum: Long, sink: (ByteArray, I
     error("Too many update redirects")
 }
 
+/** Android 9 and 10 read the certificates of an APK file only when the older flag is set as well; the signer itself always comes from the newer one. */
 @Suppress("DEPRECATION")
-private fun packageFlags() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+internal fun packageFlags() = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES else PackageManager.GET_SIGNATURES
 @Suppress("DEPRECATION")
 private fun signers(info: PackageInfo): Set<String> = (if (Build.VERSION.SDK_INT >= 28)
     info.signingInfo?.apkContentsSigners else info.signatures).orEmpty().map {
@@ -148,10 +155,9 @@ internal suspend fun verifiedUpdateDownload(context: Context, release: AppReleas
 } }
 
 @Composable
-internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) -> AppRelease? = ::latest) {
+internal fun AppUpdates(manual: Boolean = false, share: Boolean = manual, checkLatest: suspend (Context) -> AppRelease? = ::latest) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var checked by rememberSaveable { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var release by rememberSaveable(stateSaver = listSaver<AppRelease?, String>(
         save = { it?.let { value -> listOf(value.tag, value.url, value.size.toString(), value.digest, value.versionName) } ?: emptyList() },
@@ -168,15 +174,24 @@ internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) 
         checkJob = scope.launch {
             try {
                 release = checkLatest(context)
-                checked = true
+                updateCheckedAt = SystemClock.elapsedRealtime()
                 if (showResult && release == null) message = "BuildLedger is up to date."
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) { checked = true; if (showResult) { retryCheck = true; message = updateFailureMessage(error) } }
+            catch (error: Exception) {
+                // A release that was read and refused stays refused; only a check cut off on the way is worth another try.
+                if (error !is IOException) updateCheckedAt = SystemClock.elapsedRealtime()
+                if (showResult) { retryCheck = true; message = updateFailureMessage(error) }
+            }
             finally { busy = false }
         }
     }
-    // Only a check that finished counts: a rotation cancels the one in flight, and the new screen starts it again.
-    LaunchedEffect(Unit) { if (!manual && !checked) check(false) }
+    // Each time the app comes to the front, unless this process already has a recent answer. A rotation cancels a check in
+    // flight, and a phone without a connection gets no answer; both are asked again at the next start.
+    LifecycleStartEffect(Unit) {
+        val last = updateCheckedAt
+        if (!manual && release == null && (last == null || SystemClock.elapsedRealtime() - last >= CHECK_AGAIN_AFTER)) check(false)
+        onStopOrDispose { }
+    }
     if (manual) {
         SetupRow(if (busy) "Checking updates…" else "Check for updates", "Installed version ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}",
             "down", enabled = !busy, divider = false) { check(true) }
@@ -184,7 +199,7 @@ internal fun AppUpdates(manual: Boolean = false, checkLatest: suspend (Context) 
             LinearProgressIndicator(Modifier.fillMaxWidth())
             if (checkJob?.isActive == true) TextButton({ checkJob?.cancel() }) { Text("Cancel check") }
         }
-        SetupRow("Share the app", icon = "up") {
+        if (share) SetupRow("Share the app", icon = "up") {
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, "Get BuildLedger: https://github.com/GurucharanSavanth/ConstructionLedger/releases/latest")

@@ -74,6 +74,10 @@ jobs:
             adb shell settings put system font_scale 1.0
             python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable
             python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.LedgerRestoreRecreationTest
+            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.EmptyLedgerBackupTest
+            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ReminderBackgroundTest
+            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ScheduleVolumeTest
+            python3 android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.ui.RecoveryV7ActivityTest
             python3 android-native/scripts/test-process.py --serial emulator-5554 --disposable
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

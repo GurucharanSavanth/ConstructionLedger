@@ -143,12 +143,10 @@ internal fun PaymentEditDialog(vm: LedgerViewModel, snapshot: PaymentEditState, 
         val newDate = date
         val newReference = reference
         val newNote = note
-        vm.command("Payment corrected") {
-            val id = vm.repository.replacePayment(original.id, snapshot.fingerprint, value, newDate,
+        var id = ""
+        vm.command("Payment corrected", { review = false; dismiss(); saved(id) }) {
+            id = vm.repository.replacePayment(original.id, snapshot.fingerprint, value, newDate,
                 newVendor, newReference, newNote, explanation, key)
-            review = false
-            dismiss()
-            saved(id)
         }
     }
 }

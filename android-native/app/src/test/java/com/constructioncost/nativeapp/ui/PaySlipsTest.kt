@@ -53,6 +53,14 @@ class PaySlipsTest {
         assertEquals(3, contractTotals(listOf(1L, 1L, 1L, 1L), listOf(1L)).leftCount)
     }
 
+    @Test fun cashOnACancelledInstalmentIsAlreadyPaidOnTheContractsSlip() {
+        // ₹90,000 agreed: ₹10,000 was paid on an instalment since cancelled, and three more make up the rest.
+        val totals = contractTotals(listOf(2_666_666L, 2_666_667L, 2_666_667L), listOf(0L, 0L, 0L), 1_000_000L)
+        val slip = contractEditSlip(9_000_000L, 10_000_000L, totals, "Work", "", "2 January 2027", emptyList(), false)
+        assertEquals(listOf("Agreed" to 9_000_000L, "Already paid" to 1_000_000L, "Left to pay" to 8_000_000L), slip.rows.map { it.title to it.paise })
+        assertEquals("Over 3 instalments", slip.rows.last().note)
+    }
+
     @Test fun aBillSlipShowsTheCashAndWhatStaysUnpaidOnly() {
         val slip = paymentSlip(PayTab.BILL, 6_000_000L, "Sri Balaji Steel", "Bank transfer", "NEFT 88213", "Payment for TMT steel",
             "15 December 2026", bill, null)

@@ -249,7 +249,7 @@ internal fun CategoryOptionsSheet(name: String, kindWord: String, archived: Bool
                 SetupRow(label, modifier = Modifier.padding(start = 38.dp), trailing = null) { move(direction) }
             }
             if (mergeNote != null) SetupRow("Merge into another $kindWord", mergeNote, icon = "book", click = merge)
-            if (reassign != null) SetupRow("Reassign expenses only", "Moves its bills and keeps it in the list. You confirm first.", icon = "up", click = reassign)
+            if (reassign != null) SetupRow("Reassign expenses only", "Moves the bills filed directly under it and keeps it in the list. You confirm first.", icon = "up", click = reassign)
             SetupRow(if (archived) "Unarchive" else "Archive", if (archived) "Shown again in new entries" else "Hidden from new entries, kept on old ones", icon = "folder", click = archive)
         }
     }

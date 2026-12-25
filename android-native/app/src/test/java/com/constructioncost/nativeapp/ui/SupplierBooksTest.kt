@@ -1,6 +1,7 @@
 package com.constructioncost.nativeapp.ui
 
 import com.constructioncost.nativeapp.domain.SupplierLine
+import com.constructioncost.nativeapp.domain.SupplierTotal
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -43,6 +44,13 @@ class SupplierBooksTest {
         // The same empty line under no supplier named would only be noise.
         val empty = supplierBooks(listOf(line("a", "bill", billed = 500), line("a", "cash", settled = 500), line(null, "cash")))
         assertNull(empty[null])
+    }
+
+    @Test fun totalsReadWithoutTheirLinesGiveTheSameFigures() {
+        val books = supplierTotalBooks(listOf(SupplierTotal("a", 10_001, 4_999, 700), SupplierTotal(null, 0, 0, 0)))
+        check(books.getValue("a"), 10_001, 4_999, 5_002, 5_699, 700)
+        // No supplier named keeps its row even when its money nets to nothing.
+        assertEquals(listOf<String?>(null), supplierRows(emptyList(), books).map { it.id })
     }
 
     @Test fun unnamedMoneyThatNetsToNothingKeepsItsRowAndItsHistory() {

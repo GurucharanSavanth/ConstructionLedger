@@ -171,6 +171,33 @@ class AttachmentStoreTest {
         }
     }
 
+    @Test fun startClearsTheUnfinishedCopiesAStoppedImportLeft() = runBlocking<Unit> {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val sandbox = File(base.cacheDir, "unfinished-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        val context = object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir() = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
+            override fun getCacheDir() = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
+        }
+        val repository = trustedRepository(context)
+        val store = AttachmentStore(context, repository)
+        try {
+            val captures = File(context.filesDir, "camera-captures").apply { check(mkdirs()) }
+            val unfinished = listOf(File.createTempFile("copy-", ".tmp", store.root), File.createTempFile("capture-", ".tmp", captures))
+                .onEach { it.writeText("half a file") }
+            val photo = File(captures, "photo-${UUID.randomUUID()}.jpg").apply { writeText("kept photo") }
+            val unknown = File(store.root, "unknown.bin").apply { writeText("unknown original") }
+            store.reconcile()
+            assertTrue(unfinished.none { it.exists() })
+            assertEquals("kept photo", photo.readText())
+            assertEquals("unknown original", unknown.readText())
+        } finally {
+            repository.close()
+            check(sandbox.canonicalFile.parentFile == base.cacheDir.canonicalFile)
+            sandbox.deleteRecursively()
+        }
+    }
+
     @Test fun unvalidatedLedgerPreservesOriginalsInsteadOfReconcilingAgainstUnknownMetadata() = runBlocking<Unit> {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val sandbox = File(base.cacheDir, "unvalidated-${UUID.randomUUID()}").apply { check(mkdirs()) }
@@ -359,6 +386,37 @@ class AttachmentStoreTest {
         } finally {
             repository.close()
             check(sandbox.canonicalFile.parentFile == base.cacheDir.canonicalFile && sandbox.name.startsWith("provider-test-"))
+            sandbox.deleteRecursively()
+        }
+    }
+
+    @Test fun aMislabelledFileIsKeptAsAnOpaqueOriginalAndARefusedOneIsNamed() = runBlocking<Unit> {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val sandbox = File(base.filesDir, "attachments/test-${UUID.randomUUID()}").apply { check(mkdirs()) }
+        val context = object : ContextWrapper(base) {
+            override fun getApplicationContext(): Context = this
+            override fun getFilesDir(): File = File(sandbox, "files").apply { check(mkdirs() || isDirectory) }
+            override fun getCacheDir(): File = File(sandbox, "cache").apply { check(mkdirs() || isDirectory) }
+        }
+        val repository = trustedRepository(context)
+        val store = AttachmentStore(context, repository)
+        fun picked(name: String, text: String) = FileProvider.getUriForFile(base, "${base.packageName}.files", File(sandbox, name).apply { writeText(text) })
+        try {
+            repository.saveProject(ProjectInfo("mixed-types", "Mixed types"))
+            val tile = picked("tile.jpg", "RIFF0000WEBPsynthetic")
+            val receipt = picked("receipt.pdf", "%PDF-1.4\nreceipt")
+            assertEquals("image/jpeg", context.contentResolver.getType(tile))
+            val saved = store.importDocuments(listOf(tile, receipt), "mixed-types")
+            assertEquals(listOf("tile.jpg" to "application/octet-stream", "receipt.pdf" to "application/pdf"), saved.map { it.name to it.mimeType })
+            assertEquals("RIFF0000WEBPsynthetic", store.fileFor(saved.first()).readText())
+            val refused = assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { store.importDocuments(listOf(receipt, picked("empty.pdf", "")), "mixed-types") }
+            }
+            assertEquals("empty.pdf cannot be added: Document is empty or exceeds 250 MiB. No documents were imported", refused.message)
+            assertEquals(saved.map { it.storageName }.toSet(), store.root.listFiles().orEmpty().map { it.name }.toSet())
+        } finally {
+            repository.close()
+            check(sandbox.canonicalFile.parentFile == File(base.filesDir, "attachments").canonicalFile && sandbox.name.startsWith("test-"))
             sandbox.deleteRecursively()
         }
     }

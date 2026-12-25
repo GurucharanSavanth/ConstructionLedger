@@ -1,24 +1,33 @@
 package com.constructioncost.nativeapp.ui
 
+import android.Manifest
+import android.app.job.JobScheduler
 import android.database.sqlite.SQLiteDatabase
+import android.os.Build
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.ConstructionApplication
 import com.constructioncost.nativeapp.MainActivity
+import com.constructioncost.nativeapp.ReminderScheduler
 import com.constructioncost.nativeapp.SeparateVerification
 import com.constructioncost.nativeapp.platform.CatalogSeeder
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -31,6 +40,35 @@ import org.junit.runner.RunWith
 @SeparateVerification
 class RecoveryV7ActivityTest {
     @get:Rule val compose = createEmptyComposeRule()
+
+    @Test fun aSuccessfulRetrySchedulesTheDailyReminderCheckAgain() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        assumeTrue("Fault injection requires the disposable verification application",
+            context.packageName == "com.constructioncost.nativeapp.verification")
+        val app = context.applicationContext as ConstructionApplication
+        val key = stringPreferencesKey("settings")
+        val scheduler = context.getSystemService(JobScheduler::class.java)
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        runBlocking { app.repository.validateStorage() }
+        app.recoveryState.markLedgerValidated()
+        val original = runBlocking { context.ledgerPreferences.data.first()[key] }
+        try {
+            runBlocking { context.ledgerPreferences.edit { it[key] = JSONObject().put("reminders", true).toString() } }
+            ReminderScheduler.configure(context, true)
+            app.recoveryState.markRecoveryRequired(LedgerRecoveryState.DATABASE_OPEN_FAILURE, "Synthetic passing fault")
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.waitUntil(30_000) { compose.onAllNodesWithText("Retry").fetchSemanticsNodes().isNotEmpty() }
+                compose.waitUntil(10_000) { scheduler.getPendingJob(451021) == null }
+                compose.onNodeWithText("Retry").performScrollTo().performClick()
+                compose.waitUntil(30_000) { scheduler.getPendingJob(451021) != null }
+            }
+        } finally {
+            if (app.recoveryState.state() == LedgerRecoveryState.DATABASE_OPEN_FAILURE) app.recoveryState.clearForSafeOpenRetry()
+            runBlocking { context.ledgerPreferences.edit { if (original == null) it.remove(key) else it[key] = original } }
+            ReminderScheduler.configure(context, JSONObject(original ?: "{}").optBoolean("reminders"))
+        }
+    }
 
     @Test fun actualRetryReusesRepositoryAndViewModelAndRetainsDraftAfterTransientReadFailure() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()

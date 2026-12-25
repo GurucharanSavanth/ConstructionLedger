@@ -16,8 +16,9 @@ internal object ArchiveIO {
         // org.json also accepts single quotes and comments, which the scan above doesn't parse.
         return try { org.json.JSONObject(text) } catch (_: StackOverflowError) { throw IllegalArgumentException("JSON is nested too deeply") }
     }
-    const val MAX_ARCHIVE_BYTES = 850L * 1024 * 1024
-    const val MAX_JSON_BYTES = 256L * 1024 * 1024
+    // Raised together by 256 MiB, so a longer change log takes nothing from the room promised to documents.
+    const val MAX_ARCHIVE_BYTES = 1106L * 1024 * 1024
+    const val MAX_JSON_BYTES = 512L * 1024 * 1024
     const val MAX_MANIFEST_BYTES = 1024L * 1024
     const val MAX_FILES = 1000
     const val MAX_RECORDS = 1000000
@@ -27,7 +28,7 @@ internal object ArchiveIO {
         return archive
     }
     fun extract(archive: File, directory: File, legacy: Boolean = false, availableBytes: () -> Long): Map<String, File> {
-        require(archive.length() <= MAX_ARCHIVE_BYTES) { "Archive exceeds 850 MiB" }
+        require(archive.length() <= MAX_ARCHIVE_BYTES) { "Archive exceeds 1,106 MiB" }
         val files = linkedMapOf<String, File>()
         var total = 0L
         ZipFile(archive).use { zip ->
@@ -47,7 +48,7 @@ internal object ArchiveIO {
                     else -> DocumentPolicy.MAX_FILE_BYTES + if (legacy) 16 else 0
                 }
                 require(entry.size in 0..limit) { "Archive entry exceeds its size limit: $name" }
-                require(total + entry.size <= MAX_ARCHIVE_BYTES) { "Archive expanded size exceeds 850 MiB" }
+                require(total + entry.size <= MAX_ARCHIVE_BYTES) { "Archive expanded size exceeds 1,106 MiB" }
                 require(availableBytes() > entry.size + 1024 * 1024) { "Not enough private storage to inspect the archive" }
                 val target = File(directory, "entry-${files.size}")
                 val crc = java.util.zip.CRC32()

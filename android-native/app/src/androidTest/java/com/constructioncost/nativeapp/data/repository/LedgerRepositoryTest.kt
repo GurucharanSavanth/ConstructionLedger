@@ -66,6 +66,22 @@ class LedgerRepositoryTest {
         } finally { repository.close() }
     }
 
+    @Test fun theChangeLogDoesNotRepeatTheRequestAndARetryStillFindsIt() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            val bill = ExpenseInput(id = "bill", projectId = "project", description = "Cement", amountPaise = 10_000, date = "2026-01-01")
+            repository.saveExpense(bill)
+            repository.saveExpense(bill.copy(revision = 0, amountPaise = 12_500))
+            val changes = repository.audits("bill", "expenses", "project").first().filter { it.recordType == "expenses" }
+            assertEquals(2, changes.size)
+            assertEquals(false, changes.any { "requestJson" in it.beforeJson || "requestJson" in it.afterJson })
+            assertEquals(10_000L, org.json.JSONObject(changes.single { it.beforeJson != "null" }.beforeJson).getLong("amountPaise"))
+            assertEquals("bill", repository.saveExpense(bill))
+            assertEquals(12_500L, repository.expense("bill")!!.amountPaise)
+        } finally { repository.close() }
+    }
+
     @Test fun deletingRefundedBillPreservesCorrectionEvidenceAndReleasesNetAdvance() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "refund-delete-${UUID.randomUUID()}.db"
@@ -692,6 +708,42 @@ class LedgerRepositoryTest {
             repository.forEachExportRow("other") { table, row -> other += table to row }
             assertEquals(false, other.any { it.first == "audit_records" && it.second.getString("recordType") == "expense_lines" && it.second.getString("recordId") == "invoice" && it.second.getString("action") == "REPLACE" })
             assertEquals(true, other.any { it.first == "audit_records" && it.second.getString("id") == "child-audit" })
+        } finally { repository.close(); file.delete() }
+    }
+
+    @Test fun exportsReadTheChangeLogInPagesWithoutSkippingOrRepeatingTies() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val statements = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java)
+            .setQueryCallback(androidx.room.RoomDatabase.QueryCallback { sql, _ -> statements += sql }, java.util.concurrent.Executor { it.run() }).build()
+        val repository = LedgerRepository(database, context)
+        val file = File.createTempFile("ledger-pages-", ".json", context.cacheDir)
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            repository.saveProject(ProjectInfo("other", "Other"))
+            val sql = database.openHelper.writableDatabase
+            sql.beginTransaction()
+            try {
+                // 1,101 rows, 300 to each time, stored newest first; every third belongs to the other project.
+                (1100 downTo 0).forEach { index ->
+                    sql.execSQL("INSERT INTO audit_records VALUES(?,'activity_entries','note','SAVE','null',?,?)",
+                        arrayOf<Any?>("log-%04d".format(index), "{\"_auditProjectId\":\"${if (index % 3 == 0) "other" else "project"}\"}", index / 300))
+                }
+                sql.setTransactionSuccessful()
+            } finally { sql.endTransaction() }
+            statements.clear()
+            val exported = mutableListOf<String>()
+            repository.forEachExportRow("project") { table, row -> if (table == "audit_records") exported += row.getString("id") }
+            assertEquals((0..1100).filter { it % 3 != 0 }.map { "log-%04d".format(it) }, exported.filter { it.startsWith("log-") })
+            assertEquals(true, exported.last().let { !it.startsWith("log-") })
+
+            assertEquals(1103, repository.exportRecordsTo(file).counts.getValue("audit_records"))
+            val saved = org.json.JSONObject(file.readText()).getJSONArray("audit_records").let { rows -> (0 until rows.length()).map { rows.getJSONObject(it).getString("id") } }
+            assertEquals((0..1100).map { "log-%04d".format(it) }, saved.filter { it.startsWith("log-") })
+            // One statement over the whole log would be sorted again for every window of rows it fills: three pages each time.
+            val reads = statements.filter { it.startsWith("SELECT * FROM audit_records") }
+            assertEquals(6, reads.size)
+            assertEquals(true, reads.all { "WHERE rowid IN (" in it })
         } finally { repository.close(); file.delete() }
     }
 

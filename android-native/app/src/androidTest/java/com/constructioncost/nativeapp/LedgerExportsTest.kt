@@ -124,6 +124,22 @@ class LedgerExportsTest {
         }
     }
 
+    @Test fun aBudgetOfZeroIsPrintedAsNotSet() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        suspend fun page(budget: Long?): Bitmap {
+            val file = File(context.cacheDir, "pdf-${UUID.randomUUID()}.pdf")
+            try {
+                LedgerExports.pdf(context.contentResolver, Uri.fromFile(file), LedgerSummary(recordedPaise = 50_000_000, budgetPaise = budget), "house", "House")
+                return PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer -> renderer.openPage(0).use { page ->
+                    Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888).also { page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+                } }
+            } finally { file.delete() }
+        }
+        val notSet = page(null)
+        assertTrue(page(0).sameAs(notSet))
+        assertFalse(page(100).sameAs(notSet))
+    }
+
     @Test fun failedCsvLeavesNoPartialFileBehind() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)

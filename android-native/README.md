@@ -4,10 +4,11 @@ Offline construction-finance ledger for Android 8.0 (API 26) and later. The app 
 
 ## Build and run
 
-The canonical Gradle project is the repository root; `:app` maps to `android-native/app`. Use Android Studio's JBR (JDK 17 or later), Android SDK 37 and the checked-in Gradle wrapper. On Windows, from the root:
+The canonical Gradle project is the repository root; `:app` maps to `android-native/app`. Use Android Studio's JBR (JDK 25, which the Gradle daemon is pinned to; the app targets Java 17), Android SDK 37 and the checked-in Gradle wrapper. Gradle finds the SDK through `ANDROID_HOME`, or through the `local.properties` (`sdk.dir`) that Android Studio writes when it first opens the project. On Windows, from the root:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Android\Android Studio\jbr'
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 .\gradlew.bat :app:assembleDebug
 .\gradlew.bat :app:testDebugUnitTest
 .\gradlew.bat :app:lintDebug
@@ -51,7 +52,9 @@ For a focused test, select one class or method per invocation:
 python android-native/scripts/test-device.py --serial emulator-5554 --disposable --mode verification --class com.constructioncost.nativeapp.data.backup.BackupServiceTest
 ```
 
-Use `python android-native/scripts/test-device.py --help` for fixture and performance modes. Some tests require explicit preparation; retain their guards. A focused pass does not replace a failed or incomplete full run. Current dated evidence and limitations are in [project memory](../MEMORY.md).
+To split the full suite over several emulators, give each one its own part with `--shard I/N` (for example `--shard 1/3`). Running three at once can overload one computer: a system "isn't responding" dialog then covers the app and fails tests, so rerun those classes alone.
+
+Use `python android-native/scripts/test-device.py --help` for fixture and performance modes. Classes marked `@SeparateVerification` run only when a mode or `--class` selects one; every run prints the ones it left out and lists them in `summary.json` under `guarded_classes_not_run`. Some tests require explicit preparation; retain their guards. A focused pass does not replace a failed or incomplete full run. Current dated evidence and limitations are in [project memory](../MEMORY.md).
 
 ## Backup and release
 
@@ -63,7 +66,7 @@ Release builds enable shrinking. Configure `BUILDLEDGER_KEYSTORE_PATH`, `BUILDLE
 .\gradlew.bat :app:assembleRelease :app:lintRelease
 ```
 
-Release builds automatically advance `release-version.txt` and embed `f.001`, `f.002`, etc., with increasing Android version codes. Signed builds use the same numbering. Preserve and commit the advanced counter before building releases elsewhere; see [release numbering and update requirements](UPDATES.md).
+Release builds automatically advance `release-version.txt` and embed `f.001`, `f.002`, etc., with increasing Android version codes. Signed builds use the same numbering. Preserve and commit the advanced counter before building releases elsewhere, and raise `lastReservedRelease` in `app/build.gradle.kts` with each release given to a phone, which keeps a fresh clone from reusing a number; see [release numbering and update requirements](UPDATES.md).
 
 Without production credentials the release APK is unsigned and cannot be installed as a public update. The `-PverificationApplication=true` package uses a separate application ID and test signing; it is for QA only. Retain the mapping file with each released APK. Never commit keys, passwords, private databases, backups or generated APKs.
 
@@ -72,7 +75,7 @@ Without production credentials the release APK is unsigned and cannot be install
 
 `.github/workflows/android-native.yml` runs JVM tests, debug/release optimization checks, lint, Android-test compilation, receipt-runner tests and legacy converter tests. All CI Gradle builds use `-PverificationApplication=true`; release checks cannot reserve production version numbers. Uploaded debug APKs are verification builds and must not be distributed.
 
-An API-36 emulator uses software graphics and runs the full ordinary suite, the guarded restore/recreation class, then both genuine process-restart campaigns sequentially. Run the same process gate locally on a disposable emulator:
+An API-36 emulator with a Pixel 8 Pro screen uses software graphics and runs the full ordinary suite, the guarded classes that need no preparation (restore/recreation, empty-ledger backup, background reminder, schedule volume and recovery retry), then both genuine process-restart campaigns sequentially. The update package, process-death integrity, reboot reminder, performance, sync benchmark and SAF fixture classes stay manual. Run the same process gate locally on a disposable emulator:
 
 ```text
 python android-native/scripts/test-process.py --serial emulator-5554 --disposable

@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import androidx.core.content.FileProvider
+import com.constructioncost.nativeapp.LedgerExports
 import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -132,7 +133,9 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
             file.length() == size && DocumentPolicy.sha256(file) == sha256) { "Original $name is missing or damaged; project deletion is paused" }
     }
     suspend fun importDocument(uri: Uri, projectId: String, parentId: String? = null): AttachmentInfo = importDocuments(listOf(uri), projectId, parentId).single()
-    suspend fun importDocuments(uris: List<Uri>, projectId: String, parentId: String? = null, details: DocumentImportDetails? = null): List<AttachmentInfo> = withContext(Dispatchers.IO) {
+    /** [beforeCommit] runs once every file has been read; until then the caller may be cancelled and nothing is kept. */
+    suspend fun importDocuments(uris: List<Uri>, projectId: String, parentId: String? = null, details: DocumentImportDetails? = null,
+                                beforeCommit: suspend () -> Unit = {}): List<AttachmentInfo> = withContext(Dispatchers.IO) {
         operationMutex.withLock {
             require(uris.size in 1..1000 && (parentId == null || uris.size == 1)) { "Select 1–1,000 documents; a revision must contain one file" }
             reconcileLocked()
@@ -147,7 +150,7 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
             val finalized = mutableListOf<File>()
             try {
                 uris.forEach { uri ->
-                    val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                    val stated = context.contentResolver.getType(uri) ?: DocumentPolicy.OPAQUE_TYPE
                     var name = "Document"
                     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                         if (cursor.moveToFirst()) name = cursor.getString(0)?.take(240)?.trim().orEmpty().ifBlank { "Document" }
@@ -155,18 +158,24 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
                     val id = UUID.randomUUID().toString()
                     val temporary = File.createTempFile("copy-", ".tmp", root)
                     try {
-                        val size = context.contentResolver.openInputStream(uri)?.use { input ->
-                            FileOutputStream(temporary).use { output -> DocumentPolicy.copy(input, output).also { output.fd.sync() } }
-                        } ?: error("Cannot open selected document")
+                        val (size, mime) = try {
+                            val copied = FileOutputStream(temporary).use { output ->
+                                DocumentPolicy.readOutside(context, uri) { input -> DocumentPolicy.copy(input, output).also { output.fd.sync() } }
+                            } ?: error("Cannot open selected document")
+                            copied to DocumentPolicy.storedType(temporary, stated)
+                        } catch (refused: IllegalArgumentException) {
+                            // One refused file stops the whole selection, so say which one.
+                            throw IllegalArgumentException("$name cannot be added: ${refused.message}. No documents were imported", refused)
+                        }
                         totalBytes = Math.addExact(totalBytes, size)
                         BackupService.checkImportCapacity(Math.addExact(retained.size, uris.size), totalBytes)
-                        DocumentPolicy.validate(temporary, mime)
                         val info = AttachmentInfo(id, projectId, name, mime, size, DocumentPolicy.sha256(temporary), "$id.bin", System.currentTimeMillis(), parentId = parentId,
                             category = details?.category?.ifBlank { null } ?: DocumentPolicy.category(name), status = details?.status.orEmpty(),
                             revisionLabel = details?.revisionLabel.orEmpty(), work = details?.work.orEmpty(), place = details?.place.orEmpty(), notes = details?.notes.orEmpty())
                         staged += temporary to info
                     } catch (failure: Throwable) { temporary.delete(); throw failure }
                 }
+                beforeCommit()
                 withContext(NonCancellable) {
                     try {
                         staged.forEach { (temporary, info) ->
@@ -174,6 +183,7 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
                             check(temporary.renameTo(file)) { "Cannot commit document to private storage" }
                             finalized += file
                         }
+                        DocumentPolicy.syncDirectory(root)
                         repository.insertAttachments(staged.map { it.second }, details?.expenseId)
                     } catch (failure: Throwable) { finalized.forEach { it.delete() }; throw failure }
                 }
@@ -222,7 +232,11 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
                 check(file.renameTo(DocumentPolicy.safeFile(root, name))) { "Cannot recover interrupted document deletion" }
             }
         }
-        // Missing metadata is not proof that a permanent original or trash copy is safe to delete.
+        // Missing metadata is not proof that a permanent original or trash copy is safe to delete. A copy still under its
+        // temporary name is neither, and no import or restore can be running while the lock is held.
+        // With an original missing, a copy still under its temporary name may be it.
+        if (retained.all { File(root, it).exists() || File(trash, it).exists() }) DocumentPolicy.clearUnfinishedCopies(root, retained)
+        DocumentPolicy.clearUnfinishedCopies(File(context.filesDir, "camera-captures"))
     }
     internal suspend fun retainRestoreOriginalsLocked(): String? {
         val files = JSONArray()
@@ -327,8 +341,7 @@ class AttachmentStore(private val context: Context, private val repository: Ledg
             DocumentPolicy.checkExportDestination(context, destination)
             val info = repository.attachment(id) ?: error("Document no longer exists")
             val source = verifiedFile(info)
-            context.contentResolver.openOutputStream(destination, "wt")?.use { output -> source.inputStream().use { DocumentPolicy.copy(it, output) } }
-                ?: error("Cannot write selected destination")
+            LedgerExports.writing(context.contentResolver, destination) { output -> source.inputStream().use { DocumentPolicy.copy(it, output) } }
         }
     }
     suspend fun shareIntent(id: String): Intent = withContext(Dispatchers.IO) {

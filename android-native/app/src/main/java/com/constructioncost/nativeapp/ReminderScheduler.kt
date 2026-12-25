@@ -21,7 +21,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.domain.Money
 import com.constructioncost.nativeapp.domain.ReminderAlert
 import com.constructioncost.nativeapp.domain.coveredIds
@@ -49,9 +48,17 @@ object ReminderScheduler {
     internal const val OVERFLOW_TAG = "instalment-overflow"
     internal const val INDIVIDUAL_LIMIT = 20
     private const val COVERED_KEY = "coveredScheduleDigests"
+    private val DELIVERIES = stringPreferencesKey("reminder_deliveries")
 
     internal fun permissionGranted(context: Context) = Build.VERSION.SDK_INT < 33 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** Whether a reminder would be seen. Android lets the owner switch off all of the app's notifications, or only this kind. */
+    internal fun allowedByAndroid(context: Context, channel: String = CHANNEL): Boolean {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        return permissionGranted(context) && manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
 
     fun configure(context: Context, enabled: Boolean) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
@@ -74,7 +81,24 @@ object ReminderScheduler {
      * its next pause, so nothing is posted after the notifications are cancelled.
      */
     internal suspend fun setEnabled(context: Context, enabled: Boolean) {
-        if (enabled) configure(context, true) else notificationMutex.withLock { configure(context, false) }
+        if (enabled) configure(context, true) else notificationMutex.withLock { switchOff(context) }
+    }
+
+    /**
+     * [configure] off, with the lock held. What is showing is taken away by the app and was not dismissed, so it is dropped
+     * from the history first: switched on again the same day, it is sent again.
+     */
+    private suspend fun switchOff(context: Context) {
+        try {
+            val shown = context.getSystemService(NotificationManager::class.java).activeNotifications
+                .filter { it.notification.channelId == CHANNEL }.mapNotNull { it.tag }
+            if (shown.isNotEmpty()) context.ledgerPreferences.edit { preferences ->
+                val saved = JSONObject(preferences[DELIVERIES] ?: return@edit)
+                val entries = saved.optJSONObject("entries") ?: return@edit
+                shown.forEach(entries::remove)
+                preferences[DELIVERIES] = saved.toString()
+            }
+        } finally { configure(context, false) }
     }
 
     private suspend fun switchedOn(context: Context) =
@@ -98,14 +122,7 @@ object ReminderScheduler {
                 recovery.inspectBeforeOpen()
                 if (recovery.isRecoveryRequired()) return@withLock false
                 val repository = app.repository
-                try { repository.validateStorage() }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
-                    if (!recovery.isRecoveryRequired()) recovery.markRecoveryRequired(LedgerRecoveryState.DATABASE_OPEN_FAILURE,
-                        failure.message ?: "The local database could not be safely opened.")
-                    throw failure
-                }
-                recovery.markLedgerValidated()
+                app.checkLedgerOnce()
                 reconcile(context, repository, postedOnly = false)
                 false
             }
@@ -124,8 +141,9 @@ object ReminderScheduler {
         reconcileLocked(context, repo, postedOnly)
     }
     private suspend fun reconcileLocked(context: Context, repo: LedgerRepository, postedOnly: Boolean) {
-        if (!switchedOn(context)) { configure(context, false); return }
-        if (!permissionGranted(context)) return
+        if (!switchedOn(context)) { switchOff(context); return }
+        // Nothing would show, so nothing may be recorded as sent.
+        if (!allowedByAndroid(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Instalment reminders", NotificationManager.IMPORTANCE_DEFAULT))
         // Android owns automatic group summaries; cancelling one can also remove its children.
@@ -136,11 +154,10 @@ object ReminderScheduler {
         val postedIds = active.mapNotNull { it.tag }.toSet()
         if (postedOnly && postedIds.isEmpty()) return
         val today = LocalDate.now()
-        val deliveryKey = stringPreferencesKey("reminder_deliveries")
-        val saved = JSONObject(context.ledgerPreferences.data.first()[deliveryKey] ?: "{}")
+        val saved = JSONObject(context.ledgerPreferences.data.first()[DELIVERIES] ?: "{}")
         val delivered = if (saved.optString("date") == today.toString()) saved.optJSONObject("entries") ?: JSONObject() else JSONObject()
         suspend fun persistDeliveries() { context.ledgerPreferences.edit {
-            it[deliveryKey] = JSONObject().put("date", today.toString()).put("entries", delivered).toString()
+            it[DELIVERIES] = JSONObject().put("date", today.toString()).put("entries", delivered).toString()
         } }
         val eligible = mutableListOf<ReminderAlert>()
         for (project in repo.projects.first().filter { !it.archived }) {

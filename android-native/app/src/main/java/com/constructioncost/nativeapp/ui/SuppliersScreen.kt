@@ -41,10 +41,15 @@ internal fun supplierBooks(lines: List<SupplierLine>): Map<String?, SupplierBook
     .filter { it.vendorId != null || it.billedPaise != 0L || it.settledPaise != 0L || it.freePaise != 0L }
     .groupBy { it.vendorId }
     .mapValues { (_, own) ->
-        val billed = Money.sum(own.map { it.billedPaise })
-        val settled = Money.sum(own.map { it.settledPaise })
-        SupplierBook(moneySplit(billed, Math.subtractExact(billed, settled), Math.addExact(settled, Money.sum(own.map { it.freePaise }))), own)
+        SupplierBook(supplierMoney(Money.sum(own.map { it.billedPaise }), Money.sum(own.map { it.settledPaise }), Money.sum(own.map { it.freePaise })), own)
     }
+
+/** The same figures without the lines behind them, for the list of suppliers. */
+internal fun supplierTotalBooks(totals: List<SupplierTotal>): Map<String?, SupplierBook> =
+    totals.associate { it.vendorId to SupplierBook(supplierMoney(it.billedPaise, it.settledPaise, it.freePaise), emptyList()) }
+
+private fun supplierMoney(billedPaise: Long, settledPaise: Long, freePaise: Long) =
+    moneySplit(billedPaise, Math.subtractExact(billedPaise, settledPaise), Math.addExact(settledPaise, freePaise))
 
 internal class SupplierRow(val id: String?, val name: String, val money: MoneySplit)
 
@@ -67,7 +72,7 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm)
-    val lines = remember(project) { vm.repository.supplierLines(project) }.readLedger(vm)
+    val totals = remember(project) { vm.repository.supplierTotals(project) }.readLedger(vm)
     var sort by rememberSaveable(project) { mutableStateOf("OWE") }
     var adding by rememberSaveable(project) { mutableStateOf(false) }
     // Kept when the dialog is cancelled, and cleared only once the supplier is saved.
@@ -75,13 +80,13 @@ internal fun SuppliersScreen(vm: LedgerViewModel, open: (String?) -> Unit) {
     var note by rememberSaveable(project) { mutableStateOf("") }
     // Chosen before saving, so saving twice is still one supplier.
     var newSupplier by rememberSaveable(project) { mutableStateOf(newId()) }
-    if (vendors == null || lines == null) return StartupScreen("Loading saved records")
+    if (vendors == null || totals == null) return StartupScreen("Loading saved records")
     // The supplier arriving in the list ends the dialog: a save callback is lost when the screen is rebuilt by a rotation.
     val added = vendors.any { it.id == newSupplier }
     LaunchedEffect(added) { if (added) { adding = false; name = ""; note = ""; newSupplier = newId() } }
 
-    // Every figure comes from the statement lines; the supplier list only says who there is and what they are called.
-    val books = remember(lines) { supplierBooks(lines) }
+    // Every figure is what the statement lines add up to; the supplier list only says who there is and what they are called.
+    val books = remember(totals) { supplierTotalBooks(totals) }
     val rows = sorted(supplierRows(vendors, books), sort)
     val largest = rows.maxOfOrNull { maxOf(it.money.recordedPaise, it.money.cashPaise) } ?: 0L
 
@@ -188,7 +193,7 @@ internal fun SupplierStatement(vm: LedgerViewModel, supplier: String?, back: () 
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm)
-    val lines = remember(project) { vm.repository.supplierLines(project) }.readLedger(vm)
+    val lines = remember(project, supplier) { vm.repository.supplierLines(project, supplier) }.readLedger(vm)
     var editing by rememberSaveable(project, supplier) { mutableStateOf(false) }
     var name by rememberSaveable(project, supplier) { mutableStateOf("") }
     var note by rememberSaveable(project, supplier) { mutableStateOf("") }

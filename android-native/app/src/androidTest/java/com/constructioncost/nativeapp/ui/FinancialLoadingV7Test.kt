@@ -180,6 +180,30 @@ class FinancialLoadingV7Test {
         }
     }
 
+    @Test fun aBillSearchReadsTheLedgerOnceTypingPausesAndNotForEveryLetter() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java)
+            .setQueryCallback(RoomDatabase.QueryCallback { sql, args -> if (sql.contains("COUNT(*) count")) asked += args.joinToString().lowercase() }, Executor { it.run() }).build()
+        val ledger = LedgerRepository(database, context).also { repository = it }
+        runBlocking {
+            ledger.saveProject(ProjectInfo("typing", "Typing fixture"))
+            ledger.saveExpense(ExpenseInput(id = "zinc", projectId = "typing", description = "Zinc sheets", amountPaise = 10_000, date = "2026-10-22"))
+        }
+        lateinit var model: LedgerViewModel
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            model = LedgerViewModel(context, ledger, SavedStateHandle(), preferences.preferences.store)
+            models.put("typing", model)
+        }
+        runBlocking { withTimeout(5_000) { model.state.first { it.ready } } }
+        val filter = mutableStateOf(ExpenseFilter())
+        compose.setContent { WebTheme { LedgerBills(model, filter.value, { filter.value = it }, { _, _ -> }) } }
+        compose.waitUntil(10_000) { asked.isNotEmpty() }
+        "Zinc".indices.forEach { compose.runOnIdle { filter.value = ExpenseFilter(query = "Zinc".take(it + 1)) } }
+        compose.waitUntil(10_000) { asked.any { it.contains("zinc") } }
+        assertEquals("Letters typed on the way were searched for too", emptyList<String>(), asked.filter { it.contains("z") && !it.contains("zinc") })
+    }
+
     @Test fun changingBillFilterHidesPreviousTotalsUntilMatchingQueryCompletes() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(base.cacheDir, "financial-filter-${UUID.randomUUID()}").apply { check(mkdirs()) }

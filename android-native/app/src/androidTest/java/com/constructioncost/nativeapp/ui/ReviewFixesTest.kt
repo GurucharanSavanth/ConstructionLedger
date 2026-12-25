@@ -1,5 +1,6 @@
 package com.constructioncost.nativeapp.ui
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -22,8 +23,15 @@ class ReviewFixesTest {
     @Test fun compactDateHintMatchesAcceptedTypedFormat() {
         val value = mutableStateOf("")
         compose.setContent { WebTheme { DateField("From", value.value, { value.value = it }) } }
-        compose.onNodeWithContentDescription("yyyy-MM-dd").performTextInput("2026-10-22")
+        compose.onNodeWithText("yyyy-MM-dd", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("From, year-month-day").performTextInput("2026-10-22")
         compose.runOnIdle { assertEquals(LocalDate.of(2026,10,22), LocalDate.parse(value.value)) }
+    }
+
+    @Test fun theTwoDateBoxesOfAFilterAreNamedApart() {
+        compose.setContent { WebTheme { Column { DateField("From", "2026-10-01", {}); DateField("To", "2026-10-22", {}) } } }
+        compose.onNode(hasSetTextAction() and hasContentDescription("From, year-month-day")).assertTextContains("2026-10-01")
+        compose.onNode(hasSetTextAction() and hasContentDescription("To, year-month-day")).assertTextContains("2026-10-22")
     }
 
     @Test fun documentActivityAndCalendarUseTheSameLocalDay() = runBlocking {

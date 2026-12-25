@@ -46,6 +46,16 @@ def receipt_exit_code(gradle_exit, counts):
     return gradle_exit or int(counts["passed"] == 0 or counts["failures"] > 0 or counts["errors"] > 0 or counts["skipped"] > 0)
 
 
+def guarded_classes(source):
+    """Classes marked @SeparateVerification. A run leaves them out unless it names one, and its receipts do not list them as skipped."""
+    names = []
+    for path in source.rglob("*.kt"):
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"^@(?:com\.constructioncost\.nativeapp\.)?SeparateVerification\b", text, re.MULTILINE):
+            names.append(re.search(r"^package\s+(\S+)", text, re.MULTILINE).group(1) + "." + path.stem)
+    return sorted(names)
+
+
 def single_test_selector(value):
     if "," in value:
         raise argparse.ArgumentTypeError("Select one class or class#method per run; AGP 9.4.1 truncates comma-valued runner arguments")
@@ -123,6 +133,8 @@ def main():
     jbr = Path("C:/Program Files/Android/Android Studio/jbr")
     if not environment.get("JAVA_HOME") and jbr.is_dir():
         environment["JAVA_HOME"] = str(jbr)
+    if Path(sdk).is_dir():
+        environment.setdefault("ANDROID_HOME", sdk)
     start = time.time()
     print(f"Device receipts: {run}", flush=True)
     with (run / "gradle.log").open("w", encoding="utf-8") as log:
@@ -147,8 +159,11 @@ def main():
     except (ValueError, ET.ParseError) as failure:
         print(str(failure), file=sys.stderr)
         return result.returncode or 1
-    (run / "summary.json").write_text(json.dumps(dict(**counts, cases=cases, gradle_exit=result.returncode), indent=2), encoding="utf-8")
+    not_run = [name for name in guarded_classes(ROOT / "android-native/app/src/androidTest") if name != (selected or "").partition("#")[0]]
+    (run / "summary.json").write_text(json.dumps(dict(**counts, guarded_classes_not_run=not_run, cases=cases, gradle_exit=result.returncode), indent=2), encoding="utf-8")
     print(json.dumps(counts), flush=True)
+    if not_run:
+        print("Guarded classes this run left out: " + ", ".join(not_run), flush=True)
     for case in cases:
         if case["status"] != "passed":
             print(f"{case['status']}: {case['classname']}#{case['name']}", flush=True)

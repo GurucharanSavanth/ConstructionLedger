@@ -1,14 +1,19 @@
 package com.constructioncost.nativeapp.ui
 
+import android.content.Context
 import java.time.LocalDate
+import java.util.concurrent.Executor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
@@ -34,9 +39,9 @@ class RecordDetailUiTest {
         renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
         importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
-    private fun show(type: String, id: String, seed: suspend LedgerRepository.() -> Unit) {
+    private fun show(type: String, id: String, open: (Context) -> LedgerRepository = { LedgerRepository.inMemory(it) }, seed: suspend LedgerRepository.() -> Unit) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        repository = LedgerRepository.inMemory(context)
+        repository = open(context)
         runBlocking { repository.ensureDefaultProject(); repository.seed() }
         lateinit var vm: LedgerViewModel
         compose.runOnUiThread {
@@ -69,6 +74,20 @@ class RecordDetailUiTest {
             androidx.compose.ui.semantics.SemanticsProperties.StateDescription, "Collapsed")).performClick()
         scrollTo(hasText("Field"))
         scrollTo(hasText("Delete bill"))
+    }
+
+    @Test fun aBillOpensWithoutReadingTheProjectsPaymentsAndStillSeesItsOwn() {
+        val statements = java.util.concurrent.CopyOnWriteArrayList<String>()
+        show("EXPENSE", "bill", { context ->
+            LedgerRepository(Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java)
+                .setQueryCallback(RoomDatabase.QueryCallback { sql, _ -> statements += sql }, Executor { it.run() }).build(), context)
+        }) { saveExpense(ExpenseInput(id = "bill", projectId = project, description = "Cement", amountPaise = 10_000, date = "2026-01-01")) }
+        await(hasText("Record payment of ${Money.format(10_000)}"))
+        assertTrue(statements.isNotEmpty())
+        assertTrue("Every payment was read", statements.none { "FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE p.projectId=?" in it })
+        runBlocking { repository.savePayment(PaymentInput("cash", projectId = project, amountPaise = 4_000, date = "2026-01-02",
+            allocations = listOf(PaymentAllocationInput("bill", 4_000)))) }
+        await(hasText("Record payment of ${Money.format(6_000)}"))
     }
 
     @Test fun paymentShowsWhereTheCashWentAndWhatCanComeBack() {

@@ -12,6 +12,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.rotate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
-import android.app.NotificationManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -41,13 +42,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.constructioncost.nativeapp.ReminderScheduler
 import com.constructioncost.nativeapp.WidgetAmountsToggle
+import com.constructioncost.nativeapp.keptPhotosLeftOut
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.platform.UiActions
 import com.constructioncost.nativeapp.platform.CatalogSeeder
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
+import com.constructioncost.nativeapp.platform.files.CameraCaptures
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
@@ -273,7 +280,7 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
         if (projects.isNotEmpty()) item { Field("Search projects", search, { search = it }) }
         items(visible, key = { it.id }) { project ->
             RecordCard(project.name, "${if (project.id == state.projectId) "Selected" else if (project.archived) "Archived" else "Tap to select"} · ID ${project.id.take(8)}",
-                project.budgetPaise?.let(Money::format)) { if (!project.archived) vm.selectProject(project.id) }
+                project.budgetPaise?.takeIf { it > 0 }?.let(Money::format)) { if (!project.archived) vm.selectProject(project.id) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton({ id = project.id; name = project.name; budget = project.budgetPaise?.let(::filledAmount).orEmpty(); archived = project.archived; expectedRevision = project.revision
                     asked++; scope.launch { list.scrollToItem(0) } }, enabled = !state.saving) { Text("Edit") }
@@ -285,11 +292,15 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
         Dialog(onDismissRequest = { deleteCandidate = null }) {
             Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Delete project permanently?", style = MaterialTheme.typography.titleLarge)
-                    Text("This permanently deletes ${project.projectName}, its records and original attachments. This cannot be undone.", color = MaterialTheme.colorScheme.error)
-                    Text("Records: ${project.recordCount}\nAttachments: ${project.attachmentCount}\nAttachment bytes: ${project.attachmentBytes}")
-                    Text("Type Yes to confirm deletion")
-                    Field("Confirmation", deleteConfirmation, { deleteConfirmation = it })
+                    // Scrolls, so the buttons stay on screen at large text and on a phone turned sideways.
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Delete project permanently?", style = MaterialTheme.typography.titleLarge)
+                        Text("This permanently deletes ${project.projectName}, its records and original attachments. This cannot be undone.", color = MaterialTheme.colorScheme.error)
+                        Text("Records: ${project.recordCount}\nAttachments: ${project.attachmentCount}\nAttachment bytes: ${project.attachmentBytes}")
+                        Text(projectDeletionKeeps(project.projectId))
+                        Text("Type Yes to confirm deletion")
+                        Field("Confirmation", deleteConfirmation, { deleteConfirmation = it })
+                    }
                     Button({ actions.exportProject(project.projectId); deleteCandidate = null }, Modifier.fillMaxWidth()) { Text("Export Project as Excel") }
                     Button({ actions.deleteProject(project.projectId); deleteCandidate = null }, Modifier.fillMaxWidth(), enabled = deleteConfirmation.trim() == "Yes" && !state.saving) { Text("Delete Permanently") }
                     TextButton({ deleteCandidate = null }, Modifier.fillMaxWidth()) { Text("Cancel") }
@@ -300,6 +311,11 @@ internal fun ProjectsScreen(vm: LedgerViewModel, actions: UiActions, addNew: Boo
     if (deleteLoading) AlertDialog(onDismissRequest = {}, title = { Text("Verifying project") }, text = { LinearProgressIndicator() }, confirmButton = {})
     deleteError?.let { error -> AlertDialog(onDismissRequest = { deleteError = null }, title = { Text("Project contents could not be verified") }, text = { Text(error) }, confirmButton = { TextButton({ deleteError = null }) { Text("OK") } }) }
 }
+
+/** What the deletion does not remove. Import evidence and copies kept for recovery outlive a project on purpose. */
+internal fun projectDeletionKeeps(projectId: String) =
+    "What stays: copies an earlier restore kept on this device (see Settings, Older originals) and backups you already made." +
+        if (projectId == "legacy-project") " The records as they came from the web backup also stay, and go into every new backup." else ""
 
 @Composable
 internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) {
@@ -409,7 +425,7 @@ internal fun CategoriesScreen(vm: LedgerViewModel, close: (() -> Unit)? = null) 
     if (editorOpen) {
         val original = classes.firstOrNull { it.id == editing }
         AlertDialog(onDismissRequest = { editorOpen = false }, title = { Text(if (original == null) "Add category" else "Edit category") }, text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it }, imeAction = androidx.compose.ui.text.input.ImeAction.Done)
                 if (original == null) Choice("Type", kind, tabKinds.map { it to kindLabel(it) }, { kind = it; parent = "" }, allowNone = false)
                 else Text("Type: ${kindLabel(original.kind)}", color = WebColors.muted)
@@ -448,6 +464,8 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
     var legacyPassword by remember { mutableStateOf("") }
     var legacyPasswordError by remember { mutableStateOf(false) }
     var legacyOpen by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val keptPhotos by produceState(0) { value = withContext(Dispatchers.IO) { runCatching { CameraCaptures(context).list().size }.getOrDefault(0) } }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(28.dp), color = WebColors.blue, contentColor = Color.White) {
             Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -456,6 +474,7 @@ internal fun BackupScreen(vm: LedgerViewModel, actions: UiActions) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Back up everything", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text("Every entry and every original file, in one locked file. Keep it off this ${deviceWord()}.", color = WebColors.mint, style = MaterialTheme.typography.bodyMedium)
+                        if (keptPhotos > 0) Text(keptPhotosLeftOut(keptPhotos), color = WebColors.alert, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
                 val wrongLength = backupPassword.length !in 10..1024
@@ -519,7 +538,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
                     if (selected.revision > expectedRevision && name.trim() == selected.name && formBudget == selected.budgetPaise) expectedRevision = selected.revision
                 }
                 var editing by rememberSaveable { mutableStateOf(false) }
-                SetupRow("Name and budget", "${selected.name}, ${selected.budgetPaise?.let(Money::format) ?: "no budget set"}", "home", divider = false,
+                SetupRow("Name and budget", "${selected.name}, ${selected.budgetPaise?.takeIf { it > 0 }?.let(Money::format) ?: "no budget set"}", "home", divider = false,
                     state = if (editing) "Expanded" else "Collapsed",
                     trailing = { WebIcon("chevron", Modifier.size(20.dp).rotate(if (editing) 90f else 0f), WebColors.muted) }) { editing = !editing }
                 if (editing) Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -542,8 +561,13 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
         } }
         item { SetupHeading("Reminders") }
         item { SetupCard {
-            // Android 13 and newer ask first; older ones can still have the app's notifications switched off.
-            val allowed = LocalContext.current.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+            // Android 13 and newer ask first; any version can have them switched off later, in its own settings. Read again on the way back.
+            val context = LocalContext.current
+            var allowed by remember { mutableStateOf(ReminderScheduler.allowedByAndroid(context)) }
+            LifecycleResumeEffect(Unit) {
+                allowed = ReminderScheduler.allowedByAndroid(context)
+                onPauseOrDispose { }
+            }
             // The whole row is the switch, so its state line is read with it.
             Row(Modifier.fillMaxWidth().toggleable(state.reminders, role = Role.Switch, onValueChange = actions.setReminders).heightIn(min = 60.dp).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -553,7 +577,7 @@ internal fun SettingsScreen(vm: LedgerViewModel, actions: UiActions, projectsAct
                     Text(when {
                         !state.reminders -> "Off"
                         allowed -> "Allowed by Android. It is a daily check, so it can arrive a little late."
-                        else -> "On, but Android has this app's notifications turned off."
+                        else -> "On, but Android has this app's reminder notifications turned off."
                     }, color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
                 }
                 Switch(state.reminders, onCheckedChange = null, colors = switchColors())

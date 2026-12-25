@@ -213,7 +213,7 @@ internal fun LedgerBills(vm: LedgerViewModel, filter: ExpenseFilter, setFilter: 
     val project = state.projectId
     val today = rememberLedgerDate().today
     val error = filterError(filter)
-    val asked = billsFilter(filter)
+    val asked = billsFilter(filter.copy(query = pausedText(filter.query)))
     val totals by key(project, asked, error) {
         remember(project, asked, error) { if (error == null) vm.repository.filteredExpenseSummary(project, asked).catch { vm.storageFailure(it) } else flowOf(null) }
             .collectAsStateWithLifecycle<ExpenseSummary?>(null)

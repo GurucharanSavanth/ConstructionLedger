@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -12,6 +13,9 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.data.repository.LedgerRepository
@@ -260,15 +264,59 @@ class LedgerScreenUiTest {
         openLedger()
         compose.onNodeWithText("Group by").performClick()
         compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("7 groups")) }.isSuccess }
-        (1..7).forEach { compose.onNodeWithText("Head $it").assertExists() }
+        // The bars are rows of the list, so one off the screen has to be scrolled to.
+        (1..7).forEach { list().performScrollToNode(hasText("Head $it")) }
+        list().performScrollToNode(hasText("Show 1 cost head with no bills"))
         compose.onNodeWithText("Head without bills").assertDoesNotExist()
-        compose.onNodeWithText("Show 1 cost head with no bills").performScrollTo().performClick()
-        await("8 groups")
-        compose.onNodeWithText("Head without bills").assertExists()
-        compose.onNodeWithText("Head 7").performScrollTo().performClick()
+        compose.onNodeWithText("Show 1 cost head with no bills").performClick()
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("8 groups")) }.isSuccess }
+        list().performScrollToNode(hasText("Head without bills"))
+        list().performScrollToNode(hasText("Head 7"))
+        compose.onNodeWithText("Head 7").performClick()
         await("Bill for head 7")
         compose.onNodeWithContentDescription("Remove filter: Head 7").assertExists()
         compose.onNodeWithText("Bill for head 6").assertDoesNotExist()
+    }
+
+    @Test fun aLongListOfMaterialsBuildsOnlyTheBarsOnScreen() {
+        seed { repeat(60) { saveExpense(ExpenseInput(id = "m$it", projectId = project, description = "Item $it", amountPaise = 100_000L - it, date = "2026-01-01")) } }
+        start { compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) } }
+        openLedger()
+        compose.onNodeWithText("Group by").performClick()
+        val material = hasText("Material") and isSelectable()
+        compose.waitUntil(15_000) { compose.onAllNodes(material).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(material).performScrollTo().performClick()
+        compose.waitUntil(15_000) { runCatching { list().performScrollToNode(hasText("60 groups")) }.isSuccess }
+        compose.onNodeWithText("Item 0").assertExists()
+        compose.onNodeWithText("Item 59").assertDoesNotExist()
+        list().performScrollToNode(hasText("Item 59"))
+        compose.onNodeWithText("Item 59").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithContentDescription("Remove filter: Item 59").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun theHeaderStaysClearOfSystemButtonsAtTheSideOfThePhone() {
+        val side = 48.dp
+        seed { }
+        start { compose.setContent {
+            val pixels = with(LocalDensity.current) { side.roundToPx() }
+            val buttons = remember(pixels) { WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, pixels, 0)).build() }
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(buttons)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        } }
+        fun right(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot().right
+        // The tab bar itself runs to the edge; only its buttons keep clear.
+        compose.waitUntil(5_000) { right(compose.onNodeWithContentDescription("Project settings")) <= right(compose.onNodeWithTag("nav")) - side }
+    }
+
+    @Test fun atDoubleTextASearchResultPutsItsAmountUnderTheName() {
+        seed { saveExpense(ExpenseInput(id = "cement", projectId = project, description = "Foundation cement", amountPaise = 123_456_750, date = "2026-01-02")) }
+        start { compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        } }
+        search("cement")
+        await("1 match for “cement”")
+        val name = compose.onNodeWithText("Foundation cement", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val amount = compose.onNodeWithText(Money.format(123_456_750), useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue("$amount is not under $name", amount.top >= name.bottom)
     }
 
     private fun head(id: String, name: String, parent: String? = null) =

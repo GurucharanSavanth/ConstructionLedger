@@ -65,7 +65,9 @@ class LedgerPerformanceTest {
                 val expense = sql.compileStatement("INSERT INTO expenses(id,projectId,description,amountPaise,date,vendorId,note,mode,calculationJson,revision,voided,commitmentId,instalmentId,idempotencyKey,requestJson) VALUES(?, 'stress', ?, 100, '2026-01-01', NULL, '', 'DIRECT_AMOUNT', '', 0, 0, NULL, NULL, ?, '{}')")
                 val line = sql.compileStatement("INSERT INTO expense_lines VALUES(?, ?, 'Synthetic item', 100, 'DIRECT_AMOUNT', NULL, NULL, '1', 'unit', 'unit', '', 'Material')")
                 val allocation = sql.compileStatement("INSERT INTO classification_allocations VALUES(?, ?, ?, 'WORK', 100)")
-                val audit = sql.compileStatement("INSERT INTO audit_records VALUES(?, 'expenses', ?, 'CREATE', 'null', '{\"amountPaise\":100,\"projectId\":\"stress\"}', ?)")
+                // As long as a real saved bill's entry: short rows hide what reading the change log costs.
+                val note = "x".repeat(1150)
+                val audit = sql.compileStatement("INSERT INTO audit_records VALUES(?, 'expenses', ?, 'SAVE', 'null', '{\"amountPaise\":100,\"projectId\":\"stress\",\"note\":\"$note\"}', ?)")
                 try {
                     repeat(count) { index ->
                         val id = "expense-$index"

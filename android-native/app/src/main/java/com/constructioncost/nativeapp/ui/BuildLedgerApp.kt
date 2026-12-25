@@ -188,7 +188,8 @@ fun BuildLedgerApp(repository: LedgerRepository, actions: UiActions, preferences
                     snackbarHost={ if (!form) SavedSnackbarHost(snackbar) },
                     topBar={
                         if (!statement) Surface(color=WebColors.header) {
-                            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
+                            // On a phone turned sideways the system's buttons or the camera can be at either end. The rail already stands at the start.
+                            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + if (wide) WindowInsetsSides.End else WindowInsetsSides.Horizontal))) {
                                 Row(Modifier.fillMaxWidth().heightIn(min=60.dp).padding(start=if(wide) 24.dp else 12.dp,end=if(wide) 24.dp else 8.dp,top=4.dp),
                                     verticalAlignment=Alignment.CenterVertically) {
                                     if(form || route in listOf("payments","projects","search")) IconButton({ nav.navigateUp() }) { WebIcon("back",Modifier.semanticsLabel("Back"),WebColors.ink) }

@@ -54,6 +54,8 @@ def main():
     jbr = Path("C:/Program Files/Android/Android Studio/jbr")
     if not environment.get("JAVA_HOME") and jbr.is_dir():
         environment["JAVA_HOME"] = str(jbr)
+    if Path(sdk).is_dir():
+        environment.setdefault("ANDROID_HOME", sdk)
 
     def device(*command):
         return subprocess.check_output([adb, "-s", args.serial, *command], text=True, timeout=180).strip()

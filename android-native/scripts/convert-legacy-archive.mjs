@@ -18,7 +18,7 @@ export function proportional(total,weights) {
 }
 export function emptyState() { return {schema:1,project:{name:'My House Construction',budget:0,currency:'INR'},bills:[],payments:[],allocations:[],plans:[],contracts:[],entries:[],files:[],audit:[],settings:{lastBackupAt:null,costCatalog:structuredClone(defaultCatalog)},rev:0}; }
 function scaled(value,digits,maxDigits) { const s=String(value??'').trim(); assert(new RegExp(`^\\d{1,${maxDigits}}(\\.\\d{1,${digits}})?$`).test(s),'Invalid calculation input'); const [whole,fraction='']=s.split('.'); return BigInt(whole)*10n**BigInt(digits)+BigInt((fraction+'0'.repeat(digits)).slice(0,digits)); }
-function lineValue(line) {
+export function lineValue(line) {
     if(line.mode==='amount'||line.directAmountPaise!==undefined) { assert(Number.isSafeInteger(line.directAmountPaise)&&line.directAmountPaise>=0,'Invalid direct item amount'); return line.directAmountPaise; }
     const quantity=scaled(line.qty,3,9),multiplier=scaled(line.multiplier??'1',3,9),rate=scaled(String(line.rate??'').replaceAll(',',''),2,12);
     assert(quantity>0n&&multiplier>0n,'Quantity and multiplier must be positive');

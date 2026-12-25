@@ -2,10 +2,13 @@ package com.constructioncost.nativeapp
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.Manifest
+import android.webkit.MimeTypeMap
 import android.widget.Toast
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -23,8 +26,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -47,6 +53,7 @@ import com.constructioncost.nativeapp.platform.files.supportsLocalPreview
 import androidx.activity.compose.BackHandler
 import com.constructioncost.nativeapp.platform.pdf.PdfScreen
 import com.constructioncost.nativeapp.ui.BuildLedgerApp
+import com.constructioncost.nativeapp.ui.WebColors
 import com.constructioncost.nativeapp.ui.WebTheme
 import com.constructioncost.nativeapp.ui.RecoveryScreen
 import com.constructioncost.nativeapp.ui.RestorePasswordDialog
@@ -60,6 +67,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -84,19 +92,20 @@ class MainActivity : ComponentActivity() {
     private var documentToExportId: String? = null
     private var exportProject = ""
     private var pendingLegacyPassword = ""
-    private var pendingBackupPassword: String? = null
     private var pendingBackupEncrypted = false
     // An encrypted backup the user has picked, waiting for its password. Only the address is kept, never the password.
     private var pendingRestoreUri by mutableStateOf<Uri?>(null)
     private var passwordRetryUri: Uri? = null
     private var checkingRestoreUri by mutableStateOf<Uri?>(null)
     private var restoreCheck: Job? = null
+    private var reminderCheck: Job? = null
     private var pendingPhotoName: String? = null
     private var pendingPhotoProject: String? = null
     private var reminderChangePending = false
     private var pendingReminder = false
     private val widgetShortcut = mutableStateOf<String?>(null)
     private var viewedPdf by mutableStateOf<AttachmentInfo?>(null)
+    private var notice by mutableStateOf<String?>(null)
     private var confirmTitle by mutableStateOf("")
     private var confirmMessage by mutableStateOf("")
     private var confirmAction by mutableStateOf<(() -> Unit)?>(null)
@@ -108,14 +117,19 @@ class MainActivity : ComponentActivity() {
         val parent = revisionParentId.also { revisionParentId = null }
         if (uri != null) operations.importRevision(uri, currentProject, parent)
     }
-    private val exportDocument = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+    private val exportDocument = registerForActivityResult(SaveCopy()) { uri ->
         val id = documentToExportId.also { documentToExportId = null }
         if (uri != null && id != null) operations.exportDocument(id, uri)
     }
     private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val password = pendingBackupPassword.also { pendingBackupPassword = null }
+        val password = operations.pendingBackupPassword.also { operations.pendingBackupPassword = null }
         val encrypted = pendingBackupEncrypted.also { pendingBackupEncrypted = false }
-        if (uri != null && encrypted && password == null) { message("Re-enter the backup password after rotation or restart"); return@registerForActivityResult }
+        if (uri != null && encrypted && password == null) {
+            // The save screen has already made the file. Left empty, it would pass for a backup.
+            lifecycleScope.launch(Dispatchers.IO) { LedgerExports.discardEmpty(contentResolver, uri) }
+            message("No backup was made because the app was restarted. Enter the password and make it again.")
+            return@registerForActivityResult
+        }
         if (uri != null) operations.createBackup(uri, password)
     }
     private val restoreBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -183,6 +197,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        paleSystemBars()
+        notice = savedInstanceState?.getString("notice")
         currentProject = savedInstanceState?.getString("documentProject") ?: currentProject
         exportProject = savedInstanceState?.getString("exportProject") ?: exportProject
         revisionParentId = savedInstanceState?.getString("revisionParent")
@@ -211,9 +227,9 @@ class MainActivity : ComponentActivity() {
                 operations.deleteDocument(info.id)
             } },
             newRevision = { info -> currentProject = info.projectId; revisionParentId = info.id; chooseDocument.launch(arrayOf("*/*")) },
-            createBackup = { password -> pendingBackupPassword = password; pendingBackupEncrypted = password != null; createBackup.launch(if (password == null) "BuildLedger-backup.zip" else "BuildLedger-backup.blbackup") },
+            createBackup = { password -> operations.pendingBackupPassword = password; pendingBackupEncrypted = password != null; createBackup.launch(if (password == null) "BuildLedger-backup.zip" else "BuildLedger-backup.blbackup") },
             restoreBackup = { chooseBackupToRestore() },
-            importLegacy = { password -> pendingLegacyPassword = password; restoreLegacy.launch(arrayOf("application/zip", "application/octet-stream")) },
+            importLegacy = { password -> pendingLegacyPassword = password; restoreLegacy.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
             exportCsv = { project -> exportProject = project; exportCsv.launch("BuildLedger-ledger-${java.time.LocalDate.now()}.csv") },
             exportPdf = { project -> exportProject = project; exportPdf.launch("BuildLedger-report-${java.time.LocalDate.now()}.pdf") },
             exportProject = { project -> exportProject = project; exportProjectPackage.launch("BuildLedger-${project.take(8)}-${java.time.LocalDate.now()}.zip") },
@@ -227,15 +243,18 @@ class MainActivity : ComponentActivity() {
             WebTheme {
                 val operation by operations.state.collectAsStateWithLifecycle()
                 LaunchedEffect(operation.busy, operation.message, operation.refreshLedger) {
-                    if (!operation.busy) {
+                    if (operation.busy || isFinishing) return@LaunchedEffect
+                    if (operation.refreshLedger) {
+                        // This screen closes, so what there is to say about the restore is left for the next one.
+                        operations.reopening()
+                        restartAfterRestore()
+                    } else {
                         operation.message?.let(::message)
                         // A wrong password asks again for the same file, so the file need not be chosen twice.
                         if (operation.message?.startsWith("Incorrect backup password") == true) passwordRetryUri?.let { pendingRestoreUri = it }
                         passwordRetryUri = null
-                        val refresh = operation.refreshLedger
                         operations.acknowledge()
-                        if (refresh) restartAfterRestore()
-                        else if (startupStatus == null) initializeLedger(savedInstanceState)
+                        if (startupStatus == null) initializeLedger(savedInstanceState)
                     }
                 }
                 val ledgerState = rememberSaveableStateHolder()
@@ -305,13 +324,17 @@ class MainActivity : ComponentActivity() {
                     confirmButton = { TextButton(operations::dismissConfirmation) { Text("Keep for later") } }) }
                 if (operation.busy) AlertDialog(onDismissRequest = {}, confirmButton = {},
                         title = { Text(operation.phase) },
-                        text = { Column { LinearProgressIndicator(); Text("Please wait until this operation finishes.") } })
+                        text = { Column { LinearProgressIndicator(); Text("Please wait until this operation finishes.") } },
+                        dismissButton = { if (operation.cancellable) TextButton(operations::cancel) { Text("Cancel") } })
+                notice?.let { text -> AlertDialog(onDismissRequest = { notice = null },
+                    text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) { Text(text) } },
+                    confirmButton = { TextButton({ notice = null }) { Text("OK") } }) }
             }
         }
     }
 
     /** The file comes first. Only an encrypted one then asks for its password, before anything is read beyond its first bytes. */
-    private fun chooseBackupToRestore() = restoreBackup.launch(arrayOf("application/zip", "application/octet-stream"))
+    private fun chooseBackupToRestore() = restoreBackup.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
 
     /** A document provider may have to fetch the file first, so the pick is kept (and saved) until this check ends. */
     internal fun checkRestoreFile(uri: Uri) {
@@ -336,11 +359,15 @@ class MainActivity : ComponentActivity() {
     }
     private fun retryLedger() {
         val app = application as ConstructionApplication
+        // A restore that was cut off put the ledger aside. Retry brings it back, which needs the database closed.
+        if (app.recoveryState.state() == LedgerRecoveryState.RESTORE_IN_PROGRESS) app.closeAndResetRepository()
         if (app.recoveryState.isRecoveryRequired() && !app.recoveryState.clearForSafeOpenRetry()) {
             message("Select a verified backup to continue recovery")
             return
         }
         initializeLedger(null)
+        // The Recovery screen stopped the daily check, and no resume follows a Retry.
+        checkReminders()
     }
 
     private fun initializeLedger(savedInstanceState: Bundle?, allowShortcut: Boolean = false) {
@@ -366,7 +393,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 app.startupCompleted = false
-                recovery.beginStartup()
                 try {
                     val initial = withContext(Dispatchers.IO) { recovery.inspectBeforeOpen() }
                     if (recovery.isRecoveryRequired()) {
@@ -374,10 +400,7 @@ class MainActivity : ComponentActivity() {
                         startupError = "Existing app data was found without a safely openable ledger."
                         return@launch
                     }
-                    withContext(Dispatchers.IO) {
-                        repository.validateStorage()
-                        recovery.markLedgerValidated()
-                    }
+                    app.checkLedgerOnce()
                     withContext(Dispatchers.IO) {
                         DocumentPolicy.cleanupCameraFiles(File(cacheDir, "exports"), pendingPhotoName, System.currentTimeMillis())
                     }
@@ -407,14 +430,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch {
+        checkReminders()
+    }
+
+    private fun checkReminders() {
+        reminderCheck?.cancel()
+        reminderCheck = lifecycleScope.launch {
             try {
                 snapshotFlow { startupStatus }.first { it != null }
                 if (startupStatus != LedgerRecoveryState.HEALTHY_EXISTING_DATABASE) {
-                    ReminderScheduler.configure(applicationContext, false)
+                    ReminderScheduler.setEnabled(applicationContext, false)
                     return@launch
                 }
-                if (ViewModelProvider(this@MainActivity)[LedgerViewModel::class.java].reconcileReminders()) {
+                val model = ViewModelProvider(this@MainActivity)[LedgerViewModel::class.java]
+                // After Retry the model still says recovery until the ledger screen starts it again.
+                val recovery = (application as ConstructionApplication).recoveryState
+                model.state.first { !it.recoveryRequired || recovery.isRecoveryRequired() }
+                if (model.reconcileReminders()) {
                     message("Notification permission is off. Reminders cannot run; enable them again in Settings.")
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -535,6 +567,7 @@ class MainActivity : ComponentActivity() {
         outState.putString("documentProject", currentProject); outState.putString("exportProject", exportProject)
         outState.putString("revisionParent", revisionParentId); outState.putString("exportDocument", documentToExportId)
         outState.putString("viewedPdf", viewedPdf?.id)
+        outState.putString("notice", notice)
         outState.putBoolean("backupEncrypted", pendingBackupEncrypted)
         outState.putString("restoreUri", pendingRestoreUri?.toString())
         outState.putString("restoreRetryUri", passwordRetryUri?.toString())
@@ -544,7 +577,12 @@ class MainActivity : ComponentActivity() {
         outState.putString("photoProject", pendingPhotoProject)
         super.onSaveInstanceState(outState)
     }
-    private fun message(text: String) { Toast.makeText(this, text, Toast.LENGTH_LONG).show() }
+    /** Android cuts a toast after two lines, about 60 characters at normal text size. Anything longer stays in a box until it is read. */
+    internal fun message(text: String) {
+        if (text.length * resources.configuration.fontScale <= 60) return Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        val waiting = notice
+        notice = if (waiting == null) text else if (text in waiting) waiting else "$waiting\n\n$text"
+    }
     private fun viewCapturedPhoto(photo: File) {
         val file = CameraCaptures(this).checked(photo)
         val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
@@ -558,13 +596,38 @@ class MainActivity : ComponentActivity() {
     private suspend fun viewExternal(info: AttachmentInfo) {
         // The update permission must not let an imported file reach the package installer.
         if (info.mimeType.trim().equals("application/vnd.android.package-archive", true)) return message("Export this file to open it")
+        val intent = viewIntent(info)
+        try { startActivity(intent) } catch (_: ActivityNotFoundException) { message("No installed app can view this file type") }
+    }
+    internal suspend fun viewIntent(info: AttachmentInfo): Intent {
         val file = withContext(Dispatchers.IO) { documents.verifiedFile(info) }
-        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
+        // Stored names are random, so the other app is told the file's own.
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file, info.name)
+        return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, info.mimeType)
             clipData = ClipData.newRawUri(info.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        try { startActivity(intent) } catch (_: ActivityNotFoundException) { message("No installed app can view this file type") }
+    }
+
+    /** Before Android 15 the system paints the bars itself, grey behind the clock and black behind its buttons, and the app's dark icons are lost on them. */
+    @Suppress("DEPRECATION")
+    private fun paleSystemBars() {
+        if (Build.VERSION.SDK_INT >= 35) return
+        window.statusBarColor = WebColors.header.toArgb()
+        window.navigationBarColor = Color.White.toArgb()
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = true
+    }
+}
+
+/**
+ * Asks where to save a copy, as the type the name's own ending stands for. With any other type Android takes the whole name
+ * for the stem and numbers a second copy after the ending, "scan.pdf (1)", which no app opens.
+ */
+internal class SaveCopy : ActivityResultContracts.CreateDocument("application/octet-stream") {
+    override fun createIntent(context: Context, input: String): Intent {
+        val intent = super.createIntent(context, input)
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(input.substringAfterLast('.', "").lowercase(Locale.ROOT))
+        return if (type == null) intent else intent.setType(type)
     }
 }

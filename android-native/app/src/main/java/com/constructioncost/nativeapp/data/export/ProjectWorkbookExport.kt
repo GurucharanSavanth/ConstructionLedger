@@ -82,7 +82,7 @@ internal object ProjectWorkbookExport {
                     val checksums = packageFiles.joinToString("\n", postfix = "\n") { "${it.sha256}  ${it.path}" }
                     writeZip(zip, "SHA256SUMS.txt", checksums.toByteArray(Charsets.UTF_8))
                 }
-                require(output.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Project export exceeds the 850 MiB package limit" }
+                require(output.length() <= ArchiveIO.MAX_ARCHIVE_BYTES) { "Project export exceeds the 1,106 MiB package limit" }
                 onProgress("Verifying completed project package")
                 verifyPackage(output, entries, packageFiles)
                 output
@@ -513,7 +513,8 @@ internal object ProjectWorkbookWriter {
         card("A", "Recorded bill cost", bills, analytics.billedPaise, 5, 6)
         card("C", "Net cash posted", cash, analytics.cashPaise, 5, 6)
         card("E", "Unpaid bill cost", "${bills}-${settled}", Math.subtractExact(analytics.billedPaise, analytics.settledPaise), 5, 6)
-        project.budgetPaise?.let { budget ->
+        // As on screen, a budget of 0 is none.
+        project.budgetPaise?.takeIf { it > 0 }?.let { budget ->
             card("G", "Budget remaining", "SUMIFS(ProjectRecords[Numeric INR],ProjectRecords[Record type],\"Budget\")-${bills}",
                 Math.subtractExact(budget, analytics.billedPaise), 5, 6)
         } ?: run {

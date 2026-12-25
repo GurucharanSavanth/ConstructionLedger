@@ -308,10 +308,11 @@ internal fun PayBillPicker(vm: LedgerViewModel, project: String, chosen: Expense
     pick: (ExpenseRow?) -> Unit, dismiss: () -> Unit) {
     var query by rememberSaveable(project) { mutableStateOf("") }
     var page by rememberSaveable(project) { mutableIntStateOf(0) }
-    val loaded = remember(project, query, page) {
-        vm.repository.expenses(project, ExpenseFilter(query = query.trim(), status = "OUTSTANDING"), 76, page * 75)
+    val asked = pausedText(query)
+    val loaded = remember(project, asked, page, owner) {
+        vm.repository.expenses(project, ExpenseFilter(query = asked.trim(), status = "OUTSTANDING", payableTo = owner), 76, page * 75)
     }.readLedger(vm)
-    val rows = loaded.orEmpty().take(75).filter { it.outstandingPaise > 0 && (owner == null || it.vendorId == null || it.vendorId == owner) }
+    val rows = loaded.orEmpty().take(75).filter { it.outstandingPaise > 0 }
     PayPickerDialog("Choose an unpaid bill", dismiss) {
         Field("Search unpaid bills", query, { query = it; page = 0 })
         if (loaded == null) Text("Loading unpaid bills")

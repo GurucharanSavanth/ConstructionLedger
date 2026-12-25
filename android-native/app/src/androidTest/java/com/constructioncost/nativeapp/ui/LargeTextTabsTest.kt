@@ -148,6 +148,30 @@ class LargeTextTabsTest {
         reach(row("Work log"))
     }
 
+    /** The buttons of the delete box stay on screen whatever the box has to say. */
+    @Test fun deletingAProjectAtTwice() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        repository = LedgerRepository.inMemory(context)
+        runBlocking {
+            repository.ensureDefaultProject()
+            repository.saveProject(repository.projects.first().single().copy(name = "Riverside house with a second floor, a garage behind the old well and a store room for the masons"))
+        }
+        compose.setContent { BuildLedgerApp(repository, actions, preferences.preferences.store) }
+        await(hasTestTag("today"))
+        compose.onNode(hasContentDescription("Select project", substring = true)).performClick()
+        await(hasText("Manage projects"))
+        compose.onNodeWithText("Manage projects").performScrollTo().performClick()
+        await(hasText("Search projects"))
+        reach(hasText("Delete"))
+        compose.onNodeWithText("Delete").performClick()
+        await(hasText("Delete project permanently?"))
+        compose.onNodeWithText("Cancel").assertIsDisplayed()
+        compose.onNodeWithText("Delete Permanently").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNode(hasText("Confirmation") and hasSetTextAction()).performScrollTo().assertIsDisplayed().performTextInput("Yes")
+        Espresso.closeSoftKeyboard()
+        compose.onNodeWithText("Delete Permanently").assertIsDisplayed().assertIsEnabled()
+    }
+
     @Test fun phoneAtNormal() = walk()
     @Test fun phoneAtTwice() = walk()
     @Test fun tabletAtTwice() = walk()

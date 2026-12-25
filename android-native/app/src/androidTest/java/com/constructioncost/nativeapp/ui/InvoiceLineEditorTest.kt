@@ -279,6 +279,7 @@ class InvoiceLineEditorTest {
             compose.onNodeWithText("What is it?").performTextReplacement(name)
             compose.onNodeWithText("Line final amount (₹)").performTextReplacement(amount)
             compose.onNodeWithText("Keep line").performClick()
+            compose.onNodeWithText("What is it?").assertDoesNotExist()
         }
         val entered = compose.runOnIdle { draft.value }
         fun saved() = runBlocking { repository.expense(entered.id) }!!

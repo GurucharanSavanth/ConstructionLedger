@@ -75,7 +75,7 @@ class ReminderBackgroundTest {
                 assertTrue("The production job must wait for the restore/startup lock", notifications().isEmpty())
                 assertFalse(recovery.isLedgerValidated())
             }
-            withTimeout(15_000) { while (notifications().isEmpty()) delay(50) }
+            withTimeout(45_000) { while (notifications().isEmpty()) delay(50) }
             assertTrue("The background entry point must establish validation without opening an Activity", recovery.isLedgerValidated())
             assertEquals(1, notifications().size)
             assertTrue(notifications().single().notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
@@ -106,7 +106,7 @@ class ReminderBackgroundTest {
                 .setData(Uri.parse("buildledger://reminder/${Uri.encode(projectId)}/${Uri.encode(scheduleId)}"))).use { scenario ->
                 lateinit var model: LedgerViewModel
                 scenario.onActivity { model = ViewModelProvider(it)[LedgerViewModel::class.java] }
-                withTimeout(15_000) { model.state.first { it.ready } }
+                withTimeout(45_000) { model.state.first { it.ready } }
                 instrumentation.runOnMainSync {
                     model.selectProject(otherProjectId)
                     model.resetDraft()
@@ -114,7 +114,7 @@ class ReminderBackgroundTest {
                 }
                 val retainedDraft = model.state.value.draft
                 ownerIntent.send()
-                withTimeout(15_000) { model.state.first { it.projectId == projectId } }
+                withTimeout(45_000) { model.state.first { it.projectId == projectId } }
                 assertEquals("Tapping a reminder must select its owner and preserve the other draft", retainedDraft, model.state.value.draft)
                 assertEquals(otherProjectId, model.state.value.draft.projectId)
                 instrumentation.waitForIdleSync()

@@ -74,6 +74,7 @@ internal fun PaymentForm(form: PayContext) {
         if (typed.isBlank() || amount != null && amount > to) form.change("amount", filledAmount(to))
     }
     fun pickBill(row: ExpenseRow?, main: Boolean) {
+        val previous = draft.get("expense")
         takenOff = ""
         retitle(bill?.description, row?.description)
         form.change("expense", row?.id.orEmpty())
@@ -87,12 +88,14 @@ internal fun PaymentForm(form: PayContext) {
             supplierOf(vendor, row.vendorName.ifBlank { form.vendorName(vendor) }, bill?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
             if (clash) takenOff = "The planned payment was taken off: it is for another supplier."
+            vm.relink(true, previous)
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId, row.vendorName)
             lower(row.outstandingPaise)
         }
     }
     fun pickPlan(row: InstalmentRow?, main: Boolean) {
+        val previous = draft.get("instalment")
         takenOff = ""
         retitle(plan?.title, row?.title)
         form.change("instalment", row?.id.orEmpty())
@@ -104,6 +107,7 @@ internal fun PaymentForm(form: PayContext) {
             supplierOf(vendor, form.vendorName(vendor), plan?.vendorId)
             form.change("amount", filledAmount(row.outstandingPaise))
             if (clash) takenOff = "The bill was taken off: it is for another supplier."
+            vm.relink(false, previous)
         } else {
             if (draft.get("vendor").isBlank() && row.vendorId != null) supplier(row.vendorId)
             lower(row.outstandingPaise)
@@ -278,6 +282,11 @@ private fun PayReceipts(form: PayContext, selected: Set<String>) {
         form.files.filter { it.id in selected }.forEach { file ->
             TextButton({ actions.viewDocument(file) }) { Text("View ${file.name}") }
             TextButton({ form.change("attachments", (selected - file.id).joinToString(",")) }) { Text("Unlink ${file.name}") }
+        }
+        // Deleted in Files, or not in a restored backup: it cannot be saved with the payment, so it has to come off here.
+        (selected - form.files.map { it.id }.toSet()).forEach { id ->
+            Text("File no longer available. Unlink it to save this payment.", color = WebColors.alertText)
+            TextButton({ form.change("attachments", (selected - id).joinToString(",")) }) { Text("Unlink the missing file") }
         }
     }
 }

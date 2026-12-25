@@ -2,6 +2,7 @@ package com.constructioncost.nativeapp.ui
 
 import android.app.Application
 import android.content.Context
+import android.util.Log
 import com.constructioncost.nativeapp.LedgerWidget
 import com.constructioncost.nativeapp.ReminderScheduler
 import androidx.datastore.core.DataStore
@@ -16,7 +17,9 @@ import com.constructioncost.nativeapp.data.repository.LedgerRepository
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.domain.*
+import com.constructioncost.nativeapp.platform.LegacyImportMapper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -222,10 +226,21 @@ class LedgerViewModel(
         if (mutable.value.saving) return
         var draft = mutable.value.draft.with(key, value)
         // A pick, "Not set" included, changes that dimension only; the saved split of the others stays.
-        if (key == "COST" || key == "WORK" || key == "PLACE") draft = draft.with("changed$key", "true")
+        if (key == "COST" || key == "WORK" || key == "PLACE") draft = withoutImported(draft.with("changed$key", "true"), key)
         mutable.value = mutable.value.copy(draft = draft, actionError = null, message = null)
         savedState["draft"] = draft.json()
         viewModelScope.launch { persistDraft(draft) }
+    }
+
+    /** A pick for the whole bill takes the place of the categories the web evidence put on its open lines; one set on a line stays. */
+    private fun withoutImported(draft: EntryDraft, dimension: String): EntryDraft {
+        if (draft.get("importedClasses").isBlank() || draft.get("invoiceLines").isBlank()) return draft
+        val imported = JSONObject(draft.get("importedClasses"))
+        val lines = readLines(draft.get("invoiceLines")).map { line ->
+            val web = imported.optJSONObject(line.id)?.optString(dimension).orEmpty()
+            if (web.isNotBlank() && runCatching { lineClasses(line)[dimension] }.getOrNull() == web) withoutClasses(line, listOf(dimension)) else line
+        }
+        return draft.with("invoiceLines", JSONArray(lines.map(::lineJson)).toString())
     }
 
     private suspend fun persistDraft(draft: EntryDraft) = writes.withLock {
@@ -299,13 +314,15 @@ class LedgerViewModel(
         val fields = current.fields.toMutableMap()
         fields["id"] = newId(); fields["key"] = newId(); fields["projectId"] = projectId
         listOf("revision", "vendor", "WORK", "COST", "PLACE", "originalClasses", "classesChanged", "attachments", "originalAttachments",
-            "commitment", "instalment", "expense", "lineId", "originalAmount", "originalShares", "originalBases", "originalSchedules", "schedules")
+            "commitment", "instalment", "expense", "lineId", "originalAmount", "originalShares", "originalBases", "originalSchedules", "schedules",
+            "importedClasses", "cancelledPaid")
             .forEach(fields::remove)
+        // The old project's categories go from the lines as they do from the bill.
         if (current.get("originalLines").isNotBlank()) {
-            fields["invoiceLines"] = JSONArray(readLines(current.get("originalLines")).mapIndexed { index, line -> lineJson(line.copy(id = lineId(index + 1))) }).toString()
+            fields["invoiceLines"] = JSONArray(readLines(current.get("originalLines")).mapIndexed { index, line -> lineJson(withoutClasses(line).copy(id = lineId(index + 1))) }).toString()
             fields["mode"] = "DIRECT_AMOUNT"
         } else if (current.get("invoiceLines").isNotBlank()) {
-            fields["invoiceLines"] = JSONArray(readLines(current.get("invoiceLines")).mapIndexed { index, line -> lineJson(line.copy(id = lineId(index + 1))) }).toString()
+            fields["invoiceLines"] = JSONArray(readLines(current.get("invoiceLines")).mapIndexed { index, line -> lineJson(withoutClasses(line).copy(id = lineId(index + 1))) }).toString()
         }
         fields.remove("originalLines")
         return EntryDraft(fields)
@@ -364,7 +381,7 @@ class LedgerViewModel(
     /** Read after queued reminder writes, so a recreated Activity cannot restore a stale switch. */
     internal suspend fun reconcileReminders(): Boolean {
         state.first { it.ready || it.recoveryRequired }
-        if (mutable.value.recoveryRequired) { ReminderScheduler.configure(context, false); return false }
+        if (mutable.value.recoveryRequired) { ReminderScheduler.setEnabled(context, false); return false }
         return writes.withLock {
             val preferences = preferenceStore.data.first()
             val saved = JSONObject(preferences[settingsKey] ?: "{}").optBoolean("reminders")
@@ -417,46 +434,66 @@ class LedgerViewModel(
         }
     }
 
-    fun command(success: String, onSuccess: () -> Unit = {}, action: suspend () -> Unit) {
-        if (mutable.value.saving) return
+    /**
+     * Runs one change. Once [action] returns the change is recorded, so nothing after that may report it as failed or hold the app up:
+     * [onSuccess] can belong to a screen that is gone by then (the phone was turned), and the reminders can take seconds.
+     */
+    fun command(success: String, onSuccess: () -> Unit = {}, action: suspend () -> Unit): Job? {
+        if (mutable.value.saving) return null
         mutable.value = mutable.value.copy(saving = true, actionError = null, message = null)
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 action()
-                ReminderScheduler.refreshPosted(context, repository)
-                LedgerWidget.refresh(context)
-                mutable.value = mutable.value.copy(saving = false, message = success)
-                onSuccess()
             } catch (error: CancellationException) { throw error
             } catch (error: Exception) {
                 if (isStorageFailure(error)) storageFailure(error)
                 mutable.value = if (mutable.value.recoveryRequired) mutable.value.copy(saving = false)
                     else mutable.value.copy(saving = false, actionError = userMessage(error))
+                return@launch
             }
+            mutable.value = mutable.value.copy(saving = false, message = success)
+            try { onSuccess() }
+            catch (failure: Exception) { Log.w("LedgerViewModel", "The screen did not follow a finished change: ${failure.javaClass.simpleName}") }
+            LedgerWidget.refresh(context)
+            ReminderScheduler.refreshPosted(context, repository)
         }
     }
 
-    fun editExpense(id: String, then: () -> Unit) {
-        val resume = mutable.value.draft.id == id && mutable.value.draft.get("revision").isNotBlank() &&
-            mutable.value.draft.kind !in setOf("Payment", "Plan", "Contract", "Work log")
+    /** Whether the kept draft edits this record as it is saved now. An edit of an earlier [revision] can no longer be saved, so it is not resumed. */
+    private fun resumesEdit(id: String, revision: Long, isKind: (String) -> Boolean) = mutable.value.draft.let {
+        it.id == id && it.get("revision") == revision.toString() && isKind(it.kind)
+    }
+
+    fun editExpense(id: String, revision: Long, then: () -> Unit) {
+        val resume = resumesEdit(id, revision) { it !in payKinds }
         requestDraftReplacement(resume) {
         if (resume) { then(); return@requestDraftReplacement }
-        command("Bill loaded for editing") {
+        command("Bill loaded for editing", then) {
             val expense = repository.expense(id) ?: error("Expense no longer exists.")
-            val draft = draftForExpense(expense)
+            val draft = draftForExpense(expense, importedClasses(expense))
             mutable.value = mutable.value.copy(draft = draft)
             savedState["draft"] = draft.json()
             persistDraft(draft)
-            then()
         }
+        }
+    }
+
+    /** What the web evidence of an imported bill says of each line's categories. Evidence that cannot be read never stops the edit. */
+    private suspend fun importedClasses(expense: ExpenseInput): Map<String, Map<String, String>> {
+        val lines = expense.lines.filter { it.id.startsWith("${expense.id}:line:") }
+        val bill = (if (lines.size > 1) repository.importEvidence(expense.id) else null) ?: return emptyMap()
+        val settings = repository.importEvidence("legacy:settings")
+        return withContext(Dispatchers.IO) {
+            runCatching { lines.map { it.id }.zip(LegacyImportMapper(context).lineClasses(bill, settings, lines.map { JSONObject(it.legacyJson) })).toMap() }
+                .getOrDefault(emptyMap())
         }
     }
 
     fun editInstalment(row: InstalmentRow, then: () -> Unit) {
-        requestDraftReplacement(mutable.value.draft.id == row.id && mutable.value.draft.kind == "Plan" &&
-            mutable.value.draft.get("revision").isNotBlank()) {
-        if (mutable.value.draft.id == row.id && mutable.value.draft.kind == "Plan" && mutable.value.draft.get("revision").isNotBlank()) { then(); return@requestDraftReplacement }
-        command("Schedule loaded for editing") {
+        val resume = resumesEdit(row.id, row.revision) { it == "Plan" }
+        requestDraftReplacement(resume) {
+        if (resume) { then(); return@requestDraftReplacement }
+        command("Schedule loaded for editing", then) {
             val selected = repository.plannedClassifications("INSTALMENT", row.id)
             val nodes = repository.classifications(row.projectId).first()
             val draft = EntryDraft(mapOf(
@@ -469,36 +506,40 @@ class LedgerViewModel(
             mutable.value = mutable.value.copy(draft = draft)
             savedState["draft"] = draft.json()
             persistDraft(draft)
-            then()
         }
         }
     }
 
-    fun editCommitment(row: CommitmentInfo, then: () -> Unit) {
-        requestDraftReplacement(mutable.value.draft.id == row.id && mutable.value.draft.kind == "Contract" &&
-            mutable.value.draft.get("revision").isNotBlank()) {
-        if (mutable.value.draft.id == row.id && mutable.value.draft.kind == "Contract" && mutable.value.draft.get("revision").isNotBlank()) { then(); return@requestDraftReplacement }
-        command("Contract loaded for editing") {
-            val plans = repository.instalments(row.projectId).first().filter { it.commitmentId == row.id && !it.cancelled }
+    /** [current]: the contract's instalments still planned. A change to one of them alone leaves the contract's revision as it was. */
+    fun editCommitment(row: CommitmentInfo, current: List<InstalmentRow> = emptyList(), then: () -> Unit) {
+        val resume = resumesEdit(row.id, row.revision) { it == "Contract" } &&
+            JSONArray(mutable.value.draft.get("originalSchedules").ifBlank { "[]" }).let { kept ->
+                (0 until kept.length()).associate { kept.getJSONObject(it).let { one -> one.getString("id") to one.getLong("revision") } }
+            } == current.associate { it.id to it.revision }
+        requestDraftReplacement(resume) {
+        if (resume) { then(); return@requestDraftReplacement }
+        command("Contract loaded for editing", then) {
+            val plans = repository.instalments(row.projectId).first().filter { it.commitmentId == row.id }
             val selected = repository.plannedClassifications("COMMITMENT", row.id)
             val nodes = repository.classifications(row.projectId).first()
             val draft = draftForCommitment(row, plans, selected, nodes)
             mutable.value = mutable.value.copy(draft = draft)
             savedState["draft"] = draft.json()
             persistDraft(draft)
-            then()
         }
         }
     }
 
-    fun editNote(row: ActivityNote, then: () -> Unit) = requestDraftReplacement(
-        mutable.value.draft.id == row.id && mutable.value.draft.kind == "Work log" && mutable.value.draft.get("revision").isNotBlank()) {
-        if (mutable.value.draft.id == row.id && mutable.value.draft.kind == "Work log" && mutable.value.draft.get("revision").isNotBlank()) { then(); return@requestDraftReplacement }
+    fun editNote(row: ActivityNote, then: () -> Unit) {
+        val resume = resumesEdit(row.id, row.revision) { it == "Work log" }
+        requestDraftReplacement(resume) {
+        if (resume) { then(); return@requestDraftReplacement }
         loadDraft(mapOf(
         "id" to row.id, "key" to newId(), "projectId" to row.projectId, "kind" to "Work log",
         "description" to row.title, "date" to row.date, "note" to row.note,
         "revision" to row.revision.toString(), "timerSeconds" to workSeconds(row.note)?.toString().orEmpty()
         ), then)
+        }
     }
 
     private fun loadDraft(fields: Map<String, String>, then: () -> Unit) {
@@ -517,8 +558,60 @@ class LedgerViewModel(
                 .with("vendor", it.vendorId.orEmpty()).with("description", "Payment for ${it.description}") }
             instalment?.let { draft = draft.with("amount", filledAmount(it.outstandingPaise)).with("instalment", it.id)
                 .with("vendor", it.vendorId.orEmpty()).with("description", "Payment for ${it.title}") }
+            // The plan's tab stays in front when the bill for the same work is filled in too.
+            if (instalment != null) payTab = draft.id to PayTab.PLAN.name
             loadDraft(draft.fields, then)
+            viewModelScope.launch { fillLinked(draft, expense, instalment) }
         }
+    }
+
+    /**
+     * After the record a payment is mainly for changes in the form: the link saved with the [previous] one goes with it, and the
+     * one saved with the new record comes, as when the payment is started from that record.
+     */
+    fun relink(fromBill: Boolean, previous: String) {
+        val picked = mutable.value.draft
+        val mainKey = if (fromBill) "expense" else "instalment"
+        val otherKey = if (fromBill) "instalment" else "expense"
+        viewModelScope.launch {
+            try {
+                val other = picked.get(otherKey)
+                val cameWithPrevious = other.isNotBlank() && previous.isNotBlank() &&
+                    if (fromBill) repository.expense(previous)?.instalmentId == other else repository.expense(other)?.instalmentId == previous
+                if (mutable.value.draft.get(mainKey) != picked.get(mainKey) || mutable.value.draft.get(otherKey) != other) return@launch
+                if (cameWithPrevious) { field(otherKey, ""); if (!fromBill) field("expenseLabel", "") }
+                val now = mutable.value.draft
+                if (now.get(otherKey).isNotBlank()) return@launch
+                val bill = if (fromBill) repository.expenseRow(now.get(mainKey)) ?: return@launch else null
+                val plan = if (fromBill) null else
+                    repository.instalments(now.projectId).first().firstOrNull { it.id == now.get(mainKey) } ?: return@launch
+                fillLinked(now, bill, plan)
+            } catch (cancelled: CancellationException) { throw cancelled
+            } catch (failure: Exception) { if (isStorageFailure(failure)) storageFailure(failure) else showError(userMessage(failure)) }
+        }
+    }
+
+    /** A bill saved against a plan is paid together with it, whichever of the two the payment was started from: else the other stays due. */
+    private suspend fun fillLinked(started: EntryDraft, expense: ExpenseRow?, instalment: InstalmentRow?) {
+        try {
+            val plan = instalment ?: expense?.let { repository.expense(it.id)?.instalmentId }?.let { id ->
+                repository.instalments(started.projectId).first().firstOrNull { it.id == id && !it.cancelled && it.outstandingPaise > 0 } } ?: return
+            val bill = expense ?: repository.unpaidBill(plan.id) ?: return
+            val chosen = started.get("vendor")
+            // Never a pair of two suppliers, or one against the supplier already chosen: the save would refuse it.
+            if (listOfNotNull(bill.vendorId, plan.vendorId, chosen.ifBlank { null }).distinct().size > 1) return
+            val vendor = bill.vendorId ?: plan.vendorId ?: chosen
+            val named = if (vendor == chosen) emptyMap() else
+                mapOf("supplierName" to repository.vendors(started.projectId).first().firstOrNull { it.id == vendor }?.name.orEmpty())
+            val now = mutable.value.draft
+            if (mutable.value.saving || listOf("id", "expense", "instalment", "vendor", "amount").any { now.get(it) != started.get(it) }) return
+            val linked = EntryDraft(now.fields + named + mapOf("expense" to bill.id, "instalment" to plan.id,
+                "vendor" to vendor, "amount" to filledAmount(minOf(bill.outstandingPaise, plan.outstandingPaise))))
+            mutable.value = mutable.value.copy(draft = linked)
+            savedState["draft"] = linked.json()
+            persistDraft(linked)
+        } catch (cancelled: CancellationException) { throw cancelled
+        } catch (failure: Exception) { if (isStorageFailure(failure)) storageFailure(failure) else showError(userMessage(failure)) }
     }
 
     fun useSupplier(name: String) {
@@ -537,14 +630,14 @@ class LedgerViewModel(
     }
 
     fun pauseTimerForReview() {
-        val frozen = finishTimer(mutable.value.draft, System.currentTimeMillis())
+        val frozen = finishTimer(mutable.value.draft, TimerClock.now(context))
         if (frozen != mutable.value.draft) loadDraft(frozen.fields) { }
     }
 
     fun saveDraft(onSuccess: () -> Unit) {
         if (mutable.value.saving) return
-        val draft = finishTimer(mutable.value.draft, System.currentTimeMillis())
-        command("Saved successfully") {
+        val draft = finishTimer(mutable.value.draft, TimerClock.now(context))
+        command("Saved successfully", onSuccess) {
             val projects = repository.projects.first()
             require(projects.any { it.id == mutable.value.projectId && !it.archived }) { CREATE_PROJECT_MESSAGE }
             require(projects.any { it.id == draft.projectId && !it.archived }) { "The draft project is unavailable. Move or discard the draft before saving." }
@@ -564,7 +657,6 @@ class LedgerViewModel(
             mutable.value = mutable.value.copy(draft = cleared)
             savedState["draft"] = cleared.json()
             persistDraft(cleared)
-            onSuccess()
         }
     }
 
@@ -589,6 +681,23 @@ class LedgerViewModel(
                 runCatching { JSONObject(line.legacyJson) }.getOrElse { JSONObject().put("_originalEvidence", line.legacyJson) }
             evidence.put("_nativeClassifications", JSONObject(selected))
             return line.copy(legacyJson = evidence.toString())
+        }
+
+        /** [line] without a category of its own in [dimensions]; the rest of its evidence stays. */
+        private fun withoutClasses(line: ExpenseLineInput, dimensions: List<String> = listOf("WORK", "COST", "PLACE")): ExpenseLineInput {
+            val evidence = runCatching { JSONObject(line.legacyJson) }.getOrNull() ?: return line
+            val own = evidence.optJSONObject("_nativeClassifications")?.takeIf { dimensions.any(it::has) } ?: return line
+            dimensions.forEach(own::remove)
+            return line.copy(legacyJson = evidence.toString())
+        }
+
+        /**
+         * The lines of a saved invoice opened in [draft]. A category picked for the whole bill since then takes the place of the
+         * lines' own: left on them, the old ones would be stored again the next time the lines are edited.
+         */
+        private fun savedLines(draft: EntryDraft): List<ExpenseLineInput> {
+            val picked = listOf("WORK", "COST", "PLACE").filter { draft.get("changed$it") == "true" }
+            return readLines(draft.get("originalLines")).map { withoutClasses(it, picked) }
         }
 
         internal fun invoiceClassifications(lines: List<ExpenseLineInput>, draft: EntryDraft): List<ClassificationPart> =
@@ -620,7 +729,7 @@ class LedgerViewModel(
          */
         private fun billClasses(lines: List<ExpenseLineInput>, saved: List<ClassificationPart>): Map<String, String> = buildMap {
             saved.groupBy { it.dimension }.filterValues { it.size > 1 }.forEach { (dimension, parts) ->
-                val own = lines.map { line -> runCatching { lineClasses(line)[dimension] }.getOrNull() to line.amountPaise }
+                val own = lines.filter { it.amountPaise != 0L }.map { line -> runCatching { lineClasses(line)[dimension] }.getOrNull() to line.amountPaise }
                 parts.singleOrNull { part ->
                     own.groupBy({ it.first ?: part.classificationId }, { it.second }).mapValues { Money.sum(it.value) } ==
                         parts.associate { it.classificationId to it.amountPaise }
@@ -628,12 +737,45 @@ class LedgerViewModel(
             }
         }
 
+        /**
+         * The dimensions in which the lines' own categories no longer give the [saved] split: an earlier version stored a category
+         * picked for the whole bill and left the old ones on the lines, which would be stored again.
+         */
+        private fun outdatedClasses(lines: List<ExpenseLineInput>, saved: List<ClassificationPart>) =
+            listOf("WORK", "COST", "PLACE").filter { dimension ->
+                val own = lines.filter { it.amountPaise != 0L }.map { line -> runCatching { lineClasses(line)[dimension] }.getOrNull() to line.amountPaise }
+                val stored = saved.filter { it.dimension == dimension }.associate { it.classificationId to it.amountPaise }
+                own.any { it.first != null } && stored.keys.none { part ->
+                    own.groupBy({ it.first ?: part }, { it.second }).mapValues { Money.sum(it.value) } == stored
+                }
+            }
+
+        /**
+         * The [imported] categories of a web bill's lines, by line and dimension. Only a dimension where they give the stored split
+         * again, to the paisa, counts: after a merge or an edit in the app the split is no longer what the web evidence says.
+         */
+        private fun provenClasses(expense: ExpenseInput, imported: Map<String, Map<String, String>>): Map<String, Map<String, String>> {
+            fun category(line: ExpenseLineInput, dimension: String) =
+                runCatching { lineClasses(line)[dimension] }.getOrNull() ?: imported[line.id]?.get(dimension)
+            val proven = expense.classifications.groupBy { it.dimension }.filter { (dimension, parts) ->
+                parts.size > 1 && expense.lines.groupBy({ category(it, dimension).orEmpty() }, { it.amountPaise })
+                    .mapValues { Money.sum(it.value) }.filterValues { it > 0 } == parts.associate { it.classificationId to it.amountPaise }
+            }.keys
+            return imported.mapValues { (_, own) -> own.filterKeys { it in proven } }.filterValues { it.isNotEmpty() }
+        }
+
         /** The draft fields that change when a saved invoice's lines are opened for editing. */
         internal fun openInvoiceLines(draft: EntryDraft): Map<String, String> {
-            val lines = draft.get("originalLines")
+            val imported = JSONObject(draft.get("importedClasses").ifBlank { "{}" })
+            val opened = savedLines(draft)
+            val outdated = outdatedClasses(opened, savedClasses(draft))
+            val lines = opened.map { withoutClasses(it, outdated) }.map { line ->
+                val web = imported.optJSONObject(line.id)?.let { own -> own.keys().asSequence().filter { draft.get("changed$it") != "true" }.associateWith(own::getString) }.orEmpty()
+                if (web.isEmpty()) line else runCatching { withLineClasses(line, web + lineClasses(line)) }.getOrDefault(line)
+            }
             // A category picked, or taken off, since the bill was opened stays as picked.
-            return billClasses(readLines(lines), savedClasses(draft)).filterKeys { draft.get(it).isBlank() && draft.get("changed$it") != "true" } +
-                mapOf("invoiceLines" to lines, "originalLines" to "")
+            return billClasses(lines, savedClasses(draft)).filterKeys { draft.get(it).isBlank() && draft.get("changed$it") != "true" } +
+                mapOf("invoiceLines" to JSONArray(lines.map(::lineJson)).toString(), "originalLines" to "")
         }
 
         /** Whether the first line added beside [draft] keeps the bill as typed so far as line 1: it needs a name and a figure. */
@@ -677,10 +819,9 @@ class LedgerViewModel(
             }
         }
 
-        internal fun finishTimer(draft: EntryDraft, nowMillis: Long): EntryDraft {
-            val started = draft.get("timerStarted").toLongOrNull() ?: return draft
-            val seconds = Math.addExact(draft.get("timerSeconds").toLongOrNull() ?: 0,
-                ((nowMillis - started) / 1000).coerceAtLeast(0))
+        internal fun finishTimer(draft: EntryDraft, now: TimerClock): EntryDraft {
+            if (draft.get("timerStarted").toLongOrNull() == null) return draft
+            val seconds = Math.addExact(draft.get("timerSeconds").toLongOrNull() ?: 0, timerRan(draft, now))
             return EntryDraft(draft.fields + mapOf("timerStarted" to "", "timerSeconds" to seconds.toString(),
                 "note" to timedNote(draft.get("note"), seconds)))
         }
@@ -712,7 +853,9 @@ class LedgerViewModel(
             "originalDescription" to row.title, "originalVendor" to row.vendorId.orEmpty(),
             "date" to row.date, "vendor" to row.vendorId.orEmpty(), "revision" to row.revision.toString(), "note" to row.note,
             "mode" to if (row.calculationJson.isBlank()) "DIRECT_AMOUNT" else "CALCULATED",
-            "originalSchedules" to JSONArray(plans.map { JSONObject().put("id", it.id).put("title", it.title)
+            // Cash on an instalment since cancelled stays paid, so it is part of the agreed amount.
+            "cancelledPaid" to Money.sum(plans.filter { it.cancelled }.map { it.paidPaise }).toString(),
+            "originalSchedules" to JSONArray(plans.filter { !it.cancelled }.map { JSONObject().put("id", it.id).put("title", it.title)
                 .put("amount", filledAmount(it.amountPaise)).put("date", it.dueDate).put("vendor", it.vendorId.orEmpty())
                 .put("revision", it.revision).put("remind", it.remind).put("reminderDays", it.reminderDays)
                 .put("paid", it.paidPaise).put("note", it.note) }).toString()
@@ -720,7 +863,8 @@ class LedgerViewModel(
             json.keys().asSequence().associateWith { json.getString(it) }
         })
 
-        fun draftForExpense(expense: ExpenseInput): EntryDraft {
+        /** [imported]: what the web evidence says of each line's categories, for a bill brought in from the web app. */
+        fun draftForExpense(expense: ExpenseInput, imported: Map<String, Map<String, String>> = emptyMap()): EntryDraft {
             val nativeInvoice = expense.lines.any { runCatching { JSONObject(it.legacyJson).has("_nativeInvoiceBasePaise") }.getOrDefault(false) }
             val baseLines = if (nativeInvoice) expense.lines.map { line ->
                 val base = JSONObject(line.legacyJson).get("_nativeInvoiceBasePaise")
@@ -745,6 +889,8 @@ class LedgerViewModel(
                 "instalment" to expense.instalmentId.orEmpty()
             )
             fields["invoiceNumber"] = expense.invoiceNumber
+            if (preserveLines) provenClasses(expense, imported).takeIf { it.isNotEmpty() }
+                ?.let { fields["importedClasses"] = JSONObject(it.mapValues { (_, own) -> JSONObject(own) }).toString() }
             if (nativeInvoice) {
                 fields["invoiceLines"] = JSONArray(baseLines.map(::lineJson)).toString()
                 fields["invoiceCharges"] = "true"
@@ -796,7 +942,7 @@ class LedgerViewModel(
             val lines = when {
                 originalLines.isNotBlank() -> {
                     require(total == draft.get("originalAmount").toLong()) { "This preserved invoice has multiple calculation fields. Edit its individual lines before changing its total." }
-                    readLines(originalLines)
+                    savedLines(draft)
                 }
                 extraLines.isNotBlank() -> readLines(extraLines).let { raw ->
                     if (invoiceDetails == null) raw.map { line ->
@@ -893,6 +1039,8 @@ class LedgerViewModel(
             remind = draft.get("remind") == "true", revision = draft.get("revision").toLongOrNull(),
             classificationIds = plannedIds(draft), reminderDays = draft.get("reminderDays", "3").toInt(), note = draft.get("note"))
 
+        internal fun cancelledPaid(draft: EntryDraft): Long = draft.get("cancelledPaid").toLongOrNull() ?: 0L
+
         internal fun commitmentScheduleRows(draft: EntryDraft): JSONArray {
             val editing = draft.get("revision").isNotBlank()
             val custom = draft.get("schedules")
@@ -903,7 +1051,9 @@ class LedgerViewModel(
             val amount = amount(draft)
             val redistributed = if (editing && custom.isBlank() && rows.length() > 0 &&
                 amount != draft.get("originalAmount").toLong()) {
-                Money.proportional(amount, List(rows.length()) { Money.parse(rows.getJSONObject(it).getString("amount")) })
+                val kept = cancelledPaid(draft)
+                require(amount > kept) { "${Money.format(kept)} is already paid on cancelled instalments. The agreed amount must be higher." }
+                Money.proportional(amount - kept, List(rows.length()) { Money.parse(rows.getJSONObject(it).getString("amount")) })
             } else null
             repeat(rows.length()) { index ->
                 val row = rows.getJSONObject(index)
@@ -947,10 +1097,17 @@ class LedgerViewModel(
                         if (editing) it.getLong("revision") else null,
                         classificationIds = rowClasses, reminderDays = it.optInt("reminderDays", 3), note = it.optString("note"),
                         classificationDimensions = changedDimensions)
-                } }.also { require(Money.sum(it.map { row -> row.amountPaise }) == amount ||
-                    editing && amount == draft.get("originalAmount").toLong() && Money.sum(it.map { row -> row.amountPaise }) < amount) {
-                    "Instalment amounts must equal the contract."
-                } }
+                } }.also {
+                    val kept = cancelledPaid(draft)
+                    val sum = Money.sum(it.map { row -> row.amountPaise })
+                    val planned = Math.addExact(sum, kept)
+                    // While the agreed amount stays, the instalments may fall short of it, or stay as far over it as they were saved.
+                    require(planned == amount || editing && amount == draft.get("originalAmount").toLong() && (planned < amount ||
+                        sum <= Money.sum(List(originalRows.length()) { index -> Money.parse(originalRows.getJSONObject(index).getString("amount")) }))) {
+                        if (kept == 0L) "Instalment amounts must equal the contract."
+                        else "Instalment amounts and the ${Money.format(kept)} paid on cancelled instalments must equal the contract."
+                    }
+                }
             } else if (editing) {
                 emptyList()
             } else {

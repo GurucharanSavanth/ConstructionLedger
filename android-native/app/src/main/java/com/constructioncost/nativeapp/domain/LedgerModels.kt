@@ -29,6 +29,8 @@ data class LedgerSummary(val recordedPaise: Long = 0, val paidPaise: Long = 0, v
  */
 data class SupplierLine(val vendorId: String?, val type: String, val id: String, val date: String, val title: String,
     val billedPaise: Long, val settledPaise: Long, val freePaise: Long, val planned: Boolean)
+/** One supplier's [SupplierLine]s added up. */
+data class SupplierTotal(val vendorId: String?, val billedPaise: Long, val settledPaise: Long, val freePaise: Long)
 data class ExpenseSummary(val count: Int = 0, val recordedPaise: Long = 0, val settledPaise: Long = 0, val outstandingPaise: Long = 0)
 data class ExpenseRow(val id: String, val projectId: String, val description: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val vendorName: String = "", val settledPaise: Long = 0, val outstandingPaise: Long = amountPaise, val note: String = "", val mode: String = "DIRECT_AMOUNT", val revision: Long = 0, val voided: Boolean = false, val invoiceNumber: String = "")
 data class PaymentRow(val id: String, val projectId: String, val amountPaise: Long, val date: String, val vendorId: String? = null, val vendorName: String = "", val reference: String = "", val kind: String = "PAYMENT", val originalPaymentId: String? = null, val allocatedPaise: Long = 0, val instalmentId: String? = null, val note: String = "")
@@ -42,7 +44,8 @@ data class ActivityCursor(val recordedAt: Long, val type: String, val id: String
 data class JournalRow(val event: ActivityRow, val audit: AuditInfo? = null)
 data class CalendarDayCount(val date: String, val eventCount: Int)
 
-data class ExpenseFilter(val query: String = "", val fromDate: String = "", val toDate: String = "", val classificationId: String? = null, val vendorId: String? = null, val status: String = "ALL", val sort: String = "DATE_DESC", val directClassification: Boolean = false, val materialName: String? = null, val missingVendor: Boolean = false, val postedOnly: Boolean = false, val costNature: String? = null)
+/** [payableTo]: only the bills a payment to that supplier can go on, its own and those with no supplier. */
+data class ExpenseFilter(val query: String = "", val fromDate: String = "", val toDate: String = "", val classificationId: String? = null, val vendorId: String? = null, val status: String = "ALL", val sort: String = "DATE_DESC", val directClassification: Boolean = false, val materialName: String? = null, val missingVendor: Boolean = false, val postedOnly: Boolean = false, val costNature: String? = null, val payableTo: String? = null)
 data class ClassificationPart(val classificationId: String, val dimension: String, val amountPaise: Long)
 data class ExpenseLineInput(val id: String = newId(), val description: String, val amountPaise: Long, val mode: String = "DIRECT_AMOUNT", val quantity: String? = null, val rate: String? = null, val multiplier: String = "1", val quantityUnit: String = "unit", val rateUnit: String = "unit", val legacyJson: String = "", val nature: String = "")
 /** [openedAttachmentIds]: the files the bill had when this edit was opened, so only what the edit added or took off is applied. Null applies [attachmentIds] whole. */

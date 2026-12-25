@@ -19,7 +19,7 @@ class UpdatePackageTest {
     private val fixture get() = File("/data/local/tmp/buildledger-updater-V23.apk").also {
         check(context.packageName.endsWith(".verification") && it.isFile) { "Use the disposable verification package and staged public V23 APK" }
     }
-    private fun info(): PackageInfo = context.packageManager.getPackageArchiveInfo(fixture.path, PackageManager.GET_SIGNING_CERTIFICATES)!!
+    private fun info(): PackageInfo = context.packageManager.getPackageArchiveInfo(fixture.path, packageFlags())!!
     private fun cached(bytes: ByteArray = fixture.readBytes()): AppRelease {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         File(context.cacheDir, "updates").apply { mkdirs() }.resolve("$digest.apk").writeBytes(bytes)

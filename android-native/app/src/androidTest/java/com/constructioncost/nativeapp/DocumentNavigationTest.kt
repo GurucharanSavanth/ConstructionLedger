@@ -165,6 +165,48 @@ class DocumentNavigationTest {
         }
     }
 
+    @Test fun aLongResultStaysInABoxUntilItIsReadAlsoAfterRecreation() {
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        val result = "A previous Creating and verifying backup operation was interrupted. Review the ledger and destination files before retrying."
+        compose.runOnUiThread { operations.run("Long result fixture") { error(result) } }
+        fun shown() = compose.onAllNodesWithText(result).fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(10_000) { shown() }
+        compose.activityRule.scenario.recreate()
+        compose.waitUntil(10_000) { shown() }
+        compose.onNodeWithText("OK").performClick()
+        compose.waitUntil(5_000) { !shown() }
+        org.junit.Assert.assertNull("It was handed over to be read once", operations.state.value.message)
+    }
+
+    @Test fun anotherAppIsGivenAFilesOwnNameAndASavedCopyKeepsItsEnding() = runBlocking<Unit> {
+        val sent = compose.activity.viewIntent(attachment)
+        context.contentResolver.query(sent.data!!, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)!!.use {
+            org.junit.Assert.assertTrue(it.moveToFirst())
+            org.junit.Assert.assertEquals(attachment.name, it.getString(0))
+        }
+        // Android numbers a second copy before the ending only when the type asked for is the ending's own.
+        fun type(name: String) = SaveCopy().createIntent(context, name).also {
+            org.junit.Assert.assertEquals(name, it.getStringExtra(android.content.Intent.EXTRA_TITLE))
+        }.type
+        org.junit.Assert.assertEquals("application/pdf", type("scan.pdf"))
+        org.junit.Assert.assertEquals("image/jpeg", type("Site photo.JPG"))
+        listOf("Ground floor.unknown-ending", "Document").forEach { org.junit.Assert.assertEquals("application/octet-stream", type(it)) }
+    }
+
+    /** From Android 15 the app's own pale ground is behind the bars; this shows the difference only on an older version. */
+    @Test fun theSystemBarsArePaleUnderTheAppsDarkIcons() {
+        compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
+        compose.activityRule.scenario.onActivity { activity ->
+            val window = activity.window
+            val icons = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+            org.junit.Assert.assertTrue(icons.isAppearanceLightStatusBars && icons.isAppearanceLightNavigationBars)
+            @Suppress("DEPRECATION")
+            if (android.os.Build.VERSION.SDK_INT < 35) listOf(window.statusBarColor, window.navigationBarColor).forEach {
+                org.junit.Assert.assertTrue(androidx.core.graphics.ColorUtils.calculateLuminance(it) > .7)
+            }
+        }
+    }
+
     @Test fun viewerReturnsToDocumentDetailAfterToolbarBackBackDispatcherAndRecreation() {
         compose.waitUntil(30_000) { compose.onAllNodesWithTag("today").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Files").performClick()

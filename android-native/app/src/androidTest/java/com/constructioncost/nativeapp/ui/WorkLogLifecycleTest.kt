@@ -51,7 +51,7 @@ class WorkLogLifecycleTest {
         compose.runOnUiThread { vm.editNote(log) {} }
         compose.waitUntil(10_000) { vm.state.value.draft.get("timerSeconds") == "9600" }
         val running = vm.state.value.draft.with("timerStarted", "10000")
-        assertEquals("Cured\nTwo masons left early\nWork duration: 9605 seconds", LedgerViewModel.finishTimer(running, 15_000).get("note"))
+        assertEquals("Cured\nTwo masons left early\nWork duration: 9605 seconds", LedgerViewModel.finishTimer(running, TimerClock(15_000)).get("note"))
         compose.setContent { MaterialTheme { EntryScreen(vm, actions, {}) } }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Reset").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Reset").performClick()

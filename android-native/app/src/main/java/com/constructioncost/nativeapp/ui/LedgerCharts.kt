@@ -27,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -40,6 +41,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.constructioncost.nativeapp.domain.Money
@@ -313,9 +315,12 @@ internal fun BudgetBurnUp(rows: List<MonthlyRow>, budgetPaise: Long?) {
             budget?.let { drawLine(budgetColor, Offset(0f, y(it)), Offset(size.width, y(it)), 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx()))) }
             drawLine(WebColors.baseline, Offset(0f, y(0)), Offset(size.width, y(0)))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(points.first().first.format(format), style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
-            Text(points.last().first.format(format), style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
+        // The line above always runs left to right, so its two ends do too.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(points.first().first.format(format), style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
+                Text(points.last().first.format(format), style = MaterialTheme.typography.labelSmall, color = WebColors.muted)
+            }
         }
     }
 }

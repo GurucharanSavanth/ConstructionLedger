@@ -233,6 +233,21 @@ class RecordBoundariesTest {
         } finally { repository.close() }
     }
 
+    /** A contract's instalments are added up once, at the end of the save; that one check still refuses a sum too large to hold. */
+    @Test fun aContractWhoseInstalmentsOverflowTheProjectIsRefusedWhole() = runBlocking<Unit> {
+        val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            repository.saveProject(ProjectInfo("project", "House"))
+            repository.saveInstalment(InstalmentInput("maximum", "project", "Maximum plan", Long.MAX_VALUE, "2026-01-01"))
+            val before = repository.exportRecords().toString()
+            assertThrows(android.database.sqlite.SQLiteException::class.java) { runBlocking {
+                repository.saveCommitment(CommitmentInput("contract", "project", "Contract", 2, "2026-01-01", schedules = listOf(
+                    InstalmentInput("one", "project", "One", 1, "2026-02-01"), InstalmentInput("two", "project", "Two", 1, "2026-03-01"))))
+            } }
+            assertEquals(before, repository.exportRecords().toString())
+        } finally { repository.close() }
+    }
+
     @Test fun extremeBackupRevisionCannotExhaustLaterRestores() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val databaseName = "restore-extreme-revision-${java.util.UUID.randomUUID()}.db"

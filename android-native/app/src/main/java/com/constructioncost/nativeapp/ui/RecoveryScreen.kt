@@ -63,9 +63,11 @@ internal fun RecoveryScreen(
             }
         }
         OutlinedButton(onRetry, Modifier.fillMaxWidth()) { Text("Retry") }
+        // When it is this version that cannot open the ledger, no other screen can be reached to get a corrected one.
+        SetupCard { AppUpdates(manual = true, share = false) }
         Column(Modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Recovery instructions", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-            Text("Keep this installation and any external backups. Do not clear app storage or uninstall. Retry after resolving a storage problem, or select a known-good backup. Restoring preserves existing files for another recovery attempt. Recovery is not guaranteed.",
+            Text("Keep this installation and any external backups. Do not clear app storage or uninstall. Retry after resolving a storage problem, or select a known-good backup. If this began after an update of the app, check for a corrected version. Restoring preserves existing files for another recovery attempt. Recovery is not guaranteed.",
                 color = WebColors.muted, style = MaterialTheme.typography.bodyMedium)
         }
     }

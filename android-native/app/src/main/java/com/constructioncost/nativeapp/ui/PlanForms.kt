@@ -271,9 +271,15 @@ internal fun ContractForm(form: PayContext) {
     val rows = payScheduleRows(draft)
     val saved = JSONArray(draft.get("originalSchedules").ifBlank { "[]" }).objects()
     val amounts = rows.objects().map { row -> runCatching { Money.parse(row.getString("amount")) }.getOrNull() }
+    val kept = LedgerViewModel.cancelledPaid(draft)
+    // A contract edit kept from before cash on cancelled instalments counted has none, and a refund can change it since.
+    if (editing) {
+        val cancelled = form.plans.filter { it.commitmentId == draft.id && it.cancelled }.sumOf { it.paidPaise }
+        LaunchedEffect(cancelled) { if (cancelled != kept) form.change("cancelledPaid", cancelled.toString()) }
+    }
     // Amounts that each parse can still be too large to add up: the check below then says so.
     val totals = if (rows.length() > 0 && amounts.all { it != null })
-        runCatching { contractTotals(amounts.map { it!! }, rows.objects().map { it.optLong("paid") }) }.getOrNull() else null
+        runCatching { contractTotals(amounts.map { it!! }, rows.objects().map { it.optLong("paid") }, kept) }.getOrNull() else null
     // A supplier cannot change once one of the instalments has a payment.
     val locked = editing && saved.any { it.optLong("paid") > 0 } && draft.get("vendor") == draft.get("originalVendor", draft.get("vendor"))
     val remind = draft.get("remind") == "true"
@@ -315,7 +321,7 @@ internal fun ContractForm(form: PayContext) {
             val before = saved.associate { it.getString("id") to Money.parse(it.getString("amount")) }
             val dates = saved.associate { it.getString("id") to it.getString("date") }
             contractEditSlip(input.amountPaise, draft.get("originalAmount").toLongOrNull() ?: input.amountPaise,
-                totals ?: contractTotals(emptyList(), emptyList()), title, supplier, longDateWords(draft.date),
+                totals ?: contractTotals(emptyList(), emptyList(), kept), title, supplier, longDateWords(draft.date),
                 rows.objects().mapIndexed { index, row -> before[row.optString("id")] to (amounts[index] ?: 0L) },
                 rows.objects().any { dates[it.optString("id")] != it.getString("date") })
         }
@@ -398,9 +404,11 @@ internal fun ContractForm(form: PayContext) {
                     failed is ArithmeticException -> PayCheckLine("Those amounts are too large to add up.", false)
                     failed != null -> PayCheckLine(failed.message ?: "Check the instalments.", false)
                     rows.length() == 0 -> Text("This contract has no instalments.", color = WebColors.muted)
-                    totals != null && totals.sumPaise == total -> PayCheckLine("Adds up to the agreed ${Money.format(total)}", true)
+                    totals != null && totals.sumPaise + kept == total -> PayCheckLine("Adds up to the agreed ${Money.format(total)}" +
+                        if (kept > 0) ", with the ${Money.format(kept)} paid on cancelled instalments" else "", true)
                     // Allowed, but no tick: the figures differ.
-                    totals != null -> Text("Instalments add up to ${Money.format(totals.sumPaise)} of the agreed ${Money.format(total)}", color = WebColors.muted)
+                    totals != null -> Text("Instalments add up to ${Money.format(totals.sumPaise)} of the agreed ${Money.format(total)}" +
+                        if (kept > 0) ". ${Money.format(kept)} is paid on cancelled instalments." else "", color = WebColors.muted)
                 }
             }
         }

@@ -34,11 +34,11 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
     // Survives process death so a retried apply replays instead of posting a second allocation.
     var advanceKey by rememberSaveable(project) { mutableStateOf(newId()) }
     var picker by rememberSaveable(project) { mutableStateOf("") }
-    val loaded = remember(project) { vm.repository.expenses(project, ExpenseFilter(status = "OUTSTANDING"), 76, 0) }.readLedger(vm)
     val selected = payments.firstOrNull { it.id == source }
     val bill = if (target.isBlank()) null else ledgerLookup(vm, target) { vm.repository.expenseRow(target) }?.value
     // Before a source is chosen, a supplier's Apply already limits the bills to that supplier's and unnamed ones.
     val owner = if (selected != null) selected.vendorId else if (amountPaise != null) supplier else null
+    val loaded = remember(project, owner) { vm.repository.expenses(project, ExpenseFilter(status = "OUTSTANDING", payableTo = owner), 3, 0) }.readLedger(vm)
     val parsed = runCatching { Money.parse(amount) }
     val value = parsed.getOrNull()
     val overAdvance = value != null && selected != null && value > available(source)
@@ -115,7 +115,7 @@ internal fun ApplyAdvance(vm: LedgerViewModel, supplier: String? = null, amountP
                                 style = MaterialTheme.typography.bodyMedium)
                         }
                         BillCard(spacing = 4) {
-                            val unpaid = loaded.orEmpty().filter { it.outstandingPaise > 0 && (owner == null || it.vendorId == null || it.vendorId == owner) }
+                            val unpaid = loaded.orEmpty().filter { it.outstandingPaise > 0 }
                             val shown = if (target.isNotBlank()) listOfNotNull(bill) else unpaid.take(3)
                             if (loaded == null) Text("Loading unpaid bills")
                             shown.forEach { row ->

@@ -12,6 +12,7 @@ import androidx.room.RoomDatabase
 import androidx.room.withTransaction
 import androidx.sqlite.db.SimpleSQLiteQuery
 import androidx.sqlite.db.SupportSQLiteStatement
+import com.constructioncost.nativeapp.data.backup.ArchiveIO
 import com.constructioncost.nativeapp.data.local.LedgerDatabase
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.data.local.PreservingSQLiteOpenHelperFactory
@@ -22,7 +23,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -119,7 +122,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     private fun audit(table: String, id: String, action: String, before: JSONObject?, after: JSONObject?) {
         val owner = auditProject(table, id, action, before?.toString() ?: "null", after?.toString() ?: "null")
         owner?.let(::requireProjectWritable)
-        fun evidence(value: JSONObject?) = value?.let { JSONObject(it.toString()).apply { if (owner != null) put("_auditProjectId", owner) }.toString() } ?: "null"
+        // The request a bill or payment was made from never changes and stays in its own row; two more copies at every edit would outgrow the backup.
+        fun evidence(value: JSONObject?) = value?.let { JSONObject(it.toString()).apply { remove("requestJson"); if (owner != null) put("_auditProjectId", owner) }.toString() } ?: "null"
         insert("audit_records", json("id" to newId(), "recordType" to table, "recordId" to id, "action" to action, "beforeJson" to evidence(before), "afterJson" to evidence(after), "createdAt" to System.currentTimeMillis()))
     }
     private fun auditProject(table: String, recordId: String, action: String, before: String, after: String): String? {
@@ -161,11 +165,13 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         if (before == null) insert(table, next) else update(table, next)
         audit(table, id, action, before, next)
     }
-    private fun revision(before: JSONObject?, expected: Long?): Long {
+    private fun revision(before: JSONObject?, expected: Long?, stale: String = "Revision conflict; reload this record"): Long {
         if (before == null) { require(expected == null || expected == 0L) { "Revision conflict" }; return 0 }
-        require(expected != null && expected == before.getLong("revision")) { "Revision conflict; reload this record" }
+        require(expected != null && expected == before.getLong("revision")) { stale }
         return Math.addExact(expected, 1)
     }
+    /** Whether a new entry sent again (the app closed before its draft was cleared) is what is [stored] under its id. */
+    private fun sameRow(stored: JSONObject, next: JSONObject) = canonical(stored) == canonical(next.put("revision", stored.getLong("revision")))
     private fun id(value: String) { require(value.isNotBlank() && value.length <= 200 && value.none { it.isISOControl() }) { "Invalid identifier" } }
     private fun text(value: String) { require(value.isNotBlank() && value.length <= 10000) { "Enter a name or description" } }
     private fun invoiceNumber(value: String) { require(value.length <= 200 && value.none(Char::isISOControl)) { "Invalid invoice number" } }
@@ -180,6 +186,12 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         require(target.getString("projectId") == projectId) { "References must belong to one project" }
         if (vendorId != null && target.has("vendorId") && !target.isNull("vendorId")) require(target.getString("vendorId") == vendorId) { "Vendor mismatch" }
         return target
+    }
+    /** A category for a record that has the [stored] ones. An archived one stays where it is but takes nothing new: after a merge its figures are elsewhere. */
+    private fun category(id: String, projectId: String, stored: List<String>): JSONObject {
+        val found = related("classifications", id, projectId)!!
+        require(!found.getBoolean("archived") || id in stored) { "“${found.getString("name")}” was archived or merged into another category. Choose one that is in use." }
+        return found
     }
     private suspend fun <T> write(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         var original: Throwable? = null
@@ -280,23 +292,33 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         "WHERE e.projectId=? AND a.dimension=? AND NOT e.voided GROUP BY a.classificationId) r ON r.id=c.id WHERE NOT c.archived ORDER BY r.d DESC,r.n DESC LIMIT 5", projectId, dimension))
     fun vendors(projectId: String): Flow<List<VendorInfo>> = dao.vendors(query("$PROJECT_SETTLEMENT SELECT v.*,COALESCE((SELECT SUM(e.amountPaise-COALESCE(s.amount,0)) FROM expenses e LEFT JOIN settlement s ON s.expenseId=e.id WHERE e.vendorId=v.id AND NOT e.voided),0) outstandingPaise FROM vendors v WHERE v.projectId=? ORDER BY v.name", projectId, projectId))
     /**
-     * Every supplier's statement in one read. A bill goes under its own supplier, and so does the money settled on it,
-     * whoever the payment names. What a payment leaves off bills stays under the payment's supplier.
+     * One supplier's statement ([vendorId] null for no supplier named), with every line of the payments on it, so a payment
+     * counted partly under another supplier shows that part too. A bill goes under its own supplier, and so does the money
+     * settled on it, whoever the payment names. What a payment leaves off bills stays under the payment's supplier.
      * Refunds and reversals take both away again, so nothing is counted twice and the totals match [summary].
-     * ponytail: loads every line, as Today and Cash load every payment; total in SQL if it shows in traces.
      */
-    fun supplierLines(projectId: String): Flow<List<SupplierLine>> = dao.supplierLines(query("""
+    // CROSS JOIN keeps SQLite starting from this supplier's few payments rather than from the whole project.
+    fun supplierLines(projectId: String, vendorId: String?): Flow<List<SupplierLine>> = dao.supplierLines(query("""
+        WITH own(id) AS (SELECT id FROM payments WHERE projectId=?1 AND vendorId IS ?2
+            UNION SELECT a.paymentId FROM expenses e JOIN payment_allocations a ON a.expenseId=e.id WHERE e.projectId=?1 AND e.vendorId IS ?2)
         SELECT vendorId,type,id,date,title,SUM(billedPaise) billedPaise,SUM(settledPaise) settledPaise,SUM(freePaise) freePaise,planned FROM (
             SELECT e.vendorId vendorId,'EXPENSE' type,e.id id,e.date date,e.description title,e.amountPaise billedPaise,0 settledPaise,0 freePaise,0 planned
-                FROM expenses e WHERE e.projectId=? AND NOT e.voided
+                FROM expenses e WHERE e.projectId=?1 AND e.vendorId IS ?2 AND NOT e.voided
             UNION ALL SELECT e.vendorId,p.kind,p.id,p.date,p.reference,0,CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END,0,p.instalmentId IS NOT NULL
-                FROM expenses e JOIN payment_allocations a ON a.expenseId=e.id JOIN payments p ON p.id=a.paymentId WHERE e.projectId=?
-            UNION ALL SELECT p.vendorId,p.kind,p.id,p.date,p.reference,0,0,
-                (CASE p.kind WHEN 'PAYMENT' THEN 1 ELSE -1 END)*(p.amountPaise-COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0)),p.instalmentId IS NOT NULL
-                FROM payments p WHERE p.projectId=?
+                FROM own CROSS JOIN payments p ON p.id=own.id CROSS JOIN payment_allocations a ON a.paymentId=p.id CROSS JOIN expenses e ON e.id=a.expenseId WHERE e.projectId=?1
+            UNION ALL SELECT p.vendorId,p.kind,p.id,p.date,p.reference,0,0,$PAYMENT_FREE,p.instalmentId IS NOT NULL
+                FROM own CROSS JOIN payments p ON p.id=own.id WHERE p.projectId=?1
         ) GROUP BY vendorId,type,id,date,title,planned
         HAVING vendorId IS NOT NULL OR SUM(billedPaise)<>0 OR SUM(settledPaise)<>0 OR SUM(freePaise)<>0
-        ORDER BY date,type<>'EXPENSE',id""", projectId, projectId, projectId)).map { statementOrder(it) }
+        ORDER BY date,type<>'EXPENSE',id""", projectId, vendorId)).map { statementOrder(it) }.flowOn(Dispatchers.IO)
+    /** What every supplier's [supplierLines] add up to. No supplier named has a row whenever it has a line, even if they net to nothing. */
+    fun supplierTotals(projectId: String): Flow<List<SupplierTotal>> = dao.supplierTotals(query("""
+        SELECT vendorId,SUM(billedPaise) billedPaise,SUM(settledPaise) settledPaise,SUM(freePaise) freePaise FROM (
+            SELECT e.vendorId vendorId,e.amountPaise billedPaise,0 settledPaise,0 freePaise FROM expenses e WHERE e.projectId=?1 AND NOT e.voided
+            UNION ALL SELECT e.vendorId,0,CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END,0
+                FROM expenses e JOIN payment_allocations a ON a.expenseId=e.id JOIN payments p ON p.id=a.paymentId WHERE e.projectId=?1
+            UNION ALL SELECT p.vendorId,0,0,$PAYMENT_FREE FROM payments p WHERE p.projectId=?1
+        ) GROUP BY vendorId HAVING vendorId IS NOT NULL OR MAX(billedPaise<>0 OR settledPaise<>0 OR freePaise<>0)""", projectId))
     fun commitments(projectId: String, includeArchived: Boolean = false): Flow<List<CommitmentInfo>> = dao.commitments(query("SELECT * FROM commitments WHERE projectId=? AND (? OR NOT archived) ORDER BY ${byDate("date", " DESC")},id", projectId, if (includeArchived) 1 else 0))
     fun summary(projectId: String, today: LocalDate = LocalDate.now()): Flow<LedgerSummary> = dao.summary(query("""$PROJECT_SETTLEMENT,
         cash AS (SELECT COALESCE(SUM(CASE kind WHEN 'PAYMENT' THEN amountPaise ELSE -amountPaise END),0) total FROM payments WHERE projectId=?),
@@ -318,6 +340,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         if (filter.toDate.isNotBlank()) { date(filter.toDate); conditions += toBound("e.date", filter.toDate); args += filter.toDate }
         filter.vendorId?.let { conditions += "e.vendorId=?"; args += it }
         if (filter.missingVendor) conditions += "e.vendorId IS NULL"
+        filter.payableTo?.let { conditions += "(e.vendorId=? OR e.vendorId IS NULL)"; args += it }
         if (filter.postedOnly) conditions += "NOT e.voided"
         filter.costNature?.let { nature ->
             require(nature in COST_NATURES || nature == "Unclassified / Legacy") { "Unknown cost nature" }
@@ -356,6 +379,15 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             expenseRow(item)
         }
     }
+    /** The one unpaid bill saved against a schedule; null when there is none, or there are several to choose from. */
+    suspend fun unpaidBill(instalmentId: String): ExpenseRow? = withContext(Dispatchers.IO) {
+        rows("SELECT id FROM expenses WHERE instalmentId=? AND NOT voided", instalmentId).mapNotNull { expenseRow(it.getString("id")) }
+            .filter { it.outstandingPaise > 0 }.singleOrNull()
+    }
+    /** The web record that the record with this id was made from, as it was brought in; null for one entered here. */
+    suspend fun importEvidence(id: String): JSONObject? = withContext(Dispatchers.IO) {
+        row("import_records", id)?.let { runCatching { JSONObject(it.getString("originalJson")) }.getOrNull() }
+    }
     suspend fun invoiceDuplicate(projectId: String, invoiceNumber: String, vendorId: String?, excludeId: String? = null): List<ExpenseRow> = withContext(Dispatchers.IO) {
         id(projectId); this@LedgerRepository.invoiceNumber(invoiceNumber); vendorId?.let(::id); excludeId?.let(::id)
         if (invoiceNumber.isBlank()) emptyList() else rows("""WITH matching AS (
@@ -370,8 +402,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     fun attachments(projectId: String): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,(SELECT COUNT(*) FROM attachment_links l WHERE l.attachmentId=a.id) referenceCount FROM attachments a WHERE a.projectId=? ORDER BY a.createdAt DESC", projectId))
     /** Newest image files, metadata only; reference counts are not read. */
     fun photos(projectId: String, limit: Int = Int.MAX_VALUE): Flow<List<AttachmentInfo>> = dao.attachments(query("SELECT a.*,0 referenceCount FROM attachments a WHERE a.projectId=? AND a.mimeType LIKE 'image/%' ORDER BY a.createdAt DESC,a.id LIMIT ?", projectId, limit))
+    /** [entries] leaves out files and deleted bills and, unless empty, reads only the records with those ids. */
     fun activity(projectId: String, limit: Int = 75, offset: Int = 0, fromDate: String = "", toDate: String = "", includeExpenses: Boolean = true,
-                 query: String = "", recordType: String? = null, sortByRecordedTime: Boolean = false, expenseFilter: ExpenseFilter? = null, settlementStatus: String = "ALL", before: ActivityCursor? = null): Flow<List<ActivityRow>> {
+                 query: String = "", recordType: String? = null, sortByRecordedTime: Boolean = false, expenseFilter: ExpenseFilter? = null, settlementStatus: String = "ALL", before: ActivityCursor? = null, entries: List<String>? = null): Flow<List<ActivityRow>> {
         require(limit > 0 && offset >= 0)
         require(before == null || sortByRecordedTime && offset == 0)
         if (fromDate.isNotBlank()) date(fromDate)
@@ -383,6 +416,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         fun recorded(table: String, alias: String) = if (sortByRecordedTime)
             "(SELECT MIN(a.createdAt) FROM audit_records a WHERE a.recordId=$alias.id AND a.recordType='$table' AND a.action='SAVE')"
             else "NULL"
+        // The plus keeps SQLite off the project index, which would walk the whole project to find a few ids.
+        val ids = entries.orEmpty().joinToString(",") { android.database.DatabaseUtils.sqlEscapeString(it) }
+        fun owned(alias: String) = if (ids.isEmpty()) "$alias.projectId=?" else "+$alias.projectId=? AND $alias.id IN ($ids)"
         val recordedTime = "COALESCE(event.recordedAt,CAST(strftime('%s',event.date) AS INTEGER)*1000)"
         val order = if (sortByRecordedTime) "$recordedTime DESC,event.type,event.id" else byDate("event.date", " DESC") + ",event.id,event.type"
         val cursorCondition = if (before == null) "" else " AND ($recordedTime<? OR ($recordedTime=? AND (event.type>? OR (event.type=? AND event.id>?))))"
@@ -400,16 +436,16 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         }
         return dao.activity(this.query("""${prefix}SELECT event.id AS id,event.type AS type,event.title AS title,event.date AS date,event.amountPaise AS amountPaise,COALESCE(event.recordedAt,CAST(strftime('%s',event.date) AS INTEGER)*1000) AS recordedAt,event.vendorName AS party FROM (
             SELECT e.id AS id,'EXPENSE' type,e.description title,e.date AS date,e.amountPaise AS amountPaise,COALESCE(v.name,'') vendorName,${recorded("expenses", "e")} recordedAt
-                FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId WHERE e.projectId=? AND ?
+                FROM expenses e LEFT JOIN vendors v ON v.id=e.vendorId WHERE ${owned("e")} AND ?${if (entries != null) " AND NOT e.voided" else ""}
             UNION ALL SELECT p.id,p.kind,CASE WHEN p.reference='' THEN p.kind ELSE p.reference END,p.date,CASE p.kind WHEN 'PAYMENT' THEN p.amountPaise ELSE -p.amountPaise END,COALESCE(v.name,''),${recorded("payments", "p")}
-                FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE p.projectId=?
-            UNION ALL SELECT n.id,'NOTE',n.title,n.date,NULL,'',${recorded("activity_entries", "n")} FROM activity_entries n WHERE n.projectId=?
+                FROM payments p LEFT JOIN vendors v ON v.id=p.vendorId WHERE ${owned("p")}
+            UNION ALL SELECT n.id,'NOTE',n.title,n.date,NULL,'',${recorded("activity_entries", "n")} FROM activity_entries n WHERE ${owned("n")}
             UNION ALL SELECT i.id,'INSTALMENT',CASE WHEN i.cancelled THEN i.title || ' (cancelled)' ELSE i.title END,i.dueDate,
                 CASE WHEN i.cancelled THEN 0 ELSE i.amountPaise-COALESCE((SELECT SUM(CASE p.kind WHEN 'PAYMENT' THEN p.amountPaise ELSE -p.amountPaise END) FROM payments p WHERE p.instalmentId=i.id),0) END,
-                COALESCE(v.name,''),${recorded("instalments", "i")} FROM instalments i LEFT JOIN vendors v ON v.id=i.vendorId WHERE i.projectId=?
+                COALESCE(v.name,''),${recorded("instalments", "i")} FROM instalments i LEFT JOIN vendors v ON v.id=i.vendorId WHERE ${owned("i")}
             UNION ALL SELECT c.id,'COMMITMENT',c.title,c.date,c.amountPaise,COALESCE(v.name,''),${recorded("commitments", "c")}
-                FROM commitments c LEFT JOIN vendors v ON v.id=c.vendorId WHERE c.projectId=?
-            UNION ALL SELECT d.id,'ATTACHMENT',d.name,date(d.createdAt/1000,'unixepoch','localtime'),NULL,'',${recorded("attachments", "d")} FROM attachments d WHERE d.projectId=?
+                FROM commitments c LEFT JOIN vendors v ON v.id=c.vendorId WHERE ${owned("c")}
+            UNION ALL SELECT d.id,'ATTACHMENT',d.name,date(d.createdAt/1000,'unixepoch','localtime'),NULL,'',${recorded("attachments", "d")} FROM attachments d WHERE d.projectId=?${if (entries != null) " AND 0" else ""}
             ) event WHERE (?='' OR ${fromBound("event.date", fromDate, toDate)}) AND (?='' OR ${toBound("event.date", toDate)})
                 AND (?='' OR event.title LIKE ? ESCAPE '!' OR event.vendorName LIKE ? ESCAPE '!' OR event.type LIKE ? ESCAPE '!'
                     OR (event.type='NOTE' AND EXISTS(SELECT 1 FROM activity_entries n WHERE n.id=event.id AND n.note LIKE ? ESCAPE '!'))
@@ -421,6 +457,25 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                 AND (? IS NULL OR event.type=?$moneyBack) $expenseCondition $statusCondition $cursorCondition ORDER BY $order LIMIT ? OFFSET ?""",
             *((matching?.args.orEmpty()) + listOf(projectId, if (includeExpenses) 1 else 0, projectId, projectId, projectId, projectId, projectId,
             fromDate, fromDate, toDate, toDate, query.trim(), needle, needle, needle, needle, needle, needle, needle, needle, recordType, recordType) + cursorArgs + listOf(limit, offset)).toTypedArray()))
+    }
+    /**
+     * The last [limit] records entered, newest first as [journal] orders them, without files or deleted bills.
+     * The change log has no index by time alone, so this first finds a time that [limit] records are known to be entered since,
+     * then ranks only what was logged since, and records never logged that are dated since. Without such a time it ranks every record.
+     */
+    fun lastEntered(projectId: String, limit: Int = 2): Flow<List<ActivityRow>> {
+        val dates = mapOf("expenses" to "date", "payments" to "date", "activity_entries" to "date", "instalments" to "dueDate", "commitments" to "date")
+        val exists = dates.keys.joinToString(" ") { "WHEN '$it' THEN EXISTS(SELECT 1 FROM $it r WHERE r.id=a.recordId AND r.projectId=?1${if (it == "expenses") " AND NOT r.voided" else ""})" }
+        val neverLogged = dates.entries.joinToString("") { (table, date) -> """
+            UNION SELECT r.id FROM $table r WHERE r.projectId=?1 AND r.$date>=(SELECT date(at/1000,'unixepoch') FROM since)
+                AND NOT EXISTS(SELECT 1 FROM audit_records a WHERE a.recordId=r.id AND a.recordType='$table' AND a.action='SAVE')""" }
+        return dao.recentEntryIds(query("""WITH found(id) AS (SELECT a.recordId FROM audit_records a
+                WHERE a.rowid>(SELECT MAX(rowid) FROM audit_records)-5000 AND a.action='SAVE' AND CASE a.recordType $exists END ORDER BY a.rowid DESC LIMIT 500),
+            since(at) AS (SELECT CASE WHEN COUNT(*)=?2 AND MIN(at)>0 THEN MIN(at) END FROM (
+                SELECT DISTINCT found.id,(SELECT MIN(a.createdAt) FROM audit_records a WHERE a.recordId=found.id) at FROM found ORDER BY at DESC LIMIT ?2))
+            SELECT a.recordId FROM audit_records a WHERE a.rowid IN (SELECT rowid FROM audit_records WHERE createdAt>=(SELECT at FROM since))
+                AND a.recordType IN (${dates.keys.joinToString { "'$it'" }})$neverLogged LIMIT 501""", projectId, limit))
+            .map { ids -> activity(projectId, limit, sortByRecordedTime = true, entries = ids.takeIf { it.size <= 500 }.orEmpty()).first() }
     }
     fun calendarDayCounts(projectId: String, fromDate: String, toDate: String): Flow<List<CalendarDayCount>> {
         date(fromDate); date(toDate)
@@ -646,20 +701,18 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                 audit("classifications", sourceId, "MAP", a, json("classificationId" to targetId, "expenseId" to a.getString("expenseId"), "amountPaise" to a.getLong("amountPaise")))
             }
         }
-        var lastLine = ""
-        while (true) {
-            val batch = rows("SELECT l.* FROM expense_lines l JOIN expenses e ON e.id=l.expenseId WHERE e.projectId=? AND l.id>? AND l.legacyJson<>'' ORDER BY l.id LIMIT 8", source.getString("projectId"), lastLine)
-            if (batch.isEmpty()) break
-            batch.forEach { line ->
-                lastLine = line.getString("id")
-                val evidence = runCatching { JSONObject(line.getString("legacyJson")) }.getOrNull() ?: return@forEach
-                val classifications = evidence.optJSONObject("_nativeClassifications") ?: return@forEach
-                val changed = classifications.keys().asSequence().filter { classifications.opt(it) == sourceId }.toList()
-                if (changed.isNotEmpty()) {
-                    changed.forEach { classifications.put(it, targetId) }
-                    save("expense_lines", line.put("legacyJson", evidence.toString()), "RECLASSIFY")
-                    expenses += line.getString("expenseId")
-                }
+        // Only the lines whose text names this category, found in one pass over the project; each is then read by its id.
+        val named = rows("SELECT l.id FROM expense_lines l JOIN expenses e ON e.id=l.expenseId WHERE e.projectId=? AND instr(l.legacyJson,?)>0 ORDER BY l.id",
+            source.getString("projectId"), JSONObject.quote(sourceId)).map { it.getString("id") }
+        named.forEach { lineId ->
+            val line = row("expense_lines", lineId)!!
+            val evidence = runCatching { JSONObject(line.getString("legacyJson")) }.getOrNull() ?: return@forEach
+            val classifications = evidence.optJSONObject("_nativeClassifications") ?: return@forEach
+            val changed = classifications.keys().asSequence().filter { classifications.opt(it) == sourceId }.toList()
+            if (changed.isNotEmpty()) {
+                changed.forEach { classifications.put(it, targetId) }
+                save("expense_lines", line.put("legacyJson", evidence.toString()), "RECLASSIFY")
+                expenses += line.getString("expenseId")
             }
         }
         expenses.forEach { expenseId ->
@@ -725,7 +778,13 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         require(commitment == null || !commitment.getBoolean("archived") || before?.nullable("commitmentId") == input.commitmentId) { "This agreement is archived; choose an active agreement" }
         require(instalment == null || !instalment.getBoolean("cancelled") || before?.nullable("instalmentId") == input.instalmentId) { "This schedule is cancelled; choose an active schedule" }
         require(before != null || input.revision == null) { "Saved expense no longer exists; discard this stale edit or create a new entry" }
-        if (before != null) { require(before.getString("projectId") == input.projectId && !before.getBoolean("voided")); require(input.paidPaise == 0L) { "Post further cash as a separate payment" } }
+        if (before != null) {
+            require(before.getString("projectId") == input.projectId)
+            require(!before.getBoolean("voided")) { "This bill was deleted, so it cannot be changed. Discard this edit." }
+            require(input.paidPaise == 0L) { "Post further cash as a separate payment" }
+        }
+        // Before the categories: one merged since is refused as a changed bill, which opening it again puts right.
+        val nextRevision = revision(before, input.revision, STALE_EDIT)
         require(input.amountPaise >= settled(input.id)) { "Expense cannot be below settled funds" }
         val allocations = rows("SELECT p.vendorId FROM payment_allocations a JOIN payments p ON p.id=a.paymentId WHERE a.expenseId=?", input.id)
         require(allocations.all { input.vendorId == null || it.isNull("vendorId") || it.getString("vendorId") == input.vendorId }) { "Vendor conflicts with historical payment" }
@@ -744,9 +803,10 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             require(Money.calculate(line.quantity, line.rate, line.multiplier, quantityUnit = line.quantityUnit, rateUnit = line.rateUnit).totalPaise == base) { "Calculated line does not reconcile" }
         }
         require(input.classifications.map { it.dimension to it.classificationId }.distinct().size == input.classifications.size)
-        input.classifications.forEach { part -> positive(part.amountPaise); val c = related("classifications", part.classificationId, input.projectId)!!; require(part.dimension == dimension(c.getString("kind"))) }
+        val stored = rows("SELECT classificationId FROM classification_allocations WHERE expenseId=?", input.id).map { it.getString("classificationId") }
+        input.classifications.forEach { part -> positive(part.amountPaise); val c = category(part.classificationId, input.projectId, stored); require(part.dimension == dimension(c.getString("kind"))) }
         input.classifications.groupBy { it.dimension }.forEach { (_, parts) -> require(Money.sum(parts.map { it.amountPaise }) == input.amountPaise) { "Classification dimension must reconcile" } }
-        val next = json("id" to input.id, "projectId" to input.projectId, "description" to input.description, "amountPaise" to input.amountPaise, "date" to input.date, "vendorId" to input.vendorId, "note" to input.note, "mode" to input.mode, "calculationJson" to (input.calculation?.let { calculationJson(it).toString() } ?: ""), "revision" to revision(before, input.revision), "voided" to false, "commitmentId" to input.commitmentId, "instalmentId" to input.instalmentId, "idempotencyKey" to (before?.getString("idempotencyKey") ?: input.idempotencyKey), "requestJson" to (before?.getString("requestJson") ?: request), "invoiceNumber" to input.invoiceNumber)
+        val next = json("id" to input.id, "projectId" to input.projectId, "description" to input.description, "amountPaise" to input.amountPaise, "date" to input.date, "vendorId" to input.vendorId, "note" to input.note, "mode" to input.mode, "calculationJson" to (input.calculation?.let { calculationJson(it).toString() } ?: ""), "revision" to nextRevision, "voided" to false, "commitmentId" to input.commitmentId, "instalmentId" to input.instalmentId, "idempotencyKey" to (before?.getString("idempotencyKey") ?: input.idempotencyKey), "requestJson" to (before?.getString("requestJson") ?: request), "invoiceNumber" to input.invoiceNumber)
         save("expenses", next)
         replaceChildren("expense_lines", "expenseId", input.id, input.lines.map { json("id" to it.id, "expenseId" to input.id, "description" to it.description, "amountPaise" to it.amountPaise, "mode" to it.mode, "quantity" to it.quantity, "rate" to it.rate, "multiplier" to it.multiplier, "quantityUnit" to it.quantityUnit, "rateUnit" to it.rateUnit, "legacyJson" to it.legacyJson, "nature" to it.nature) })
         replaceChildren("classification_allocations", "expenseId", input.id, input.classifications.map { json("id" to newId(), "expenseId" to input.id, "classificationId" to it.classificationId, "dimension" to it.dimension, "amountPaise" to it.amountPaise) })
@@ -1019,14 +1079,35 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     suspend fun saveCommitment(input: CommitmentInput): String = write {
         id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); entryDate(input.date); related("vendors", input.vendorId, input.projectId)
         input.calculation?.let { require(Money.calculate(it).totalPaise == input.amountPaise) { "Calculated commitment does not reconcile" } }
-        val before = row("commitments", input.id); before?.let { require(it.getString("projectId") == input.projectId && !it.getBoolean("archived")) { "Archived agreement cannot be edited" } }
+        val before = row("commitments", input.id)
+        val next = json("id" to input.id, "projectId" to input.projectId, "title" to input.title, "amountPaise" to input.amountPaise, "vendorId" to input.vendorId, "date" to input.date, "archived" to false, "note" to input.note, "calculationJson" to (input.calculation?.let { calculationJson(it).toString() } ?: ""))
+        // Sent again: the app closed after this was stored and before its draft was cleared.
+        if (before != null && input.revision == null) {
+            require(sameRow(before, next) && samePlanned("commitmentId", input.id, input.classificationIds) && input.schedules.all { plan ->
+                row("instalments", plan.id)?.let { sameInstalment(it, plan.copy(commitmentId = input.id)) } == true
+            }) { ALREADY_SAVED }
+            return@write input.id
+        }
+        before?.let { require(it.getString("projectId") == input.projectId && !it.getBoolean("archived")) { "Archived agreement cannot be edited" } }
         require(before != null || input.revision == null) { "Saved agreement no longer exists; discard this stale edit or create a new entry" }
-        save("commitments", json("id" to input.id, "projectId" to input.projectId, "title" to input.title, "amountPaise" to input.amountPaise, "vendorId" to input.vendorId, "date" to input.date, "revision" to revision(before, input.revision), "archived" to false, "note" to input.note, "calculationJson" to (input.calculation?.let { calculationJson(it).toString() } ?: "")))
+        val planned = before?.let { contractPlanned(input.id) - it.getLong("amountPaise") } ?: 0L
+        save("commitments", next.put("revision", revision(before, input.revision, STALE_EDIT)))
         savePlannedClassifications("COMMITMENT", input.id, input.projectId, input.classificationIds, before == null)
-        input.schedules.forEach { require(it.commitmentId == null || it.commitmentId == input.id); saveInstalmentInternal(it.copy(commitmentId = input.id), checkCommitment = false) }
-        require(scalar("SELECT COALESCE(SUM(amountPaise),0) value FROM instalments WHERE commitmentId=? AND NOT cancelled", input.id) <= input.amountPaise) { "Schedule exceeds commitment" }
+        input.schedules.forEach { require(it.commitmentId == null || it.commitmentId == input.id); saveInstalmentInternal(it.copy(commitmentId = input.id), alone = false) }
+        checkContractPlanned(input.id, input.amountPaise, planned)
         checkPlannedReferences(commitmentId = input.id)
         aggregateCheck(input.projectId); input.id
+    }
+    private fun livePlanned(commitmentId: String) = scalar("SELECT COALESCE(SUM(amountPaise),0) value FROM instalments WHERE commitmentId=? AND NOT cancelled", commitmentId)
+    /** Net cash on a contract's cancelled schedules: it stays paid, so it is part of what was agreed. */
+    private fun cancelledPaid(commitmentId: String) = scalar("SELECT COALESCE(SUM(CASE p.kind WHEN 'PAYMENT' THEN p.amountPaise ELSE -p.amountPaise END),0) value FROM payments p JOIN instalments i ON i.id=p.instalmentId WHERE i.commitmentId=? AND i.cancelled", commitmentId)
+    private fun contractPlanned(commitmentId: String): Long = Math.addExact(livePlanned(commitmentId), cancelledPaid(commitmentId))
+    /** [overBefore]: how far past its amount the contract was. One an earlier version let go past it can still be edited, only not further. */
+    private fun checkContractPlanned(commitmentId: String, amountPaise: Long, overBefore: Long) {
+        require(livePlanned(commitmentId) <= amountPaise) { "Schedule exceeds commitment" }
+        require(contractPlanned(commitmentId) - amountPaise <= maxOf(0L, overBefore)) {
+            "${Money.format(cancelledPaid(commitmentId))} is already paid on cancelled instalments. With that, the instalments come to more than the agreed ${Money.format(amountPaise)}."
+        }
     }
     private fun checkPlannedReferences(commitmentId: String? = null, instalmentId: String? = null) {
         require(scalar("SELECT COUNT(*) value FROM instalments i JOIN commitments c ON c.id=i.commitmentId WHERE (i.id=? OR i.commitmentId=?) AND (i.projectId!=c.projectId OR (i.vendorId IS NOT NULL AND c.vendorId IS NOT NULL AND i.vendorId!=c.vendorId))", instalmentId, commitmentId) == 0L) {
@@ -1057,34 +1138,46 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         save("commitments", before.put("archived", true).put("revision", nextRevision), "CANCEL")
     }
     suspend fun saveInstalment(input: InstalmentInput): String = write { saveInstalmentInternal(input) }
-    private fun saveInstalmentInternal(input: InstalmentInput, checkCommitment: Boolean = true): String {
+    private fun instalmentRow(input: InstalmentInput) = json("id" to input.id, "projectId" to input.projectId, "title" to input.title, "amountPaise" to input.amountPaise, "dueDate" to input.dueDate, "commitmentId" to input.commitmentId, "vendorId" to input.vendorId, "cancelled" to false, "remind" to input.remind, "note" to input.note)
+    private fun samePlanned(column: String, id: String, ids: List<String>?) =
+        rows("SELECT classificationId FROM planned_classifications WHERE $column=?", id).map { it.getString("classificationId") }.sorted() == ids.orEmpty().sorted()
+    private fun sameInstalment(stored: JSONObject, input: InstalmentInput) = sameRow(stored, instalmentRow(input)) && samePlanned("instalmentId", input.id, input.classificationIds) &&
+        row("reminders", reminderId(input.id))?.let { it.getBoolean("enabled") == input.remind && it.getInt("leadDays") == input.reminderDays } == true
+    /** [alone]: not as part of saving its contract, which checks the whole once at the end. */
+    private fun saveInstalmentInternal(input: InstalmentInput, alone: Boolean = true): String {
         id(input.id); project(input.projectId); text(input.title); positive(input.amountPaise); entryDate(input.dueDate); require(input.reminderDays in 0..365) { "Reminder lead days must be 0 to 365" }; related("vendors", input.vendorId, input.projectId)
         val commitment = related("commitments", input.commitmentId, input.projectId, input.vendorId)
         val before = row("instalments", input.id)
+        if (before != null && input.revision == null) { require(sameInstalment(before, input)) { ALREADY_SAVED }; return input.id }
         require(commitment == null || !commitment.getBoolean("archived") || before?.nullable("commitmentId") == input.commitmentId) { "This agreement is archived; choose an active agreement" }
         before?.let {
-            require(it.getString("projectId") == input.projectId && !it.getBoolean("cancelled"))
+            require(it.getString("projectId") == input.projectId)
+            require(!it.getBoolean("cancelled")) { "This plan was cancelled, so it cannot be changed. Discard this edit." }
             val paid = planPaid(input.id)
             require(paid <= input.amountPaise) { "${Money.format(paid)} is already paid on this plan. The amount cannot be lower." }
             require(it.nullable("vendorId") == input.vendorId || paid == 0L) { "The supplier of a plan cannot be changed after a payment." }
         }
         require(before != null || input.revision == null) { "Saved instalment no longer exists; discard this stale edit or create a new entry" }
-        save("instalments", json("id" to input.id, "projectId" to input.projectId, "title" to input.title, "amountPaise" to input.amountPaise, "dueDate" to input.dueDate, "commitmentId" to input.commitmentId, "vendorId" to input.vendorId, "cancelled" to false, "remind" to input.remind, "revision" to revision(before, input.revision), "note" to input.note))
+        val contract = commitment?.takeIf { alone }
+        val planned = contract?.let { contractPlanned(it.getString("id")) - it.getLong("amountPaise") } ?: 0L
+        save("instalments", instalmentRow(input).put("revision", revision(before, input.revision, STALE_EDIT)))
         save("reminders", json("id" to reminderId(input.id), "instalmentId" to input.id, "enabled" to input.remind, "leadDays" to input.reminderDays))
         val classes = if (input.classificationIds == null || input.classificationDimensions == null) input.classificationIds else
             rows("SELECT p.classificationId,c.kind FROM planned_classifications p JOIN classifications c ON c.id=p.classificationId WHERE p.instalmentId=? ORDER BY p.id", input.id)
                 .filter { dimension(it.getString("kind")) !in input.classificationDimensions }.map { it.getString("classificationId") } + input.classificationIds
         savePlannedClassifications("INSTALMENT", input.id, input.projectId, classes, before == null)
         checkPlannedReferences(instalmentId = input.id)
-        if (checkCommitment && commitment != null) require(scalar("SELECT COALESCE(SUM(amountPaise),0) value FROM instalments WHERE commitmentId=? AND NOT cancelled", input.commitmentId) <= commitment.getLong("amountPaise")) { "Schedule exceeds commitment" }
-        aggregateCheck(input.projectId); return input.id
+        contract?.let { checkContractPlanned(it.getString("id"), it.getLong("amountPaise"), planned) }
+        if (alone) aggregateCheck(input.projectId)
+        return input.id
     }
     private fun savePlannedClassifications(type: String, targetId: String, projectId: String, ids: List<String>?, creating: Boolean) {
         if (ids == null && !creating) return
         val selected = ids.orEmpty()
         require(selected.distinct().size == selected.size) { "Duplicate planned classification" }
-        selected.forEach { related("classifications", it, projectId) }
         val column = if (type == "COMMITMENT") "commitmentId" else "instalmentId"
+        val stored = rows("SELECT classificationId FROM planned_classifications WHERE $column=?", targetId).map { it.getString("classificationId") }
+        selected.forEach { category(it, projectId, stored) }
         replaceChildren("planned_classifications", column, targetId, selected.map {
             json("id" to newId(), "classificationId" to it, "commitmentId" to if (type == "COMMITMENT") targetId else null, "instalmentId" to if (type == "INSTALMENT") targetId else null)
         })
@@ -1104,8 +1197,10 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     suspend fun saveNote(note: ActivityNote, expectedRevision: Long? = null) = write {
         id(note.id); project(note.projectId); text(note.title); entryDate(note.date)
         val before = row("activity_entries", note.id); before?.let { require(it.getString("projectId") == note.projectId) }
-        require(if (expectedRevision == null) before == null else before != null) { "Note changed or missing; reload this record" }
-        save("activity_entries", json("id" to note.id, "projectId" to note.projectId, "title" to note.title, "date" to note.date, "note" to note.note, "revision" to revision(before, expectedRevision)))
+        val next = json("id" to note.id, "projectId" to note.projectId, "title" to note.title, "date" to note.date, "note" to note.note)
+        if (before != null && expectedRevision == null) { require(sameRow(before, next)) { ALREADY_SAVED }; return@write }
+        require(expectedRevision == null || before != null) { "Note changed or missing; reload this record" }
+        save("activity_entries", next.put("revision", revision(before, expectedRevision, STALE_EDIT)))
     }
     suspend fun deleteNote(id: String, revision: Long) = write {
         val before = row("activity_entries", id) ?: error("Note missing"); revision(before, revision)
@@ -1167,7 +1262,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
     private fun link(attachmentId: String, expenseId: String?, paymentId: String?, noteId: String?) {
         require(listOf(expenseId, paymentId, noteId).count { it != null } == 1) { "Choose one attachment target" }
-        val attachment = row("attachments", attachmentId) ?: error("Attachment missing"); val project = attachment.getString("projectId")
+        val attachment = row("attachments", attachmentId) ?: error("A chosen file is no longer in Files. Unlink it here and save again."); val project = attachment.getString("projectId")
         val expense = related("expenses", expenseId, project); related("payments", paymentId, project); related("activity_entries", noteId, project)
         require(expense == null || !expense.getBoolean("voided")) { "This bill was deleted. Choose another entry." }
         if (scalar("SELECT COUNT(*) value FROM attachment_links WHERE attachmentId=? AND expenseId IS ? AND paymentId IS ? AND noteId IS ?", attachmentId, expenseId, paymentId, noteId) == 0L)
@@ -1185,6 +1280,14 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
 
     suspend fun exportRecords(): JSONObject = write { JSONObject().also { records -> TABLES.forEach { table -> records.put(table, JSONArray(rows("SELECT * FROM $table ORDER BY id").map { normalize(table, it); it })) } } }
+    /**
+     * [table] in [order], as one statement for every 500 rows, for use inside one transaction.
+     * A cursor runs its statement again from the start for each window it fills, so one over a big table sorts or walks all of it many times.
+     */
+    private fun pages(table: String, order: String): Sequence<String> {
+        val rowIds = sql.query("SELECT rowid FROM $table ORDER BY $order").use { cursor -> LongArray(cursor.count) { cursor.moveToNext(); cursor.getLong(0) } }
+        return rowIds.asSequence().chunked(500) { "SELECT * FROM $table WHERE rowid IN (${it.joinToString(",")}) ORDER BY $order" }
+    }
     suspend fun exportRecordsTo(file: File): SnapshotInfo = withContext(Dispatchers.IO) {
         try {
             database.withTransaction {
@@ -1194,10 +1297,10 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                     writer.beginObject()
                     TABLES.forEach { table ->
                         writer.name(table).beginArray()
-                        sql.query("SELECT * FROM $table ORDER BY id").use { cursor ->
+                        var count = 0
+                        pages(table, "id").forEach { page -> sql.query(page).use { cursor ->
                             val columns = SCHEMA.getValue(table).map { (name, type) -> Triple(name, type, cursor.getColumnIndexOrThrow(name)) }
                             require(cursor.columnNames.toSet() == SCHEMA.getValue(table).keys)
-                            var count = 0
                             while (cursor.moveToNext()) {
                                 writer.beginObject()
                                 columns.forEach { (name, type, index) ->
@@ -1216,8 +1319,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
                                     attachments += AttachmentInfo(cursor.getString(cursor.getColumnIndexOrThrow("id")), cursor.getString(cursor.getColumnIndexOrThrow("projectId")), cursor.getString(cursor.getColumnIndexOrThrow("name")), cursor.getString(cursor.getColumnIndexOrThrow("mimeType")), cursor.getLong(cursor.getColumnIndexOrThrow("size")), cursor.getString(cursor.getColumnIndexOrThrow("sha256")), cursor.getString(cursor.getColumnIndexOrThrow("storageName")), cursor.getLong(cursor.getColumnIndexOrThrow("createdAt")), cursor.getLong(cursor.getColumnIndexOrThrow("revision")), cursor.getString(cursor.getColumnIndexOrThrow("parentId")))
                                 }
                             }
-                            counts[table] = count
-                        }
+                        } }
+                        counts[table] = count
                         writer.endArray()
                     }
                     writer.endObject()
@@ -1229,7 +1332,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
     }
     private fun readRecordsFile(file: File, schemaVersion: Int, storageNames: Map<String, String> = emptyMap(),
                                 onProgress: (Int) -> Unit = {}, consume: (String, JSONObject, Long) -> Unit): SnapshotInfo {
-        require(schemaVersion in 1..SNAPSHOT_VERSION && file.isFile && file.length() <= 256L * 1024 * 1024) { "Unsupported or oversized records file" }
+        require(schemaVersion in 1..SNAPSHOT_VERSION && file.isFile && file.length() <= ArchiveIO.MAX_JSON_BYTES) { "Unsupported or oversized records file" }
         preflightRecordsFile(file)
         val expectedTables = if (schemaVersion == 1) TABLES - "planned_classifications" else TABLES
         val counts = linkedMapOf<String, Int>()
@@ -1444,7 +1547,9 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         } finally { staged.delete() }
     }
     // BackupService calls this for its private staged file after isolated cross-row validation.
-    internal suspend fun replaceInspectedRecordsFile(file: File, schemaVersion: Int, storageNames: Map<String, String> = emptyMap(), onProgress: (Int) -> Unit = {}) {
+    /** [beforeCommit] runs inside the replacement, after every row is in: a failure there leaves the ledger as it was. */
+    internal suspend fun replaceInspectedRecordsFile(file: File, schemaVersion: Int, storageNames: Map<String, String> = emptyMap(),
+                                                     beforeCommit: () -> Unit = {}, onProgress: (Int) -> Unit = {}) {
         write {
             val revisions = restoreRevisionFloors()
             sql.execSQL("PRAGMA defer_foreign_keys=ON")
@@ -1455,6 +1560,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             importRecordsFile(file, schemaVersion, storageNames, onProgress)
             replacementCheckpoint("rows-imported")
             advanceRestoredRevisions(revisions)
+            beforeCommit()
         }
     }
     suspend fun forEachExportRow(projectId: String, consumer: (table: String, row: JSONObject) -> Unit) = withContext(Dispatchers.IO) {
@@ -1493,10 +1599,10 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             emit("planned_classifications", "SELECT p.* FROM planned_classifications p LEFT JOIN commitments c ON c.id=p.commitmentId LEFT JOIN instalments i ON i.id=p.instalmentId WHERE c.projectId=? OR i.projectId=?", projectId, projectId)
             emit("attachment_links", "SELECT l.* FROM attachment_links l JOIN attachments a ON a.id=l.attachmentId WHERE a.projectId=?", projectId)
             emit("reminders", "SELECT r.* FROM reminders r JOIN instalments i ON i.id=r.instalmentId WHERE i.projectId=?", projectId)
-            emit("audit_records", "SELECT * FROM audit_records ORDER BY createdAt,id", include = { item ->
+            pages("audit_records", "createdAt,id").forEach { page -> emit("audit_records", page, include = { item ->
                 auditProject(item.getString("recordType"), item.getString("recordId"), item.getString("action"),
                     item.getString("beforeJson"), item.getString("afterJson")) == projectId
-            })
+            }) }
             if (projectId == "legacy-project") emit("import_records", "SELECT * FROM import_records")
         }
     }
@@ -1558,6 +1664,7 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             checkStoredState()
         }
     }
+    internal fun requireRevisionsFrom(value: Long) { restoreRevisionWatermark = maxOf(restoreRevisionWatermark, value) }
     private fun restoreRevisionFloors(): Map<String, Long> {
         val tables = SCHEMA.filterValues { "revision" in it }.keys
         val persisted = restoreRevisionFile?.let { file ->
@@ -1688,6 +1795,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
             value.toByteArray(Charsets.UTF_8).size.toLong() + 16
         } else 24L
         const val SNAPSHOT_VERSION = 5
+        private const val STALE_EDIT = "This entry was changed after you began editing it. Open the saved entry and tap its Edit button to start again from it."
+        private const val ALREADY_SAVED = "This entry is already saved, with other details. Open the saved entry to change it, and discard this one."
         private fun plannedDetailFields(table: String) = when (table) { "commitments" -> setOf("note", "calculationJson"); "instalments" -> setOf("note"); else -> emptySet() }
         private val DOCUMENT_FIELDS = setOf("category", "status", "revisionLabel", "work", "place", "notes")
         val TABLES = listOf("projects", "budgets", "classifications", "vendors", "commitments", "instalments", "expenses", "expense_lines", "classification_allocations", "planned_classifications", "payments", "payment_allocations", "attachments", "activity_entries", "attachment_links", "reminders", "audit_records", "import_records")
@@ -1695,6 +1804,8 @@ class LedgerRepository internal constructor(private val database: LedgerDatabase
         private const val PROJECT_SETTLEMENT = "WITH settlement AS (SELECT a.expenseId,SUM(CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END) amount FROM expenses x JOIN payment_allocations a ON a.expenseId=x.id JOIN payments p ON p.id=a.paymentId WHERE x.projectId=? GROUP BY a.expenseId)"
         // One bill's net settlement as a correlated subquery: indexed on payment_allocations(expenseId), no whole-ledger GROUP BY.
         private const val EXPENSE_SETTLED = "COALESCE((SELECT SUM(CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END) FROM payment_allocations a JOIN payments p ON p.id=a.paymentId WHERE a.expenseId=e.id),0)"
+        // The part of payment p on no bill; a refund or reversal takes it back.
+        private const val PAYMENT_FREE = "(CASE p.kind WHEN 'PAYMENT' THEN 1 ELSE -1 END)*(p.amountPaise-COALESCE((SELECT SUM(a.amountPaise) FROM payment_allocations a WHERE a.paymentId=p.id),0))"
         private const val SETTLEMENT = "WITH settlement AS (SELECT a.expenseId,SUM(CASE p.kind WHEN 'PAYMENT' THEN a.amountPaise ELSE -a.amountPaise END) amount FROM payment_allocations a JOIN payments p ON p.id=a.paymentId GROUP BY a.expenseId)"
         private const val DIMENSION = "CASE kind WHEN 'STAGE' THEN 'WORK' WHEN 'SUBSTAGE' THEN 'WORK' WHEN 'MATERIAL' THEN 'WORK' WHEN 'PLACE' THEN 'PLACE' ELSE 'COST' END"
         private val KINDS = setOf("STAGE", "SUBSTAGE", "MATERIAL", "COST_HEAD", "COST_SUBHEAD", "COST_DETAIL", "PLACE")

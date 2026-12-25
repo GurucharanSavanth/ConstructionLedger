@@ -42,7 +42,11 @@ class VendorNavigationTest {
         renameDocument = { _, _ -> }, newRevision = {}, deleteDocument = {}, createBackup = {}, restoreBackup = {},
         importLegacy = {}, exportCsv = {}, exportPdf = {}, notifyMessage = {}, setReminders = {})
 
-    private fun openSettings() { compose.onNodeWithContentDescription("Project settings").performClick() }
+    private fun openSettings() {
+        compose.onNodeWithContentDescription("Project settings").performClick()
+        // On a slow emulator the panel is not in the tree yet when the click returns.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
+    }
     private fun tab(name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag("nav"))).performClick()
     private fun part(tag: String, name: String) = compose.onNode(hasText(name) and hasAnyAncestor(hasTestTag(tag)))
     private fun openPlans() {
@@ -119,6 +123,8 @@ class VendorNavigationTest {
         askToDeleteFirstProject()
         compose.waitUntil(5_000) { compose.onAllNodesWithText("Delete project permanently?", substring = false).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Export Project as Excel", substring = false).assertExists()
+        compose.onNodeWithText("What stays", substring = true).assertExists()
+        assertTrue("every new backup" in projectDeletionKeeps("legacy-project"))
         compose.onNodeWithText("Type Yes to confirm deletion", substring = false).assertExists()
         compose.onNodeWithText("Delete Permanently", substring = false).assertIsNotEnabled()
         compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).onLast().performTextInput("No")

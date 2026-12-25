@@ -130,6 +130,56 @@ class ReadModelsTest {
         } finally { repository.close() }
     }
 
+    @Test fun lastEnteredSkipsAnyNumberOfFilesAndRanksByFirstSave() = runBlocking<Unit> {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()
+        val repository = LedgerRepository(database, context)
+        val sql = database.openHelper.writableDatabase
+        suspend fun entered(project: String = "project") = repository.lastEntered(project).first().map { Triple(it.type, it.id, it.recordedAt) }
+        try {
+            repository.saveProject(ProjectInfo("project", "Build"))
+            repository.saveProject(ProjectInfo("other", "Other"))
+            assertEquals(emptyList<Any>(), entered())
+            repository.saveNote(ActivityNote("edited", "project", "Edited since", "2026-10-22", ""))
+            repository.saveExpense(ExpenseInput(id = "bill", projectId = "project", description = "Bricks", amountPaise = 12_345, date = "2026-10-22"))
+            repository.saveExpense(ExpenseInput(id = "deleted", projectId = "project", description = "Deleted", amountPaise = 100, date = "2026-10-22"))
+            repository.deleteExpense("deleted", repository.expenseRow("deleted")!!.revision)
+            repository.savePayment(PaymentInput(id = "paid", projectId = "project", amountPaise = 500, date = "2026-10-22"))
+            repository.saveNote(ActivityNote("elsewhere", "other", "Elsewhere", "2026-10-22", ""))
+            sql.execSQL("UPDATE audit_records SET createdAt=CASE recordId WHEN 'edited' THEN 1000 WHEN 'bill' THEN 5000 WHEN 'paid' THEN 5000 ELSE 9000 END")
+            // An old entry saved again is still old.
+            sql.execSQL("INSERT INTO audit_records VALUES('edit','activity_entries','edited','SAVE','null','null',8000)")
+            sql.beginTransaction()
+            try {
+                repeat(600) { index ->
+                    sql.execSQL("INSERT INTO attachments(id,projectId,name,mimeType,size,sha256,storageName,createdAt,revision,parentId) VALUES(?,'project','Photo','image/jpeg',1,?,?,9000,0,NULL)",
+                        arrayOf<Any?>("file-$index", "a".repeat(64), "file-$index.bin"))
+                    sql.execSQL("INSERT INTO audit_records VALUES(?,'attachments',?,'SAVE','null','null',9000)", arrayOf<Any?>("file-audit-$index", "file-$index"))
+                }
+                sql.setTransactionSuccessful()
+            } finally { sql.endTransaction() }
+            assertEquals(listOf(Triple("EXPENSE", "bill", 5000L), Triple("PAYMENT", "paid", 5000L)), entered())
+            assertEquals(12_345L, repository.lastEntered("project").first().first().amountPaise)
+            assertEquals(listOf(Triple("NOTE", "elsewhere", 9000L)), entered("other"))
+
+            // Entries saved at the same moment follow their ids, however many there are.
+            sql.beginTransaction()
+            try {
+                (599 downTo 0).forEach { index ->
+                    val id = "note-%03d".format(index)
+                    sql.execSQL("INSERT INTO activity_entries VALUES(?,'project','Work','2026-10-22','',0)", arrayOf<Any?>(id))
+                    sql.execSQL("INSERT INTO audit_records VALUES(?,'activity_entries',?,'SAVE','null','null',7000)", arrayOf<Any?>("audit-$id", id))
+                }
+                sql.setTransactionSuccessful()
+            } finally { sql.endTransaction() }
+            assertEquals(listOf(Triple("NOTE", "note-000", 7000L), Triple("NOTE", "note-001", 7000L)), entered())
+
+            // A record that was never logged counts from its own date: 2026-10-23 at midnight UTC.
+            sql.execSQL("INSERT INTO activity_entries VALUES('unlogged','project','Work','2026-10-23','',0)")
+            assertEquals(listOf(Triple("NOTE", "unlogged", 1_792_713_600_000L), Triple("NOTE", "note-000", 7000L)), entered())
+        } finally { repository.close() }
+    }
+
     @Test fun upcomingWindowMovesWithoutAnyLedgerWrite() = runBlocking<Unit> {
         val repository = LedgerRepository.inMemory(InstrumentationRegistry.getInstrumentation().targetContext)
         try {

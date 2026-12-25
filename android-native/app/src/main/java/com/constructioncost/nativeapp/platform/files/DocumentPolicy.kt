@@ -2,13 +2,22 @@ package com.constructioncost.nativeapp.platform.files
 
 import android.content.Context
 import android.net.Uri
+import android.os.CancellationSignal
+import android.system.Os
+import android.system.OsConstants
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.InputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicReference
 import com.constructioncost.nativeapp.domain.MAX_ATTACHMENT_BYTES
 
 object DocumentPolicy {
@@ -21,6 +30,28 @@ object DocumentPolicy {
                 .any { target.startsWith(it.canonicalFile.toPath()) }
         } else false
         require(!ownProvider && !protectedFile) { "Choose an export destination outside BuildLedger's private storage. Original records are preserved" }
+    }
+
+    /**
+     * Hands the file at [source] to [read] on a thread of its own, so that cancelling the caller never waits for a provider
+     * that has stopped answering. Its stream is closed too, which ends a read that is stuck in it. Null when it cannot be opened.
+     */
+    suspend fun <T : Any> readOutside(context: Context, source: Uri, read: (InputStream) -> T): T? {
+        val signal = CancellationSignal()
+        val opened = AtomicReference<InputStream>()
+        val reading = CoroutineScope(Dispatchers.IO).async {
+            context.contentResolver.openAssetFileDescriptor(source, "r", signal)?.createInputStream()?.use { input ->
+                opened.set(input)
+                ensureActive()
+                read(input)
+            }
+        }
+        return try { reading.await() } catch (cancelled: CancellationException) {
+            reading.cancel()
+            signal.cancel()
+            runCatching { opened.get()?.close() }
+            throw cancelled
+        }
     }
 
     val categories = listOf("Architectural drawings", "Structural drawings", "Sump and underground", "Survey / CAD",
@@ -50,6 +81,18 @@ object DocumentPolicy {
                 check(file.delete()) { "Cannot remove interrupted archive staging" }
             }
         }
+    }
+    /** Makes renames in [directory] last: without it a power cut can bring a file back under the name it was written as. */
+    fun syncDirectory(directory: File) {
+        val descriptor = Os.open(directory.path, OsConstants.O_RDONLY, 0)
+        try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
+    }
+    private val unfinishedCopy = Regex("(?:copy|capture)-\\d+\\.tmp")
+    /** Removes the copies an import, a restore or a photo move was still making when the app was stopped. No record ever names one. */
+    fun clearUnfinishedCopies(directory: File, keep: Set<String> = emptySet()) {
+        if (Files.isSymbolicLink(directory.toPath())) return
+        directory.listFiles().orEmpty().filter { unfinishedCopy.matches(it.name) && it.name !in keep && it.isFile && !Files.isSymbolicLink(it.toPath()) }
+            .forEach { it.delete() }
     }
     fun cleanupCameraFiles(directory: File, pendingName: String?, createdBefore: Long) {
         directory.listFiles()?.filter { it.isFile && it.length() == 0L && it.name != pendingName &&
@@ -101,6 +144,13 @@ object DocumentPolicy {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation" to "pptx",
     )
     fun exportExtension(mime: String) = checkedExtensions[mime] ?: "bin" // exact match: validate() only content-checks these spellings
+    const val OPAQUE_TYPE = "application/octet-stream"
+    /** The type to keep a new file under. Contents that do not fit the stated type are kept as an opaque original, never decoded as that type. */
+    fun storedType(file: File, stated: String): String {
+        val mime = stated.substringBefore(';').trim()
+        return try { validate(file, mime); mime }
+            catch (_: IllegalArgumentException) { validate(file, OPAQUE_TYPE); OPAQUE_TYPE }
+    }
     fun validate(file: File, mime: String) {
         require(file.length() in 1..MAX_FILE_BYTES) { "Document is empty or exceeds 250 MiB" }
         require(Regex("[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}").matches(mime)) { "Invalid document MIME type" }

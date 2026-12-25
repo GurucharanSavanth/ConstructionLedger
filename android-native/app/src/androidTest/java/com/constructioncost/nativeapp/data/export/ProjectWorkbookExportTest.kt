@@ -189,6 +189,22 @@ class ProjectWorkbookExportTest {
         } finally { target.delete() }
     }
 
+    @Test fun aBudgetOfZeroHasNothingRemainingToReport() = runBlocking<Unit> {
+        suspend fun dashboard(budget: Long): String {
+            val target = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "project-workbook-${UUID.randomUUID()}.xlsx")
+            try {
+                ProjectWorkbookWriter.write(target, ProjectInfo("project", "House", budget), emptyList()) { emit ->
+                    emit("expenses", JSONObject().put("id", "bill").put("description", "Cement").put("amountPaise", 50_000_000).put("_settledPaise", 0)
+                        .put("date", "2026-10-23").put("voided", false))
+                    emit("budgets", JSONObject().put("id", "budget").put("amountPaise", budget))
+                }
+                return ZipFile(target).use { zip -> zip.getInputStream(zip.getEntry("xl/worksheets/sheet1.xml")).bufferedReader().use { it.readText() } }
+            } finally { target.delete() }
+        }
+        assertTrue(dashboard(0).let { it.contains("n.a. — no budget set") && !it.contains("-500000.00") })
+        assertTrue(dashboard(60_000_000).let { it.contains("<v>100000.00</v>") && !it.contains("no budget set") })
+    }
+
     @Test fun projectPackageContainsOnlyScopedRowsOriginalBytesAndVerifiedChecksums() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val repository = LedgerRepository.inMemory(context)

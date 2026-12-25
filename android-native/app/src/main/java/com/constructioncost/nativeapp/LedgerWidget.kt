@@ -147,17 +147,7 @@ object LedgerWidget {
             // A widget can be placed before the app is first opened, and must not be what creates the ledger.
             if (recovery.inspectBeforeOpen() == LedgerRecoveryState.NEW_INSTALL || recovery.isRecoveryRequired()) return WidgetModel()
             val repository = app.repository
-            // Checked once per process: the integrity check is slow on a large ledger.
-            if (!recovery.isLedgerValidated()) {
-                try { repository.validateStorage() }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) {
-                    if (!recovery.isRecoveryRequired()) recovery.markRecoveryRequired(LedgerRecoveryState.DATABASE_OPEN_FAILURE,
-                        failure.message ?: "The local database could not be safely opened.")
-                    throw failure
-                }
-                recovery.markLedgerValidated()
-            }
+            app.checkLedgerOnce()
             return read(repository, context.ledgerPreferences.data.first(), LocalDate.now())
         } finally { app.ledgerLifecycleMutex.unlock() }
     }

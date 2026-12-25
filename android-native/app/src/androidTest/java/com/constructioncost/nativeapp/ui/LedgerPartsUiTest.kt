@@ -11,16 +11,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.domain.InstalmentRow
 import com.constructioncost.nativeapp.domain.Money
+import com.constructioncost.nativeapp.domain.MonthlyRow
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -65,6 +72,19 @@ class LedgerPartsUiTest {
         compose.onNodeWithText("In full").performClick().assertIsSelected()
         compose.onNodeWithText("Part").assertIsNotSelected()
         compose.runOnIdle { assertEquals(1, picks); assertEquals("full", paid) }
+    }
+
+    @Test fun theRunningTotalNamesItsFirstMonthUnderTheStartOfTheLineInARightToLeftLanguageToo() {
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                WebTheme { Column { BudgetBurnUp(listOf(MonthlyRow("2026-01", 10_000L, 0L), MonthlyRow("2026-12", 20_000L, 0L)), null) } }
+            }
+        }
+        // The month names follow the phone's language; only their places matter here.
+        val months = compose.onAllNodes(hasText("2026", substring = true)).fetchSemanticsNodes().sortedBy { it.boundsInRoot.left }
+            .map { node -> node.config[SemanticsProperties.Text].single().text }
+        val format = DateTimeFormatter.ofPattern("MMM yyyy", InstrumentationRegistry.getInstrumentation().targetContext.resources.configuration.locales[0])
+        assertEquals(listOf(YearMonth.of(2026, 1), YearMonth.of(2026, 12)).map { it.format(format) }, months)
     }
 
     @Test fun moneyPictureNamesEveryFigureAndOpensItsOwnList() {

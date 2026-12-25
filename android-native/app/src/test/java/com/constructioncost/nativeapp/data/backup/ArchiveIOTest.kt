@@ -71,6 +71,20 @@ class ArchiveIOTest {
             assertEquals(33L * 1024 * 1024, ArchiveIO.extract(archive, directory) { Long.MAX_VALUE }.getValue("records.json").length())
         } finally { directory.deleteRecursively() }
     }
+    @Test fun ledgerBeyondFormer256MiBLimitFitsWithoutTakingRoomFromDocuments() {
+        val directory = Files.createTempDirectory("archive-long-log").toFile()
+        try {
+            val archive = File(directory, "ledger.zip")
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry("records.json"))
+                val chunk = ByteArray(1024 * 1024)
+                repeat(257) { zip.write(chunk) }
+                zip.closeEntry()
+            }
+            assertEquals(257L * 1024 * 1024, ArchiveIO.extract(archive, directory) { Long.MAX_VALUE }.getValue("records.json").length())
+            assertEquals(591L * 1024 * 1024, BackupService.MAX_IMPORTED_DOCUMENT_BYTES)
+        } finally { directory.deleteRecursively() }
+    }
     @Test fun storageHeadroomIsCheckedBeforeEachEntryWithoutChangingTheOriginalArchive() {
         val directory = Files.createTempDirectory("archive-capacity").toFile()
         try {

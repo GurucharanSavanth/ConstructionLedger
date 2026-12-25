@@ -25,6 +25,13 @@ class DeviceReceiptsTest(unittest.TestCase):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("Synthetic runner fixture\n", encoding="utf-8")
+            tests = root / "android-native/app/src/androidTest/java"
+            tests.mkdir(parents=True)
+            for name, marker in (("OrdinaryTest", ""), ("GuardedTest", "@SeparateVerification\n"),
+                                 ("QualifiedTest", "@com.constructioncost.nativeapp.SeparateVerification\n")):
+                (tests / f"{name}.kt").write_text(f"package com.example\n\n{marker}class {name}\n", encoding="utf-8")
+            sdk = root / "Android/Sdk"
+            sdk.mkdir(parents=True)
             calls = []
 
             def fake_device_output(command, **kwargs):
@@ -41,12 +48,15 @@ class DeviceReceiptsTest(unittest.TestCase):
             with patch.object(gate, "ROOT", root), patch.object(gate, "RESULTS", results), \
                     patch.object(gate, "REPORTS", reports), \
                     patch.object(gate.sys, "argv", ["test-device.py", "--serial", "emulator-test", "--disposable", "--mode", mode]), \
-                    patch.dict(gate.os.environ, inherited_environment or {}, clear=True), \
+                    patch.dict(gate.os.environ, {"LOCALAPPDATA": directory, **(inherited_environment or {})}, clear=True), \
                     patch.object(gate.shutil, "which", return_value="synthetic-adb"), \
                     patch.object(gate.subprocess, "check_output", side_effect=fake_device_output), \
                     patch.object(gate.subprocess, "run", side_effect=fake_process), patch("builtins.print"):
                 self.assertEqual(0, gate.main())
+            self.assertEqual(str(sdk), calls[0][1]["env"]["ANDROID_HOME"])
             identity_path = next((root / ".tools/device-runs").glob("*/identity.json"))
+            summary = json.loads(identity_path.with_name("summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(["com.example.GuardedTest", "com.example.QualifiedTest"], summary["guarded_classes_not_run"])
             return calls[0], json.loads(identity_path.read_text(encoding="utf-8"))
 
     def test_every_mode_explicitly_selects_only_the_verification_application(self):

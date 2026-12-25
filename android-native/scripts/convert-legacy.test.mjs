@@ -191,3 +191,36 @@ test('planning notes and calculation evidence are preserved in schema5',async()=
     assert.equal(JSON.parse(result.records.commitments[0].calculationJson).quantity,'200');
     assert.equal(result.records.instalments[0].note,'Inspect before payment');
 });
+
+test('a file with a blank or wrong type is converted as an opaque original with its exact bytes',async()=> {
+    const f=fixture(),webp=Buffer.from('RIFF0000WEBPsynthetic');
+    f.state.files[0].type='';
+    f.state.files.push({...f.state.files[0],id:'tile',name:'tile.jpg',type:'image/jpeg',size:webp.length,sha256:digest(webp)}); f.assets.push({id:'tile',blob:new Blob([webp])});
+    f.state.files.push({...f.state.files[0],id:'pdf2',type:'application/pdf'}); f.assets.push({id:'pdf2',blob:f.assets[0].blob});
+    const result=await convertArchive(await archive(f),password,nativePassword,now),zip=archiveFormatTest.zipParse(decryptNative(result.encrypted,nativePassword));
+    const saved=JSON.parse(Buffer.from(zip.get('records.json')).toString()).attachments;
+    assert.deepEqual(saved.map(x=>x.mimeType),['application/octet-stream','application/octet-stream','application/pdf']);
+    assert.deepEqual(Buffer.from(zip.get('files/tile')),webp);
+    assert.equal(JSON.parse(result.records.import_records.find(x=>x.id==='legacy:file:tile').originalJson).type,'image/jpeg');
+});
+
+test('plans that do not fit their contract are refused by name',()=> {
+    const {state}=fixture(); state.payments=[]; state.allocations=[];
+    state.plans[0].vendor='Suresh'; state.plans.push({id:'plan2',title:'Second',amount:15000,due:'2026-03-02',contractId:'contract1'});
+    assert.throws(()=>mapLegacy(state,now),{message:'Plan Instalment is for Suresh but its contract Contract is for Vendor.\nThe plans of contract Contract add up to ₹240.00, more than its ₹200.00.\nCorrect this in the web app and export again.'});
+    state.plans[0].vendor=' VENDOR '; state.plans[1].cancelled=true;
+    assert.equal(mapLegacy(state,now).instalments.length,2);
+});
+
+test('contract calculations the web accepts are written so the phone can read them',async()=> {
+    const f=fixture(); f.state.contracts[0].amount=2000000;
+    f.state.contracts[0].calculation={mode:'calculated',qty:'200',rate:'1,00',unitId:'piece',multiplier:'1'};
+    const grouped=(await convertArchive(await archive(f),password,nativePassword,now)).records.commitments[0];
+    assert.equal(JSON.parse(grouped.calculationJson).rate,'100'); assert.equal(grouped.amountPaise,2000000);
+    f.state.contracts[0].calculation={mode:'amount',directAmountPaise:2000000};
+    const direct=(await convertArchive(await archive(f),password,nativePassword,now)).records;
+    assert.equal(direct.commitments[0].calculationJson,''); assert.equal(direct.commitments[0].amountPaise,2000000);
+    assert.equal(JSON.parse(direct.import_records.find(x=>x.id==='legacy:contract:contract1').originalJson).calculation.directAmountPaise,2000000);
+    f.state.contracts[0].calculation={mode:'calculated',qty:'100',rate:'1'};
+    assert.throws(()=>mapLegacy(f.state,now),/Calculated commitment does not reconcile/);
+});

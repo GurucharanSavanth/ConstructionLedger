@@ -72,6 +72,17 @@ class DocumentPolicyTest {
         } finally { directory.deleteRecursively() }
     }
 
+    @Test fun onlyUnfinishedCopiesAreClearedFromTheOriginals() {
+        val directory = Files.createTempDirectory("unfinished-copy-test").toFile()
+        try {
+            val unfinished = listOf(java.io.File.createTempFile("copy-", ".tmp", directory), java.io.File.createTempFile("capture-", ".tmp", directory))
+            val kept = listOf("${UUID.randomUUID()}.bin", "copy-of-plan.tmp", "copy-1.tmp.pdf", "copy-7.tmp").map { directory.resolve(it).apply { writeText("original") } }
+            DocumentPolicy.clearUnfinishedCopies(directory, setOf("copy-7.tmp"))
+            assertTrue(unfinished.none { it.exists() })
+            kept.forEach { assertEquals(it.name, "original", it.readText()) }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun cleanupRemovesOnlyOldInterruptedExportFiles() {
         val directory = Files.createTempDirectory("export-cleanup-test").toFile()
         try {
@@ -149,6 +160,17 @@ class DocumentPolicyTest {
         assertEquals("Site photographs", DocumentPolicy.category("photo.HEIC"))
         assertEquals("Miscellaneous", DocumentPolicy.category("invoice.pdf"))
         assertEquals("Miscellaneous", DocumentPolicy.category("no-extension"))
+    }
+    @Test fun contentsThatDoNotFitTheirTypeAreKeptAsAnOpaqueOriginal() {
+        val file = Files.createTempFile("mislabelled", ".jpg").toFile()
+        try {
+            file.writeText("RIFF0000WEBPsynthetic")
+            assertEquals("image/webp", DocumentPolicy.storedType(file, "image/webp"))
+            assertEquals("text/plain", DocumentPolicy.storedType(file, "text/plain; charset=utf-8"))
+            for (stated in listOf("image/jpeg", "application/vnd.ms-excel", "", "no type")) assertEquals(stated, "application/octet-stream", DocumentPolicy.storedType(file, stated))
+            file.writeText("")
+            assertThrows(IllegalArgumentException::class.java) { DocumentPolicy.storedType(file, "image/jpeg") }
+        } finally { file.delete() }
     }
     @Test fun originalBytesSurviveBoundedCopyAndKnownSha256() {
         val directory = Files.createTempDirectory("document-test").toFile()

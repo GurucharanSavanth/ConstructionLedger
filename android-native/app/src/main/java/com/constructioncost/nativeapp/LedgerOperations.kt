@@ -9,7 +9,6 @@ import com.constructioncost.nativeapp.data.backup.BackupService
 import com.constructioncost.nativeapp.data.backup.LegacyArchiveReader
 import com.constructioncost.nativeapp.data.export.ProjectWorkbookExport
 import com.constructioncost.nativeapp.data.local.LedgerRecoveryState
-import com.constructioncost.nativeapp.data.local.LedgerRecoveryStateStore
 import com.constructioncost.nativeapp.domain.DocumentImportDetails
 import com.constructioncost.nativeapp.platform.LegacyImportMapper
 import com.constructioncost.nativeapp.platform.files.AttachmentStore
@@ -20,20 +19,20 @@ import com.constructioncost.nativeapp.ui.ledgerPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.util.UUID
 
 data class OperationState(
     val busy: Boolean = false,
@@ -44,7 +43,10 @@ data class OperationState(
     val recovery: Boolean = false,
     val recoveryCopies: List<RecoveryCopySet>? = null,
     val capturedPhotos: List<File>? = null,
+    val cancellable: Boolean = false,
 )
+
+private const val CANCELLING = "Cancelling"
 
 /** Application ownership keeps file work and committed results alive across Activity recreation. */
 class LedgerOperations(private val app: ConstructionApplication) {
@@ -56,6 +58,9 @@ class LedgerOperations(private val app: ConstructionApplication) {
         }))
     val state = mutable.asStateFlow()
     private var confirmedAction: (() -> Unit)? = null
+    private var work: Job? = null
+    // In memory only, and here so that turning the phone behind the save screen does not lose it.
+    internal var pendingBackupPassword: String? = null
     private val repository get() = app.repository
     private val documents get() = AttachmentStore(app, repository)
     private val backups get() = BackupService(app, repository, documents)
@@ -66,6 +71,21 @@ class LedgerOperations(private val app: ConstructionApplication) {
             mutable.update { it.copy(message = null, refreshLedger = false) }
         }
     }
+
+    /** The screen is being built again on the restored ledger; what there is to say about it stays for the new one to show. */
+    fun reopening() { mutable.update { it.copy(refreshLedger = false) } }
+
+    /** Stops an operation that is still reading the file it was given. */
+    fun cancel() {
+        if (!mutable.value.cancellable) return
+        mutable.update { it.copy(cancellable = false, phase = CANCELLING) }
+        work?.cancel()
+    }
+
+    // Cancel is offered between these two, while an operation only reads. All three run on the main thread, so a tap comes
+    // either before the first change, which then is not made, or too late to do anything.
+    private fun offerCancel() { mutable.update { it.copy(cancellable = true) } }
+    private suspend fun committing() = withContext(Dispatchers.Main.immediate) { mutable.update { it.copy(cancellable = false) } }
 
     fun dismissConfirmation() {
         confirmedAction = null
@@ -81,25 +101,29 @@ class LedgerOperations(private val app: ConstructionApplication) {
     internal fun run(operation: String, action: suspend LedgerOperations.() -> Unit) {
         if (mutable.value.busy) return
         mutable.value = OperationState(busy = true, phase = operation)
-        scope.launch {
+        work = scope.launch {
             try {
                 check(withContext(Dispatchers.IO) { journal.edit().putString("operation", operation).remove("outcome").commit() }) {
                     "Cannot record operation status; no changes were started"
                 }
                 app.ledgerLifecycleMutex.withLock { action() }
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                if (isActive) throw cancelled
+                message("Cancelled before anything was added or replaced.")
             } catch (failure: Exception) {
                 message(failure.message ?: "Operation failed")
             } finally {
-                mutable.value.message?.let { recordOutcome(it) }
-                mutable.update { it.copy(busy = false) }
+                // After Cancel as well, or the app would stay locked.
+                withContext(NonCancellable) {
+                    mutable.value.message?.let { recordOutcome(it) }
+                    mutable.update { it.copy(busy = false, cancellable = false) }
+                }
                 LedgerWidget.refresh(app)
             }
         }
     }
 
-    private fun progress(phase: String) { mutable.update { it.copy(phase = phase) } }
+    private fun progress(phase: String) { mutable.update { if (it.phase == CANCELLING) it else it.copy(phase = phase) } }
     private fun message(text: String) { mutable.update { it.copy(message = text) } }
     private suspend fun recordOutcome(text: String) = withContext(Dispatchers.IO) {
         journal.edit().putString("outcome", text).commit()
@@ -107,28 +131,55 @@ class LedgerOperations(private val app: ConstructionApplication) {
 
     fun createBackup(uri: Uri, password: String?) = run("Creating and verifying backup") {
         DocumentPolicy.checkExportDestination(app, uri)
-        val report = backups.create(uri, backupSettings(), password, ::progress)
+        val notes = mutableListOf<String>()
+        val settings = try { backupSettings() }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                // These are three switches; the records and files must be saved whatever state they are in.
+                notes += "The app settings could not be read, so this backup has reminders switched off."
+                JSONObject().put("project", repository.projects.first().firstOrNull()?.id.orEmpty()).put("reminders", false).put("showArchived", false)
+            }
+        val report = backups.create(uri, settings, password, ::progress)
+        val photos = withContext(Dispatchers.IO) { runCatching { CameraCaptures(app).list().size }.getOrDefault(0) }
+        if (photos > 0) notes += keptPhotosLeftOut(photos)
         message("Backup saved: ${report.counts["expenses"] ?: 0} expenses, ${report.fileCount} files" +
-            report.warnings.joinToString(" ", prefix = if (report.warnings.isEmpty()) "" else ". "))
+            (notes + report.warnings).let { it.joinToString(" ", prefix = if (it.isEmpty()) "" else ". ") })
     }
 
     fun inspectRestore(uri: Uri, password: String?) = run("Checking backup") {
+        offerCancel()
         val report = backups.inspect(uri, password, ::progress)
         confirmedAction = { restore(uri, password, report) }
         mutable.update { it.copy(confirmation = report, recovery = app.recoveryState.isRecoveryRequired()) }
     }
 
     private fun restore(uri: Uri, password: String?, report: BackupReport) = run("Validating and restoring backup") {
-        if (app.recoveryState.isRecoveryRequired()) {
-            app.recoveryState.markRecoveryRequired(LedgerRecoveryState.RESTORE_IN_PROGRESS, "A user-selected backup is being restored.")
-            withContext(Dispatchers.IO) {
-                AttachmentStore.operationMutex.withLock {
+        val recovery = app.recoveryState
+        val service = backups
+        var replaced = false
+        offerCancel()
+        val restored = try {
+            service.restore(uri, password, expectedArchiveSha256 = report.archiveSha256, beforeInstall = {
+                committing()
+                if (!recovery.isRecoveryRequired()) service else {
+                    replaced = true
                     app.closeAndResetRepository()
-                    preserveRecoveryArtifacts()
+                    recovery.setAsideForRestore()
+                    backups
                 }
+            }, onProgress = ::progress)
+        } catch (failure: Throwable) {
+            if (replaced) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    app.closeAndResetRepository()
+                    // If this fails as well, the marker still says where the ledger is and Retry tries again.
+                    try { recovery.putBackAfterRestore() } catch (second: Exception) { failure.addSuppressed(second) }
+                }
+                // The open screen may still hold the repository that was closed.
+                mutable.update { it.copy(refreshLedger = true) }
             }
+            throw failure
         }
-        val restored = backups.restore(uri, password, expectedArchiveSha256 = report.archiveSha256, onProgress = ::progress)
         finishRestore(restored)
     }
 
@@ -137,17 +188,24 @@ class LedgerOperations(private val app: ConstructionApplication) {
         settings: suspend () -> Unit = { applyBackupSettings(report.settings) },
         persistOutcome: suspend (String) -> Boolean = { recordOutcome(it) },
     ) = withContext(NonCancellable) {
+        // The check made earlier in this process was of the ledger just replaced.
+        app.recoveryState.beginStartup()
         val warnings = report.warnings.toMutableList()
+        val recovering = app.recoveryState.isRecoveryRequired()
+        // From here a stop must not bring the replaced ledger back.
+        if (recovering) app.recoveryState.restoreCommitted()
         val outcomeSaved = try { persistOutcome("Ledger restore committed. Check Settings and reminders after restart.") }
             catch (_: Exception) { false }
         if (!outcomeSaved) {
             warnings += "Completion status could not be saved. Verify the ledger after restart."
         }
-        if (app.recoveryState.isRecoveryRequired()) {
+        if (recovering) {
             try {
                 repository.validateStorage()
                 app.recoveryState.markLedgerValidated()
             } catch (failure: Exception) {
+                if (!app.recoveryState.isRecoveryRequired()) app.recoveryState.markRecoveryRequired(LedgerRecoveryState.DATABASE_OPEN_FAILURE,
+                    failure.message ?: "The restored ledger could not be checked.")
                 warnings += "Database verification needs attention; use recovery before entering more records."
             }
         }
@@ -159,19 +217,26 @@ class LedgerOperations(private val app: ConstructionApplication) {
     }
 
     fun inspectLegacy(uri: Uri, password: String) = run("Checking legacy archive") {
+        offerCancel()
         val archive = LegacyArchiveReader(app).read(uri, password)
         try {
-            val mapped = withContext(Dispatchers.IO) { LegacyImportMapper(app).map(archive.state) }
+            val mapped = withContext(Dispatchers.IO) { LegacyImportMapper(app).map(archive.state, archive.files) }
             val report = backups.inspectPrepared(mapped.records)
             val checksum = archive.metadata.getJSONObject("database").getString("sha256")
             archive.close()
             confirmedAction = {
                 run("Importing legacy project") {
+                    offerCancel()
                     val restored = LegacyArchiveReader(app).read(uri, password).use { candidate ->
+                        committing()
                         require(candidate.metadata.getJSONObject("database").getString("sha256") == checksum) { "Selected legacy backup changed during confirmation" }
                         backups.restorePrepared(mapped.records, candidate.files, ::progress)
                     }
-                    finishRestore(restored.copy(settings = JSONObject().put("project", "legacy-project")))
+                    // A web ledger has no such switches, so the phone keeps the ones it has.
+                    val kept = try { JSONObject(app.ledgerPreferences.data.first()[stringPreferencesKey("settings")] ?: "{}") }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (_: Exception) { JSONObject() }
+                    finishRestore(restored.copy(settings = kept.put("project", "legacy-project")))
                 }
             }
             mutable.update { it.copy(confirmation = report) }
@@ -179,7 +244,8 @@ class LedgerOperations(private val app: ConstructionApplication) {
     }
 
     fun importDocuments(uris: List<Uri>, project: String, details: DocumentImportDetails?) = run("Importing documents") {
-        val imported = documents.importDocuments(uris, project, details = details)
+        offerCancel()
+        val imported = documents.importDocuments(uris, project, details = details, beforeCommit = ::committing)
         message("${imported.size} ${if (imported.size == 1) "document" else "documents"} imported")
     }
 
@@ -187,7 +253,8 @@ class LedgerOperations(private val app: ConstructionApplication) {
         val parent = parentId?.let { repository.attachment(it) ?: error("Revision parent no longer exists") }
         // The same document again, so it stays under the same category, work and place; status, label and notes are its own.
         val details = parent?.let { DocumentImportDetails(it.category, "", "", it.work, it.place, "") }
-        val info = documents.importDocuments(listOf(uri), parent?.projectId ?: project, parent?.let { it.parentId ?: it.id }, details).single()
+        offerCancel()
+        val info = documents.importDocuments(listOf(uri), parent?.projectId ?: project, parent?.let { it.parentId ?: it.id }, details, ::committing).single()
         message(if (parent == null) "Document imported" else "Revision imported: ${info.name}")
     }
 
@@ -291,40 +358,22 @@ class LedgerOperations(private val app: ConstructionApplication) {
             .put("reminders", saved.optBoolean("reminders")).put("showArchived", saved.optBoolean("showArchived"))
     }
 
-    private suspend fun applyBackupSettings(settings: JSONObject) {
+    internal suspend fun applyBackupSettings(settings: JSONObject, permitted: Boolean = ReminderScheduler.permissionGranted(app)) {
         val projects = repository.projects.first()
         val selected = settings.optString("project").takeIf { id -> projects.any { it.id == id } }
             ?: projects.firstOrNull { !it.archived }?.id ?: projects.firstOrNull()?.id.orEmpty()
-        val reminders = settings.optBoolean("reminders") && ReminderScheduler.permissionGranted(app)
+        // Kept as the backup says: the restart that follows finds the permission missing and tells the owner so.
+        val reminders = settings.optBoolean("reminders")
         app.ledgerPreferences.edit { preferences ->
             preferences[stringPreferencesKey("project")] = selected
             preferences[stringPreferencesKey("settings")] = JSONObject().put("reminders", reminders)
                 .put("showArchived", settings.optBoolean("showArchived")).toString()
         }
         ReminderScheduler.refreshPosted(app, repository)
-        ReminderScheduler.setEnabled(app, reminders)
-    }
-
-    private fun preserveRecoveryArtifacts() {
-        val root = File(app.filesDir, "recovery-preserved").apply { check(isDirectory || mkdirs()) }
-        val destination = File(root, "${System.currentTimeMillis()}-${UUID.randomUUID()}").apply { check(mkdirs()) }
-        val database = app.getDatabasePath(LedgerRecoveryStateStore.DATABASE_NAME)
-        val databaseFiles = listOf("", "-wal", "-shm", "-journal", ".restore-revision", ".restore-revision.bak", ".restore-revision.new")
-            .map { File(database.path + it) }.filter { it.isFile }
-        val manifest = JSONArray()
-        for (source in databaseFiles) {
-            val target = File(destination, "copy-${source.name}")
-            source.inputStream().use { input -> java.io.FileOutputStream(target).use { output -> input.copyTo(output); output.fd.sync() } }
-            check(target.length() == source.length() && DocumentPolicy.sha256(target) == DocumentPolicy.sha256(source)) { "Recovery copy verification failed" }
-            manifest.put(JSONObject().put("file", source.name).put("bytes", target.length()).put("sha256", DocumentPolicy.sha256(target)))
-        }
-        File(destination, "database-files.json").writeText(JSONObject().put("files", manifest).toString())
-        for (source in databaseFiles) check(source.renameTo(File(destination, "live-${source.name}"))) {
-            "Could not quarantine ${source.name}; the existing database remains in place"
-        }
-        listOf("attachments", "attachment-trash").forEach { name ->
-            val source = File(app.filesDir, name)
-            if (source.exists()) check(source.renameTo(File(destination, name))) { "Could not preserve $name originals" }
-        }
+        ReminderScheduler.setEnabled(app, reminders && permitted)
     }
 }
+
+/** Kept camera photos are not ledger documents, so no backup holds them. */
+internal fun keptPhotosLeftOut(count: Int) =
+    "$count kept camera ${if (count == 1) "photo is" else "photos are"} not in the backup. Import ${if (count == 1) "it" else "them"} first in Files, Kept camera photos."

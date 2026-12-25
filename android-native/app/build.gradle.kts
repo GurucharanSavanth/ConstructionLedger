@@ -9,9 +9,14 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The highest release number already reserved. A fresh clone holds a lower counter, and
+// phones refuse a version code they already have. Raise it with every release given to a phone.
+val lastReservedRelease = 11
+
 @DisableCachingByDefault(because = "Each release build reserves a new persistent version")
 abstract class ReserveReleaseVersion : DefaultTask() {
     @get:Internal abstract val counterFile: RegularFileProperty
+    @get:Input abstract val floor: Property<Int>
     @get:OutputFile abstract val outputFile: RegularFileProperty
 
     init { outputs.upToDateWhen { false } }
@@ -23,7 +28,7 @@ abstract class ReserveReleaseVersion : DefaultTask() {
             file.channel.lock().use {
                 val previous = file.readLine()?.toIntOrNull()
                 check(previous != null && previous in 0..2_099_999_998) { "Invalid release counter" }
-                val value = previous + 1
+                val value = maxOf(previous, floor.get()) + 1
                 file.seek(0)
                 file.writeBytes("$value\n")
                 file.setLength(file.filePointer)
@@ -132,6 +137,7 @@ androidComponents.onVariants { variant ->
     if (variant.buildType == "release" && !verificationApplication) {
         val releaseVersion = tasks.register<ReserveReleaseVersion>("reserveReleaseVersion") {
             counterFile.set(layout.projectDirectory.file("../release-version.txt"))
+            floor.set(lastReservedRelease)
             outputFile.set(layout.buildDirectory.file("generated/release-version/sequence.txt"))
         }
         val sequence = releaseVersion.flatMap { it.outputFile }.map { it.asFile.readText().toInt() }

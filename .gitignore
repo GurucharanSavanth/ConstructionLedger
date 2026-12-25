@@ -30,9 +30,22 @@ local.properties
 !.env.example
 *.sqlite*
 *.db
+*.db-wal
+*.db-shm
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+keystore.properties
 *.hprof
 *.log
 __pycache__/
 *.backup.zip
+# Backups and exports under the names the app gives them; the converter fixtures are synthetic.
+*.blbackup
+!/android-native/app/src/androidTest/assets/converter/*.blbackup
+BuildLedger-*.zip
+BuildLedger-*.csv
+BuildLedger-*.pdf
+BuildLedger-diagnostic*.txt

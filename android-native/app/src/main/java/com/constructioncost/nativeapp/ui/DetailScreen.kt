@@ -27,7 +27,10 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     if (type == "DOCUMENT") return FileDetail(vm, id, actions, detail, onDeleted) // Files has its own page (FilesScreen.kt)
     val state by vm.state.collectAsStateWithLifecycle()
     val project = state.projectId
-    val payments = remember(project, type) { if (type in setOf("EXPENSE", "PAYMENT", "REVERSAL", "REFUND")) vm.repository.payments(project) else flowOf(emptyList()) }
+    val payments = remember(project, type) { if (type in setOf("PAYMENT", "REVERSAL", "REFUND")) vm.repository.payments(project) else flowOf(emptyList()) }
+        .readLedger(vm) ?: return StartupScreen("Loading saved records")
+    // What is due on a bill changes with its payments. Each change of those is in the change log, so the project's payments need not be read.
+    val revision = remember(vm.repository, type) { if (type == "EXPENSE") vm.repository.journalRevision() else flowOf(0L) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
     val plans = remember(project, type) { if (type in setOf("INSTALMENT", "COMMITMENT")) vm.repository.instalments(project) else flowOf(emptyList()) }
         .readLedger(vm) ?: return StartupScreen("Loading saved records")
@@ -59,9 +62,12 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         if (type == "EXPENSE") vm.repository.expense(id)?.takeIf { it.projectId == project } else null
     }
     val expense = fetchedExpense?.value
-    val fetchedPaymentExpense = ledgerLookup(vm, id, type, project, audits, payments) {
+    // The last answer stays while the next one loads, so a change elsewhere in the ledger does not blink the page away.
+    val heldExpense = remember(id, type, project) { arrayOfNulls<LedgerLookup<ExpenseRow?>>(1) }
+    ledgerLookup(vm, id, type, project, audits, revision) {
         if (type == "EXPENSE") vm.repository.expenseRow(id)?.takeIf { it.projectId == project } else null
-    }
+    }?.let { heldExpense[0] = it }
+    val fetchedPaymentExpense = heldExpense[0]
     val paymentExpense = fetchedPaymentExpense?.value
     var reason by rememberSaveable(id) { mutableStateOf("") }
     var date by rememberSaveable(id) { mutableStateOf(LocalDate.now().toString()) }
@@ -112,9 +118,10 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
     var correctionPage by remember(id) { mutableIntStateOf(0) }
     var correctionKey by remember(id) { mutableStateOf("") }
     var correctionConfirm by remember(id) { mutableStateOf(false) }
-    val loadedTargetExpenses = remember(project, type, correctionMode, correction, correctionQuery, correctionPage) {
+    val correctionAsked = pausedText(correctionQuery)
+    val loadedTargetExpenses = remember(project, type, correctionMode, correction, correctionAsked, correctionPage) {
         if (type == "PAYMENT" && correction != null && correctionMode == "transfer")
-            vm.repository.expenses(project, ExpenseFilter(query = correctionQuery.trim(), status = "OUTSTANDING"), 76, correctionPage * 75)
+            vm.repository.expenses(project, ExpenseFilter(query = correctionAsked.trim(), status = "OUTSTANDING"), 76, correctionPage * 75)
         else flowOf(emptyList())
     }.readLedger(vm)
     val targetExpenses = loadedTargetExpenses.orEmpty()
@@ -139,7 +146,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
                 expense?.let { row ->
                     billRecord(row, paymentExpense, billClassifications,
                         row.attachmentIds.mapNotNull { attachmentId -> files.firstOrNull { it.id == attachmentId && it.projectId == project } },
-                        store, { vm.editExpense(row.id, edit) }) { detail(it.id, "DOCUMENT") }
+                        store, { vm.editExpense(row.id, row.revision ?: 0, edit) }) { detail(it.id, "DOCUMENT") }
                 }
             }
             "PAYMENT", "REVERSAL", "REFUND" -> payment?.let { row ->
@@ -212,7 +219,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
             }
             "COMMITMENT" -> agreement?.let { row ->
                 contractRecord(row, vendors.firstOrNull { it.id == row.vendorId }?.name.orEmpty(), orderedSchedules(plans, row.id), today,
-                    { vm.editCommitment(row, edit) }, { detail(it, "INSTALMENT") },
+                    { vm.editCommitment(row, orderedSchedules(plans, row.id).filter { !it.cancelled }, edit) }, { detail(it, "INSTALMENT") },
                     { action = "archive agreement" }) { action = "cancel agreement" }
             }
             "NOTE" -> note?.let { row -> noteRecord(row, { vm.editNote(row, edit) }) { action = "delete note" } }
@@ -261,7 +268,7 @@ internal fun DetailScreen(vm: LedgerViewModel, id: String, type: String, actions
         }, { correctionConfirm = false })
     when (action) {
         "delete bill" -> Confirm("Delete bill?", "The bill cost is removed. Cash payments stay recorded and become available as advances. Original documents and the permanent change log are kept.",
-            { expense?.revision?.let { revision -> vm.command("Bill deleted; cash and originals preserved") { vm.repository.deleteExpense(id, revision); onDeleted() } } }, { action = "" })
+            { expense?.revision?.let { revision -> vm.command("Bill deleted; cash and originals preserved", onDeleted) { vm.repository.deleteExpense(id, revision) } } }, { action = "" })
         "reverse" -> Confirm("Reverse payment?", "The original and its allocations remain in history. Cash and settlement are reversed exactly once.",
             { vm.command("Payment reversed") { require(reason.isNotBlank()) { "Enter a reason for the reversal." }; vm.repository.reversePayment(id, reason.trim(), date, paymentCorrectionKey); paymentCorrectionKey = newId() } }, { action = "" })
         "refund" -> Confirm("Refund settled funds?", "This reduces cash and settlement by the entered amount.",

@@ -1,5 +1,8 @@
 package com.constructioncost.nativeapp.ui
 
+import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
@@ -26,18 +29,36 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
+/** The phone's clock, the time since it was switched on, and which start of the phone that is; blank when it does not say. */
+internal data class TimerClock(val wall: Long, val elapsed: Long = 0, val boot: String = "") {
+    companion object {
+        fun now(context: Context) = TimerClock(System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+            Settings.Global.getString(context.contentResolver, Settings.Global.BOOT_COUNT).orEmpty())
+    }
+}
+
+/**
+ * Seconds since the timer was last started, 0 while it is stopped. The phone's clock can be corrected meanwhile, so it
+ * only counts after a restart of the phone, and for a timer started before the other two values were kept.
+ */
+internal fun timerRan(draft: EntryDraft, now: TimerClock): Long {
+    val started = draft.get("timerStarted").toLongOrNull() ?: return 0
+    val elapsed = draft.get("timerElapsed").toLongOrNull()?.takeIf { now.boot.isNotBlank() && draft.get("timerBoot") == now.boot }
+    return ((if (elapsed != null) now.elapsed - elapsed else now.wall - started) / 1000).coerceAtLeast(0)
+}
+
 /** Work done on site: notes and a timer. It posts no cost and no cash. */
 @Composable
 internal fun WorkLogForm(form: PayContext) {
     val draft = form.draft
     val context = LocalContext.current
     var review by remember { mutableStateOf(false) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var now by remember { mutableStateOf(TimerClock.now(context)) }
     // The start time is part of the saved draft, so the clock runs on while the app is closed.
     val started = draft.get("timerStarted").toLongOrNull()
     val stored = draft.get("timerSeconds").toLongOrNull() ?: 0
-    LaunchedEffect(started) { while (started != null) { now = System.currentTimeMillis(); delay(1000) } }
-    val seconds = stored + if (started != null) ((now - started) / 1000).coerceAtLeast(0) else 0
+    LaunchedEffect(started) { while (started != null) { now = TimerClock.now(context); delay(1000) } }
+    val seconds = stored + timerRan(draft, now)
     fun check() {
         try {
             typedDate(draft.date)
@@ -63,8 +84,11 @@ internal fun WorkLogForm(form: PayContext) {
                 TimerDial(seconds, state)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({
-                        if (started == null) form.change("timerStarted", System.currentTimeMillis().toString())
-                        else {
+                        if (started == null) {
+                            val start = TimerClock.now(context)
+                            form.change("timerElapsed", start.elapsed.toString()); form.change("timerBoot", start.boot)
+                            form.change("timerStarted", start.wall.toString())
+                        } else {
                             form.change("timerSeconds", seconds.toString()); form.change("timerStarted", "")
                             form.change("note", timedNote(draft.get("note"), seconds))
                         }

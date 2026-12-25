@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.constructioncost.nativeapp.domain.*
 import com.constructioncost.nativeapp.ui.supplierBooks
+import com.constructioncost.nativeapp.ui.supplierTotalBooks
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -51,6 +52,9 @@ class SupplierStatementTest {
         pay("elsewhere", 1_000, "x", project = "other")
     }
 
+    /** Every supplier's own lines, each read by that supplier's statement. */
+    private suspend fun LedgerRepository.allLines() = listOf("a", "b", null).flatMap { vendor -> supplierLines("p", vendor).first().filter { it.vendorId == vendor } }
+
     private fun figures(lines: List<SupplierLine>, vendor: String?): List<Long> {
         val money = supplierBooks(lines).getValue(vendor).money
         return listOf(money.recordedPaise, money.settledPaise, money.unpaidPaise, money.cashPaise, money.notOnBillPaise)
@@ -60,12 +64,16 @@ class SupplierStatementTest {
         val repository = repository()
         try {
             seed(repository)
-            val lines = repository.supplierLines("p").first()
+            val lines = repository.allLines()
             // Billed, settled, unpaid, paid, not on a bill.
             assertEquals(listOf(100_000L, 46_000L, 54_000L, 62_000L, 16_000L), figures(lines, "a"))
             assertEquals(listOf(50_000L, 10_000L, 40_000L, 15_000L, 5_000L), figures(lines, "b"))
             assertEquals(listOf(30_000L, 8_000L, 22_000L, 11_000L, 3_000L), figures(lines, null))
             assertEquals(setOf("a", "b", null), supplierBooks(lines).keys)
+            // The list of suppliers is totalled without reading the lines, and says the same.
+            assertEquals(setOf(SupplierTotal("a", 100_000, 46_000, 16_000), SupplierTotal("b", 50_000, 10_000, 5_000), SupplierTotal(null, 30_000, 8_000, 3_000)),
+                repository.supplierTotals("p").first().toSet())
+            assertEquals(supplierBooks(lines).mapValues { it.value.money }, supplierTotalBooks(repository.supplierTotals("p").first()).mapValues { it.value.money })
 
             // All suppliers together are exactly the project's books.
             val summary = repository.summary("p").first()
@@ -87,7 +95,7 @@ class SupplierStatementTest {
         val repository = repository()
         try {
             seed(repository)
-            val lines = repository.supplierLines("p").first()
+            val lines = repository.allLines()
             fun of(vendor: String?, id: String) = lines.single { it.vendorId == vendor && it.id == id }
 
             // Beta's payment settled a bill that names nobody: that part sits with the bill, the rest stays Beta's.
@@ -106,10 +114,26 @@ class SupplierStatementTest {
             // A deleted bill is not billed, and the money on it nets to nothing.
             assertTrue(lines.none { it.type == "EXPENSE" && it.id == "a2" })
             assertEquals(20_000L, of("a", "on-deleted").settledPaise)
-            // Bills lead their day, and nothing from another project is read.
-            assertEquals(lines.sortedWith(compareBy({ it.date }, { it.type != "EXPENSE" }, { it.id })), lines)
+            // Bills lead their day, and a payment counted under two suppliers is there with both parts, but no other supplier's records are.
+            assertEquals(listOf("a" to "a1", "a" to "advance", "a" to "on-deleted", "a" to "own", "a" to "planned", "a" to "refunded"),
+                repository.supplierLines("p", "a").first().filter { it.type in setOf("EXPENSE", "PAYMENT") }.map { it.vendorId to it.id })
+            assertEquals(listOf("b" to "b1", "b" to "b-advance", null to "b-all-unnamed", "b" to "b-all-unnamed", null to "b-on-unnamed", "b" to "b-on-unnamed", "b" to "unnamed-on-b"),
+                repository.supplierLines("p", "b").first().filter { it.type != "REVERSAL" }.map { it.vendorId to it.id })
+            // Nothing from another project is read.
             assertTrue(lines.none { it.vendorId == "x" || it.id == "elsewhere" })
-            assertEquals(listOf("ox" to 99_999L, "elsewhere" to 0L), repository.supplierLines("other").first().map { it.id to it.billedPaise })
+            assertEquals(listOf("ox" to 99_999L, "elsewhere" to 0L), repository.supplierLines("other", "x").first().map { it.id to it.billedPaise })
+        } finally { repository.close() }
+    }
+
+    @Test fun unnamedMoneyTakenBackInFullStillHasItsRow() = runBlocking<Unit> {
+        val repository = repository()
+        try {
+            repository.saveProject(ProjectInfo("p", "Build"))
+            assertEquals(emptyList<SupplierTotal>(), repository.supplierTotals("p").first())
+            repository.pay("loose", 3_000, null)
+            repository.reversePayment("loose", "Entered twice", "2026-01-03")
+            assertEquals(listOf(SupplierTotal(null, 0, 0, 0)), repository.supplierTotals("p").first())
+            assertEquals(listOf(3_000L, -3_000L), repository.supplierLines("p", null).first().map { it.freePaise })
         } finally { repository.close() }
     }
 }

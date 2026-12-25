@@ -22,6 +22,11 @@ import com.constructioncost.nativeapp.platform.files.DocumentPolicy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.json.JSONArray
 import org.junit.Assert.*
@@ -145,6 +150,30 @@ class BackupServiceTest {
             check(sandbox.canonicalFile.parentFile == InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.canonicalFile)
             sandbox.deleteRecursively()
         }
+    }
+    @Test fun aBackupThatFailsLeavesNoFileThatLooksLikeOne() = runBlocking<Unit> {
+        val (context, sandbox) = isolatedContext()
+        val repository = trustedRepository(context)
+        try {
+            repository.saveProject(ProjectInfo("unfinished-project", "House"))
+            val service = BackupService(context, repository, AttachmentStore(context, repository))
+            val cut = File(context.cacheDir, "cut.blbackup")
+            // The card is full part way: what was saved is not what was sent.
+            assertThrows(IllegalArgumentException::class.java) { runBlocking {
+                service.create(Uri.fromFile(cut)) { if (it == "Verifying saved backup") cut.writeBytes(cut.readBytes().copyOf(20)) }
+            } }
+            assertFalse(cut.exists())
+            // The save screen has made the file, and the backup stops before it writes anything.
+            fun stopped(destination: File) = assertThrows(IllegalStateException::class.java) { runBlocking {
+                service.create(Uri.fromFile(destination)) { error("Stopped") }
+            } }
+            val made = File(context.cacheDir, "made.blbackup").apply { check(createNewFile()) }
+            stopped(made)
+            assertFalse(made.exists())
+            val owned = File(context.cacheDir, "owned.blbackup").apply { writeText("somebody's own file") }
+            stopped(owned)
+            assertEquals("somebody's own file", owned.readText())
+        } finally { repository.close(); sandbox.deleteRecursively() }
     }
     private fun trustedRepository(context: Context, database: LedgerDatabase = Room.inMemoryDatabaseBuilder(context, LedgerDatabase::class.java).build()): LedgerRepository {
         val sql = database.openHelper.writableDatabase
@@ -458,6 +487,12 @@ class BackupServiceTest {
                 if (name == "objects/legacy-pdf-1.enc") bytes.apply { this[0] = (this[0].toInt() xor 1).toByte() } else bytes
             }
             assertThrows(Exception::class.java) { runBlocking { reader.read(Uri.fromFile(damaged), "fixture-password-123") } }
+            // Cancel once the files are unpacked: nothing decrypted stays behind.
+            fun unpacked() = context.cacheDir.listFiles().orEmpty().filter { it.isDirectory && it.name.startsWith("legacy-") }
+            val reading = launch(Dispatchers.Default) { reader.read(Uri.fromFile(source), "fixture-password-123").close() }
+            withTimeout(30_000) { while (unpacked().none { folder -> folder.walkTopDown().count { it.isFile } > 1 }) delay(1) }
+            reading.cancelAndJoin()
+            assertEquals(emptyList<File>(), unpacked())
             reader.read(Uri.fromFile(source), "fixture-password-123").use { legacy ->
                 assertEquals("Legacy fixture house", legacy.state.getJSONObject("project").getString("name"))
                 assertEquals("%PDF-1.4\noriginal fixture\n", legacy.files.getValue("legacy-pdf-1").readText())

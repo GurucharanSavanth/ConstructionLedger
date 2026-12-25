@@ -225,6 +225,39 @@ class BillEntryS5aTest {
         await(hasText("Edit: Plan a payment, ${Money.format(500_000)}, not saved yet"))
     }
 
+    @Test fun aReceiptDeletedInFilesCanBeTakenOffTheBill() {
+        val model = form("description" to "Cement", "amount" to "18500", "attachments" to "gone")
+        val ledger = repository!!
+        onMain { model.saveDraft {} }
+        compose.waitUntil(10_000) { model.state.value.actionError != null }
+        assertEquals("A chosen file is no longer in Files. Unlink it here and save again.", model.state.value.actionError)
+        scrollTo(hasText("1 attached"))
+        compose.onNodeWithText("1 attached").performClick()
+        scrollTo(hasText("File no longer available"))
+        compose.onNodeWithContentDescription("Unlink the missing file").performClick()
+        compose.waitUntil(10_000) { model.state.value.draft.get("attachments").isBlank() }
+        onMain { model.saveDraft {} }
+        compose.waitUntil(10_000) { runBlocking { ledger.expenses("s5a").first().singleOrNull()?.amountPaise == 1_850_000L } }
+    }
+
+    /** Line 1 has no cost head of its own. Only the stored split still says the bill's, which stays when the other line goes. */
+    @Test fun removingTheLineWithItsOwnCategoryKeepsTheBillsOnTheRest() {
+        val saved = ExpenseInput(id = "part", projectId = "s5a", description = "Shop bill", amountPaise = 100_000, date = "2026-12-10", revision = 0,
+            lines = listOf(ExpenseLineInput("a", "Cement", 60_000),
+                LedgerViewModel.withLineClasses(ExpenseLineInput("b", "Mason", 40_000), mapOf("COST" to "labour"))),
+            classifications = listOf(ClassificationPart("material", "COST", 60_000), ClassificationPart("labour", "COST", 40_000)))
+        val model = form(*LedgerViewModel.draftForExpense(saved).fields.toList().toTypedArray())
+        scrollTo(hasText("Edit invoice lines"))
+        compose.onNodeWithText("Edit invoice lines").performClick()
+        scrollTo(hasText("Mason"))
+        compose.onNodeWithText("Mason").performClick()
+        await(hasText("Keep line"))
+        compose.onNode(hasScrollToNodeAction() and hasAnyAncestor(isDialog())).performScrollToNode(hasText("Remove this line"))
+        compose.onNodeWithText("Remove this line").performClick()
+        compose.waitUntil(10_000) { model.state.value.draft.get("amount") == "600" }
+        assertEquals(listOf(ClassificationPart("material", "COST", 60_000)), LedgerViewModel.expense(model.state.value.draft).classifications)
+    }
+
     @Test fun aSavedSplitStaysWhenAnotherCategoryIsChanged() {
         val saved = ExpenseInput(id = "split", projectId = "s5a", description = "Cement and steel", amountPaise = 3_000_000,
             date = "2026-12-10", lines = listOf(ExpenseLineInput("a", "Cement", 1_000_000), ExpenseLineInput("b", "Steel", 2_000_000)),

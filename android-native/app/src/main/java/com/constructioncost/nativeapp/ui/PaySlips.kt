@@ -158,10 +158,13 @@ internal fun billAfter(totalPaise: Long, settledPaise: Long, outstandingPaise: L
 
 internal data class ContractTotals(val sumPaise: Long, val paidPaise: Long, val leftPaise: Long, val leftCount: Int)
 
-/** Left is each instalment's own amount less what is paid on it, so it stays true when the amounts do not add up to the total. */
-internal fun contractTotals(amounts: List<Long>, paid: List<Long>): ContractTotals {
+/**
+ * Left is each instalment's own amount less what is paid on it, so it stays true when the amounts do not add up to the total.
+ * [cancelledPaid] is cash on instalments since cancelled: paid already, and nothing more is planned for them.
+ */
+internal fun contractTotals(amounts: List<Long>, paid: List<Long>, cancelledPaid: Long = 0): ContractTotals {
     val left = amounts.indices.map { Math.subtractExact(amounts[it], paid.getOrElse(it) { 0L }) }
-    return ContractTotals(Money.sum(amounts), Money.sum(paid), Money.sum(left), left.count { it > 0 })
+    return ContractTotals(Money.sum(amounts), Money.sum(paid + cancelledPaid), Money.sum(left), left.count { it > 0 })
 }
 
 // ---- slips --------------------------------------------------------------------------------------------------

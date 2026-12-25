@@ -58,8 +58,8 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val loadedUnsorted = remember(project) { vm.repository.filteredExpenseSummary(project, ExpenseFilter(status = "UNCLASSIFIED", postedOnly = true)) }.readLedger(vm)
     val vendors = remember(project) { vm.repository.vendors(project) }.readLedger(vm).orEmpty()
     val revision = remember(vm.repository) { vm.repository.journalRevision() }.readLedger(vm)
-    // Files are dropped below, so read far enough back that a batch of photos cannot push out every entry.
-    val journal = remember(project) { vm.repository.journal(project, ExpenseFilter(postedOnly = true), includeAudits = false, limit = 500) }.readLedger(vm)
+    // Files are attached to entries, so they would crowd out the entry itself.
+    val recent = remember(project) { vm.repository.lastEntered(project) }.readLedger(vm).orEmpty()
     // ponytail: loads every payment, as the advance and payment screens do; add a per-payment balance query if it shows in traces.
     val payments = remember(project) { vm.repository.payments(project) }.readLedger(vm)
     // Bills that name no supplier are owed too; Suppliers ranks them the same way. A blank id stands for them.
@@ -70,8 +70,6 @@ internal fun WebHomeScreen(vm: LedgerViewModel, activity: (ExpenseFilter) -> Uni
     val unpaidBills = ledgerLookup(vm, project, owed.map { it.id }, revision) {
         owed.associate { it.id to vm.repository.filteredExpenseSummary(project, unpaidOf(it.id).copy(postedOnly = true)).first().count }
     }?.value
-    // Files are attached to entries, so they would crowd out the entry itself.
-    val recent = journal.orEmpty().map { it.event }.filter { it.type != "ATTACHMENT" }.take(2)
     val recentBillIds = recent.filter { it.type == "EXPENSE" }.map { it.id }
     val recentBills = ledgerLookup(vm, recentBillIds, revision) { recentBillIds.associateWith { vm.repository.expenseRow(it) } }?.value.orEmpty()
     var sheet by rememberSaveable(project) { mutableStateOf("") }

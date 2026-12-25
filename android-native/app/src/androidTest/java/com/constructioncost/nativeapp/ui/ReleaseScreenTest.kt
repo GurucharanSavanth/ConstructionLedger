@@ -331,6 +331,28 @@ class ReleaseScreenTest {
         compose.onNode(row("Unpaid bill 000")).assertExists()
     }
 
+    @Test fun aSuppliersBillIsOfferedHoweverManyNewerOnesOthersHave() {
+        val vm = model()
+        runBlocking {
+            listOf("ravi", "other").forEach { repository.saveVendor(VendorInfo(it, "default-project", it)) }
+            repository.saveExpense(ExpenseInput(id = "old", projectId = "default-project", description = "Plaster work", amountPaise = 100,
+                date = "2020-01-01", vendorId = "ravi"))
+            repeat(76) { index ->
+                repository.saveExpense(ExpenseInput(id = "other-$index", projectId = "default-project", description = "Other bill $index",
+                    amountPaise = 100, date = "2026-01-01", vendorId = "other"))
+            }
+            repository.savePayment(PaymentInput(id = "advance", projectId = "default-project", amountPaise = 100, date = "2026-01-02", vendorId = "ravi"))
+        }
+        compose.setContent { MaterialTheme { ApplyAdvance(vm) } }
+        // The only advance is already chosen, so its supplier's bill is suggested, and is on the picker's first page.
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Plaster work").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("apply-advance").performScrollToNode(hasText("Find an unpaid bill"))
+        compose.onNodeWithText("Find an unpaid bill").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Plaster work") and hasAnyAncestor(isDialog())).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("No unpaid bills match here.").assertDoesNotExist()
+        compose.onNodeWithText("Next bills").assertDoesNotExist()
+    }
+
     @Test fun archivedCommitmentDetailKeepsTitleAndSchedules() {
         val vm = model()
         runBlocking {
